@@ -203,10 +203,10 @@ HADOLINT_SHA256_ARM64="f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35
 # upstream: github-release github/codeql-action
 # osv: none
 # checksums: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz.checksum.txt
-CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.4"
+CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.5"
 CODEQL_BUNDLE_VERSION="${CODEQL_BUNDLE_VERSION:-${CODEQL_BUNDLE_PINNED_VERSION}}"
 # asset: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz
-CODEQL_BUNDLE_SHA256_LINUX64="89ed56c8ec6bfccef6a0d2e7fe86da0469ca24b4db08b88016ec134b942c17a4"
+CODEQL_BUNDLE_SHA256_LINUX64="a5f205466b976ea9b345957fc133eeea9021e71aeffc99243ec7b9e99b1d6ed5"
 
 # upstream: github-release google/osv-scanner
 # osv: Go github.com/google/osv-scanner/v2
@@ -227,10 +227,10 @@ OSV_SCANNER_SHA256_ARM64="983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22
 # digest the way it does for any release binary. The wheel's dependencies are
 # resolved by pip within the ranges the wheel declares, binary-only.
 # upstream: pypi checkov
-CHECKOV_PINNED_VERSION="3.4.5"
+CHECKOV_PINNED_VERSION="3.4.6"
 CHECKOV_VERSION="${CHECKOV_VERSION:-${CHECKOV_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/c/checkov/checkov-{version}-py3-none-any.whl
-CHECKOV_SHA256="64210c48a957ecb85dfb38057e00faa150b5e46e76b08e710d29beb687b7ced2"
+CHECKOV_SHA256="bbc2a90f803ec38ecfd8ed41a12388a5ec4a9ca992e925b7bddfcbc5a0530a5e"
 
 # --- Language tooling --------------------------------------------------------
 
@@ -402,12 +402,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.13"
+FLYCTL_PINNED_VERSION="0.5.15"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="f1ae6fc1d0151d9a3a0086d22e0552e33cf9ab6f8f9c7c2baf7daa96d3ee0870"
+FLYCTL_SHA256_X86_64="88136c52952fe75371d3a156b840b7999c6554a5d501e29b0ca7348cd701065b"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="e53f5668aa82c737815ce9c897aa6d0d557af034eb6b4f209566bf115337b41f"
+FLYCTL_SHA256_ARM64="bb26f89801cbc3ff16b3f266aefc1215ef2c52049a1146c387d56b5f66f5f294"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -467,7 +467,7 @@ YQ_SHA256_DARWIN_ARM64="a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080
 # upstream: npm wrangler
 WRANGLER_CLI_SPEC="${WRANGLER_CLI_SPEC:-wrangler@4}"
 # upstream: npm vercel
-VERCEL_CLI_SPEC="${VERCEL_CLI_SPEC:-vercel@67}"
+VERCEL_CLI_SPEC="${VERCEL_CLI_SPEC:-vercel@68}"
 # upstream: npm netlify-cli
 NETLIFY_CLI_SPEC="${NETLIFY_CLI_SPEC:-netlify-cli@27}"
 
@@ -596,4 +596,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.46.1}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.48.0}"

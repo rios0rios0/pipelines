@@ -2,7 +2,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/rios0rios0/pipelines/main/gitlab/global/abstracts/aws-scripts.yaml'
 
 deployment:qa:
-  image: 'ghcr.io/rios0rios0/pipelines/awscli:latest@sha256:1d9fb2127d5bb3aba94a99b2b5d05d65e7c3214df5b2dec061a4bc1d9c2bec4c'
+  image: 'ghcr.io/rios0rios0/pipelines/awscli:latest@sha256:fe674426f4788505f1e8f86ec711fc40134314940a4bfadbae1545f8177b95e0'
   stage: 'deployment'
   environment:
     name: 'qa'

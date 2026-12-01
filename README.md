@@ -969,6 +969,10 @@ jobs:
     uses: 'rios0rios0/pipelines/.github/workflows/pdm-docker.yaml@main'
 ```
 
+A project whose tests need a database or another service in a container keeps a Compose file at
+`.ci/stages/30-tests/compose.yaml`; `tests > test:all` starts it before `pdm run test` and removes it
+afterwards. See "Services for the Python Tests" in the Azure DevOps section, which runs the same steps.
+
 #### Usage Example (Java with Docker)
 
 ```yaml
@@ -1273,6 +1277,9 @@ variables:
   PYTHON_VERSION: "3.11"  # Optional: specify a Python version
 ```
 
+The GitLab CI `test:all` job starts no test services: `.ci/stages/30-tests/compose.yaml` is read on
+Azure DevOps and GitHub Actions only (see "Services for the Python Tests").
+
 #### Usage Example (Dart / Flutter)
 
 ```yaml
@@ -1551,6 +1558,33 @@ the interpreter you release is the one your pipeline tested. The delivery stage 
 `.ci/stages/40-delivery/app.Dockerfile`, whose base image decides the Python inside it; the parameter
 does not change that. The `.venv` cache is keyed on the Python as well, so a move to another one
 never restores a virtualenv the old one made.
+
+#### Services for the Python Tests
+
+A project whose tests need services -- a database in a container, for its integration tests --
+keeps a [Compose file](https://docs.docker.com/compose/) at `.ci/stages/30-tests/compose.yaml`, the
+same way the delivery stage builds `.ci/stages/40-delivery/app.Dockerfile`. The `test:all` job then
+runs `docker compose -p <project> -f .ci/stages/30-tests/compose.yaml up --detach --wait` before
+`pdm run test`, so every service is running and healthy when the tests start, and
+`docker compose ... down --volumes` after it, even when the tests failed. Which tests run is still up to `pdm run test`: a project whose
+container-backed tests are excluded by a pytest marker includes them there, and a failing one fails
+the job like any other test. Without the file the job runs as before: the start step prints one line
+and nothing calls Docker. With the file, the agent needs Docker and the Compose v2 plugin, at least
+`2.1.1` for `--wait`; a service the tests reach through a published port is on `localhost`. When the
+services do not come up, the step prints their logs and fails the job.
+
+Both steps run the file as one Compose project named after the run and its attempt
+(`test-services-<run id>-<attempt>`), so two jobs sharing one Docker host never adopt or remove each
+other's services, and a run killed before the stop step leaves nothing the next run would reuse. A
+`container_name:` or a fixed host port in the file still allows one such job per host at a time: a
+second one fails to start, rather than breaking the first, and a container a killed run left behind
+keeps that name or port until it is removed. The images come from wherever the file names them, so a
+cold agent pulling from Docker Hub counts against its anonymous pull limit; a project that meets it
+names a mirror or another registry in the file.
+
+The GitHub Actions `tests > test:all` job of `pdm.yaml` runs the same two steps. The GitLab CI
+`test:all` job starts no test services: its `.pdm` image has no Docker CLI, and starting containers
+there would need a Docker-in-Docker service on a privileged runner.
 
 #### Usage Example (Dart / Flutter)
 

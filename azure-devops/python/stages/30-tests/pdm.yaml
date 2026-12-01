@@ -27,6 +27,27 @@ stages:
           - template: '../../abstracts/pdm-python3.14.yaml'
             parameters:
               PYTHON_VERSION: ${{ parameters.PYTHON_VERSION }}
+          # A project whose tests need services -- a database in a container -- keeps a Compose
+          # file at this fixed path, as the delivery stage builds `.ci/stages/40-delivery/app.Dockerfile`,
+          # and `pdm run test` runs against them. Without the file this step only says so and the
+          # job is what it always was. The Compose project is named after the run and its attempt,
+          # so two jobs on one Docker host never share services, and a run killed before the stop
+          # step leaves nothing the next one would reuse; the service logs are printed when the
+          # services do not come up. The GitHub action runs the same two steps; see README.md,
+          # "Services for the Python Tests".
+          - script: |
+              if [ -f '.ci/stages/30-tests/compose.yaml' ]; then
+                docker compose version
+                project="test-services-${BUILD_BUILDID:-${GITHUB_RUN_ID:-local}}-${SYSTEM_JOBATTEMPT:-${GITHUB_RUN_ATTEMPT:-1}}"
+                docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' up --detach --wait || {
+                  docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' logs
+                  exit 1
+                }
+              else
+                echo 'No .ci/stages/30-tests/compose.yaml: no test services to start.'
+              fi
+            displayName: 'Start Test Services'
+
           - script: |
               pdm run test
             displayName: 'Run Tests'
@@ -47,5 +68,15 @@ stages:
               artifactName: 'coverage'
               targetPath: 'build/reports'
             displayName: 'Publish Coverage Files'
+
+          # After the tests failed too, so a self-hosted agent keeps no container or volume. The
+          # project name is the start step's.
+          - script: |
+              if [ -f '.ci/stages/30-tests/compose.yaml' ]; then
+                project="test-services-${BUILD_BUILDID:-${GITHUB_RUN_ID:-local}}-${SYSTEM_JOBATTEMPT:-${GITHUB_RUN_ATTEMPT:-1}}"
+                docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' down --volumes
+              fi
+            displayName: 'Stop Test Services'
+            condition: always()
 
         continueOnError: false

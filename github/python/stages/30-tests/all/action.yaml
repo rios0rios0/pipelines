@@ -21,6 +21,26 @@ runs:
         pdm install -v
       shell: 'bash'
 
+    - name: 'Start test services'
+      # A project whose tests need services -- a database in a container -- keeps a Compose file
+      # at this fixed path, and `pdm run test` runs against them. Without the file this step only
+      # says so. The Compose project is named after the run and its attempt, so two jobs on one
+      # Docker host never share services, and the service logs are printed when the services do
+      # not come up. The same two steps as the Azure DevOps test stage; see README.md, "Services
+      # for the Python Tests".
+      run: |
+        if [ -f '.ci/stages/30-tests/compose.yaml' ]; then
+          docker compose version
+          project="test-services-${BUILD_BUILDID:-${GITHUB_RUN_ID:-local}}-${SYSTEM_JOBATTEMPT:-${GITHUB_RUN_ATTEMPT:-1}}"
+          docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' up --detach --wait || {
+            docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' logs
+            exit 1
+          }
+        else
+          echo 'No .ci/stages/30-tests/compose.yaml: no test services to start.'
+        fi
+      shell: 'bash'
+
     - name: 'Run tests'
       run: pdm run test
       shell: 'bash'
@@ -39,3 +59,14 @@ runs:
       # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job:
       # the report is evidence, and the step above already decided pass or fail.
       continue-on-error: true
+
+    # After the tests failed too, so a self-hosted runner keeps no container or volume. The
+    # project name is the start step's.
+    - name: 'Stop test services'
+      run: |
+        if [ -f '.ci/stages/30-tests/compose.yaml' ]; then
+          project="test-services-${BUILD_BUILDID:-${GITHUB_RUN_ID:-local}}-${SYSTEM_JOBATTEMPT:-${GITHUB_RUN_ATTEMPT:-1}}"
+          docker compose -p "$project" -f '.ci/stages/30-tests/compose.yaml' down --volumes
+        fi
+      shell: 'bash'
+      if: always()

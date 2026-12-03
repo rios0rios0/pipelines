@@ -203,10 +203,10 @@ HADOLINT_SHA256_ARM64="f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35
 # upstream: github-release github/codeql-action
 # osv: none
 # checksums: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz.checksum.txt
-CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.5"
+CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.6"
 CODEQL_BUNDLE_VERSION="${CODEQL_BUNDLE_VERSION:-${CODEQL_BUNDLE_PINNED_VERSION}}"
 # asset: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz
-CODEQL_BUNDLE_SHA256_LINUX64="a5f205466b976ea9b345957fc133eeea9021e71aeffc99243ec7b9e99b1d6ed5"
+CODEQL_BUNDLE_SHA256_LINUX64="89824352b54c92eaff54dfcd27cfada6cb579a4c09d6668eba01a32d5a63745d"
 
 # upstream: github-release google/osv-scanner
 # osv: Go github.com/google/osv-scanner/v2
@@ -227,10 +227,10 @@ OSV_SCANNER_SHA256_ARM64="983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22
 # digest the way it does for any release binary. The wheel's dependencies are
 # resolved by pip within the ranges the wheel declares, binary-only.
 # upstream: pypi checkov
-CHECKOV_PINNED_VERSION="3.4.6"
+CHECKOV_PINNED_VERSION="3.4.11"
 CHECKOV_VERSION="${CHECKOV_VERSION:-${CHECKOV_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/c/checkov/checkov-{version}-py3-none-any.whl
-CHECKOV_SHA256="bbc2a90f803ec38ecfd8ed41a12388a5ec4a9ca992e925b7bddfcbc5a0530a5e"
+CHECKOV_SHA256="0428beda741db4fa056731f76c1b2145a31ea518081a72d8d8af403e539a6df7"
 
 # --- Language tooling --------------------------------------------------------
 
@@ -306,10 +306,10 @@ GORELEASER_SHA256_AMD64_DEB="2710e9740185be82b6929c78b695b455a09975e231bddbb8e29
 # ansible-core among them, whose `ansible-playbook --syntax-check` the lint runs
 # -- are resolved by pip within the ranges the wheel declares.
 # upstream: pypi ansible-lint
-ANSIBLE_LINT_PINNED_VERSION="26.11.0"
+ANSIBLE_LINT_PINNED_VERSION="26.11.1"
 ANSIBLE_LINT_VERSION="${ANSIBLE_LINT_VERSION:-${ANSIBLE_LINT_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/a/ansible-lint/ansible_lint-{version}-py3-none-any.whl
-ANSIBLE_LINT_SHA256="b778ea87fa873384b373e8c3fe53a06b3acc7b72ac283e2d2070f76fdf9f8358"
+ANSIBLE_LINT_SHA256="c1d2c1cec0448ffae4df0d8960114936c403343fe988dccd9e609726fe851ffa"
 
 # --- Terraform / Terragrunt tooling ------------------------------------------
 
@@ -326,12 +326,12 @@ TFLINT_SHA256_ARM64="1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c468600
 # upstream: github-release gruntwork-io/terragrunt
 # osv: Go github.com/gruntwork-io/terragrunt
 # checksums: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/SHA256SUMS
-TERRAGRUNT_PINNED_VERSION="1.2.2"
+TERRAGRUNT_PINNED_VERSION="1.2.3"
 TERRAGRUNT_VERSION="${TERRAGRUNT_VERSION:-${TERRAGRUNT_PINNED_VERSION}}"
 # asset: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/terragrunt_linux_amd64
-TERRAGRUNT_SHA256_AMD64="1ba4ad11cf6ac277e8ba59a3fdceb8576778e22f6a24bedd542e91bad9f36491"
+TERRAGRUNT_SHA256_AMD64="f55f5943f7a5976b1a3675bbbe540cf81bbba3e415c18e980203f0fd664dae6b"
 # asset: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/terragrunt_linux_arm64
-TERRAGRUNT_SHA256_ARM64="a730c7daf2fb7dd13e6e7b016b3a89fd4f546bc81a31f8ff19474866c566b755"
+TERRAGRUNT_SHA256_ARM64="ac27de1383e298a91a4268b5f300852a9ef96bf2b07b4603b5784fd790b9dc05"
 
 # `rios0rios0/terra` is first-party, which changes nothing about the download:
 # the templates fetched `install.sh` from the `main` BRANCH and piped it into a
@@ -342,12 +342,12 @@ TERRAGRUNT_SHA256_ARM64="a730c7daf2fb7dd13e6e7b016b3a89fd4f546bc81a31f8ff1947486
 # upstream: github-release rios0rios0/terra
 # osv: none
 # checksums: https://github.com/rios0rios0/terra/releases/download/{version}/checksums.txt
-TERRA_PINNED_VERSION="1.18.20"
+TERRA_PINNED_VERSION="1.18.21"
 TERRA_VERSION="${TERRA_VERSION:-${TERRA_PINNED_VERSION}}"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-amd64.tar.gz
-TERRA_SHA256_AMD64="4ae97e5c08f8e45132f40c2b1597f79403d11eb3935cbac479c6bb6a4d0bafb8"
+TERRA_SHA256_AMD64="4d90a9d6ac2cbf3c0d38b8c4ed8ea30d0253b7e543db45917de454ae0decc4f0"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-arm64.tar.gz
-TERRA_SHA256_ARM64="035031457365e761fa4acb345767751beb665209be4e93eda9d7a0f39e47d63b"
+TERRA_SHA256_ARM64="a8b4e93e86bdf3a4358eac8ccd573b457745944a514ba096993d05f5487e82d3"
 
 # --- Helm charts and Argo CD tooling -----------------------------------------
 
@@ -402,12 +402,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.15"
+FLYCTL_PINNED_VERSION="0.5.18"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="88136c52952fe75371d3a156b840b7999c6554a5d501e29b0ca7348cd701065b"
+FLYCTL_SHA256_X86_64="1fbf7ce538ab8aae6500ece68fc18de4b056d16ab02464d058cd93da87ac0972"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="bb26f89801cbc3ff16b3f266aefc1215ef2c52049a1146c387d56b5f66f5f294"
+FLYCTL_SHA256_ARM64="0fde78e5d2fa5b827fc950f6b4d6b6331ec2a97d0f89f8140138a080c9dce104"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -491,7 +491,7 @@ NETLIFY_CLI_SPEC="${NETLIFY_CLI_SPEC:-netlify-cli@27}"
 # upstream: github-release SonarSource/sonar-scanner-cli-docker
 # osv: none
 # image: sonarsource/sonar-scanner-cli
-SONAR_SCANNER_CLI_PINNED_VERSION="12.4.0.4321_8.4.0"
+SONAR_SCANNER_CLI_PINNED_VERSION="12.5.0.4351_8.5.0"
 
 # Node.js, as the GitLab CI JavaScript images (`node:<release>-trixie` in
 # `gitlab/javascript/abstracts/`) and the Azure DevOps `UseNode@1` inputs name
@@ -590,7 +590,7 @@ HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.0.0}"
 # upstream: pypi vulture
 VULTURE_SPEC="${VULTURE_SPEC:-vulture==2.16}"
 # upstream: pypi semgrep
-SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.186.0}"
+SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.187.0}"
 # upstream: rubygems bundler-audit
 BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride

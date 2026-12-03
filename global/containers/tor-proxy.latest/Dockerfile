@@ -47,7 +47,7 @@ FROM caddy:2.11.4-builder-alpine@sha256:0aa610043dab5da82ad0a0268e46bb852785e6f5
 RUN xcaddy build \
 	--with github.com/mholt/caddy-l4@v0.1.2
 
-FROM alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000
+FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
 
 ENV TOR_HOME /home/tor
 RUN apk add --no-cache tor supervisor

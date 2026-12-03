@@ -1,4 +1,4 @@
-FROM eclipse-temurin:8-jre@sha256:1ddd5cc9ac1dac409c938e97db3e39553e89355632cd93ef3bd2604c42a2adc2
+FROM eclipse-temurin:8-jre@sha256:df1a421b9cf9de7afab93da138f4107b6cafcf8464789d812bd983054e599acb
 
 # Note: https://rtyley.github.io/bfg-repo-cleaner/
 ENV BFG_VERSION 1.14.0

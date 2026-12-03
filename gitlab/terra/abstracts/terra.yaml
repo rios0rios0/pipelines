@@ -11,7 +11,7 @@ include:
   # `tests/terratest/` requires one (Terratest suites frequently pin
   # `go 1.26`+). Bumping from 1.23 unblocks consumers whose terratest
   # `go.mod` declares a Go version the base image can't satisfy.
-  image: 'golang:1.27.4@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666'
+  image: 'golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5'
   before_script:
     - !reference [.scripts-repo, before_script]
     - "$SCRIPTS_DIR/global/scripts/languages/terraform/terra/install.sh"

@@ -161,7 +161,7 @@ runs:
       shell: 'bash'
 
     - name: 'Initialize CodeQL'
-      uses: 'github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea' # v4.39.4
+      uses: 'github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934' # v4.39.5
       with:
         languages: ${{ inputs.codeql_language }}
         # The suite `run.sh` analyses with (`<language>-security-and-quality.qls`), so this job
@@ -172,13 +172,13 @@ runs:
         config-file: "${{ steps.codeql_config.outputs.file }}"
 
     - name: 'Autobuild'
-      uses: 'github/codeql-action/autobuild@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea' # v4.39.4
+      uses: 'github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934' # v4.39.5
 
     # Analysis only. The upload is a step of its own below, so code scanning being unavailable can
     # never be what fails this one; the database upload is skipped where nothing may be uploaded.
     - name: 'Perform CodeQL Analysis'
       id: 'analyze'
-      uses: 'github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea' # v4.39.4
+      uses: 'github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934' # v4.39.5
       with:
         category: "/language:${{ inputs.codeql_language }}"
         output: "${{ runner.temp }}/codeql-sarif"
@@ -218,7 +218,7 @@ runs:
     - name: 'Upload Results to Code Scanning'
       if: "always() && steps.analyze.outcome == 'success' && (inputs.upload == 'always' || (inputs.upload == 'failure-only' && failure()))"
       continue-on-error: true
-      uses: 'github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea' # v4.39.4
+      uses: 'github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934' # v4.39.5
       with:
         sarif_file: "${{ steps.analyze.outputs.sarif-output }}"
         category: "/language:${{ inputs.codeql_language }}"

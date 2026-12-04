@@ -24,7 +24,7 @@ privately and fix them.
 | [KI-06](#ki-06--terra-install-stops-when-github-rate-limits-its-lookup) | `.github/workflows/terra.yaml`, `code-check > style:terra-format` and `tests > test:all`; `gitlab/terra/abstracts/terra.yaml`; `azure-devops/terra/abstracts/terra.yaml` | `terra install` stops when GitHub rate-limits its lookup | Fixed in #801 |
 | [KI-07](#ki-07--the-go-sbom-generator-finds-no-main-package-outside-a-maingo) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator finds no `main` package outside a `main.go` | Fixed in #829 |
 | [KI-08](#ki-08--the-go-sbom-generator-needs-a-module-at-the-repository-root) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator needs a module at the repository root | Fixed in #831 |
-| [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Open |
+| [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Fixed in #847 |
 
 ## KI-01 — The Dart test job has no timeout
 
@@ -387,4 +387,4 @@ privately and fix them.
   - The pin trails the newest PDM by at least the cooldown, so a release that changes the lock
     format again can repeat this. A consumer avoids it by locking with the pinned PDM, or by naming
     the packages its jobs need in a dependency group, where neither format puts a marker on them.
-- **Status:** Open.
+- **Status:** Fixed in #847. GitLab CI follows once its image digest is re-pinned.

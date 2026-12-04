@@ -47,6 +47,6 @@ steps:
     displayName: "Use Python ${{ parameters.PYTHON_VERSION }}"
 
   - script: |
-      python -m pip install --only-binary :all: "pdm==2.29.7" "unearth==0.19.0" "hishel==2.0.0"
+      python -m pip install --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.0.0"
       pdm install
     displayName: 'Install PDM + Dependencies'

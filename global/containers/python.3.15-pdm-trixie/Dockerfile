@@ -18,6 +18,6 @@ FROM python:3.15-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3
 # An unversioned install bakes whatever PyPI served on build day into the
 # image, and an sdist runs its `setup.py` during the build. `--no-cache-dir`
 # keeps pip's wheel cache out of the layer (hadolint DL3042).
-RUN pip install --no-cache-dir --only-binary :all: "pdm==2.29.7" "unearth==0.19.0" "hishel==2.0.0"
+RUN pip install --no-cache-dir --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.0.0"
 RUN groupadd --system -g 1001 app_user \
   && useradd --system --create-home -g 1001 --no-user-group -u 1001 app_user

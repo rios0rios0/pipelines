@@ -24,6 +24,7 @@ privately and fix them.
 | [KI-06](#ki-06--terra-install-stops-when-github-rate-limits-its-lookup) | `.github/workflows/terra.yaml`, `code-check > style:terra-format` and `tests > test:all`; `gitlab/terra/abstracts/terra.yaml`; `azure-devops/terra/abstracts/terra.yaml` | `terra install` stops when GitHub rate-limits its lookup | Fixed in #801 |
 | [KI-07](#ki-07--the-go-sbom-generator-finds-no-main-package-outside-a-maingo) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator finds no `main` package outside a `main.go` | Fixed in #829 |
 | [KI-08](#ki-08--the-go-sbom-generator-needs-a-module-at-the-repository-root) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator needs a module at the repository root | Fixed in #831 |
+| [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Open |
 
 ## KI-01 — The Dart test job has no timeout
 
@@ -351,3 +352,39 @@ privately and fix them.
   repository it was reproduced on, the four module BOMs and the repository project's BOM validate
   with Dependency-Track 5.0.5's own validator.
 - **Status:** Fixed in #831.
+
+## KI-09 — PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote
+
+- **Where:** `PDM_SPEC` in `global/scripts/shared/pinned-versions.sh` and its copies: the
+  `Install PDM + Dependencies` step of `azure-devops/python/abstracts/pdm-python3.14.yaml`, which
+  the Azure DevOps Python jobs run, `report:dependency-track` included; the PDM install of
+  `github/python/stages/10-code-check/pdm-lint`, `10-code-check/vulture`, `20-security/safety` and
+  `30-tests/all`; the `python.3.14-pdm-trixie` image, which GitLab CI runs through
+  `gitlab/python/abstracts/pdm.yaml`; and the `python.3.15-pdm-trixie` image.
+- **What happens:**
+  - PDM 2.29.8, published on 2026-11-30, writes `lock_version = "4.6.0"`. That format keeps an
+    `extra` marker on each dependency of an extra, such as
+    `"referencing>=0.28.4; extra == \"validation\" or extra == \"json-validation\""` in the
+    entry of `cyclonedx-python-lib`.
+  - PDM 2.29.7, the pinned release, warns `Lockfile is not compatible with PDM` on such a lock,
+    rewrites it in place as `4.5.1` and reads those markers as never matching: the dependencies of
+    the extras are missing from the lock it writes and from the environment it installs.
+  - A lock comes from whichever PDM locked it, so a developer or an update bot on the newest PDM
+    hands CI a `4.6.0` lock. On 2026-12-03, a consumer's default-branch build failed
+    `report:dependency-track` that way: `cyclonedx-py` stopped with "This functionality requires
+    optional dependencies", since `jsonschema`, `referencing` and `lxml` were not installed. With
+    that lock, 2.29.7 installs 95 packages and rewrites the lock; 2.29.8 installs the 114 it names
+    and leaves it unchanged.
+- **The fix:**
+  - `PDM_SPEC` and its copies moved to 2.29.8, which reads both formats. On a `4.5.1` lock it
+    installs the same packages as 2.29.7 and leaves the lock unchanged. Its own requirements are
+    those of 2.29.7, so the `unearth` and `hishel` pins beside it hold.
+  - 2.29.8 was adopted four days after its release instead of a week, under a one-time
+    `cooldown=4` on the pin, to be removed once it is past the default cooldown on 2026-12-07.
+  - The Azure DevOps abstract and the GitHub Actions steps install 2.29.8 from the merge on. GitLab
+    CI runs the image pinned by digest in `gitlab/python/abstracts/pdm.yaml`, which reaches 2.29.8
+    once the scheduled dependency update pins the image the merge rebuilds.
+  - The pin trails the newest PDM by at least the cooldown, so a release that changes the lock
+    format again can repeat this. A consumer avoids it by locking with the pinned PDM, or by naming
+    the packages its jobs need in a dependency group, where neither format puts a marker on them.
+- **Status:** Open.

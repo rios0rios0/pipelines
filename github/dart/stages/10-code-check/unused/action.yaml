@@ -68,6 +68,7 @@ runs:
       with:
         path: |
           ~/.local/share/flutter
+          ~/.local/share/flutter-versions
           ~/.local/share/dart-sdk
           ~/.pub-cache
         key: "dart-${{ runner.os }}-${{ inputs.flutter_version }}-${{ inputs.dart_sdk_version }}-${{ hashFiles('**/pubspec.lock') }}"

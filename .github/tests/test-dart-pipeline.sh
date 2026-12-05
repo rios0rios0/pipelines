@@ -10,7 +10,7 @@ set -e
 # `global/scripts/languages/dart/`, the Dart Semgrep ruleset, and the templates
 # on all three platforms.
 #
-# Five classes of assertion, each pinning something that would otherwise fail
+# Six classes of assertion, each pinning something that would otherwise fail
 # silently or late:
 #
 #   1. STRUCTURAL -- every stage is wired on GitHub Actions, GitLab CI and Azure
@@ -45,12 +45,20 @@ set -e
 #      sentinel and greps the whole report tree for it. This assertion must never
 #      be relaxed.
 #
+#   6. THE PINNED SDK -- a `FLUTTER_VERSION` that names an exact version must be
+#      the Flutter every later step runs, on a machine that already has another
+#      one, without changing any SDK another job may be running. A runner that
+#      quietly kept its own Flutter builds with it and stays green, which is how
+#      a pool of self-hosted runners came to build one commit with different
+#      Flutters.
+#
 # The whole suite runs OFFLINE with no Dart SDK, no Flutter SDK and no network:
 # the run scripts are driven under `DART_DRY_RUN=true`, which resolves and
-# records every command without installing or executing anything. Semgrep
-# assertions that need the binary are skipped when it is absent (the repository's
-# CI job does not install it), but the ruleset's presence and YAML validity are
-# always checked.
+# records every command without installing or executing anything. Section 13
+# installs SDKs for real, from fixture archives a stub `curl` serves from disk.
+# Semgrep assertions that need the binary are skipped when it is absent (the
+# repository's CI job does not install it), but the ruleset's presence and YAML
+# validity are always checked.
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
@@ -135,10 +143,13 @@ yaml_query() {
 #     reads it, and a `core.quotePath = false` there changes what it lists;
 #   - none of the developer's own DART_*, FLUTTER_* or PUB_* settings, PREFIX or
 #     REPORT_PATH, each of which changes what a script does -- so they are
-#     dropped from this suite's environment before anything runs.
+#     dropped from this suite's environment before anything runs;
+#   - neither `GITHUB_PATH` nor `TF_BUILD`: `dart_publish_sdk_path` hands the SDK
+#     to later CI steps through them, and under GitHub Actions the first is the
+#     file THIS suite's own job reads its PATH from.
 for variable in $(compgen -e); do
   case "$variable" in
-    DART_* | FLUTTER_* | PUB_* | PREFIX | REPORT_PATH) unset "$variable" ;;
+    DART_* | FLUTTER_* | PUB_* | PREFIX | REPORT_PATH | GITHUB_PATH | TF_BUILD) unset "$variable" ;;
   esac
 done
 HERMETIC_HOME="$WORK_DIR/home"
@@ -1840,6 +1851,708 @@ done < <({
 } | LC_ALL=C sort -u)
 assert_true "the YAML sweep found the templates it checks" "[[ $YAML_FILES -ge 30 ]]"
 assert_equals "every Dart template and example is valid YAML" "" "$YAML_ERRORS"
+
+# ---------------------------------------------------------------------------
+echo ""
+echo "--- 13. A pinned FLUTTER_VERSION is the Flutter every later step runs ---"
+# ---------------------------------------------------------------------------
+
+# Every case above runs under DART_DRY_RUN, which skips the SDK entirely. These
+# drive `dart_ensure_sdk` for real, and still offline: fixture SDKs whose
+# `flutter` answers `--version --machine` and nothing else, release archives of
+# them with a manifest carrying their digests, and a `curl` that serves both
+# from disk and records every URL it is asked for. Each case runs under a HOME of
+# its own, and the PATH holds no directory with a `flutter` or a `dart` in it, so
+# a developer's own SDK cannot change the verdict.
+if command -v xz > /dev/null 2>&1 && command -v sha256sum > /dev/null 2>&1; then
+  # Physical, because a `flutter` found on PATH is reported by its physical root.
+  PIN_DIR="$(cd -P "$WORK_DIR" && pwd -P)/pin" || exit 1
+  PIN_STUBS="$PIN_DIR/stubs"
+  PIN_RELEASES="$PIN_DIR/releases"
+  mkdir -p "$PIN_STUBS" "$PIN_RELEASES"
+
+  # The launcher every fixture SDK carries: `--version --machine` prints the
+  # `.machine.json` beside it, found through links the way the real launcher
+  # finds its own root; anything else succeeds and does nothing.
+  cat > "$PIN_DIR/launcher" <<'EOF'
+#!/usr/bin/env sh
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="${self%/*}/$link" ;;
+  esac
+done
+if [ "$1" = "--version" ] && [ "$2" = "--machine" ]; then
+  exec cat "${self%/*}/.machine.json"
+fi
+exit 0
+EOF
+
+  # fake_flutter_sdk <root> <version> [json|legacy|machine|unreadable]
+  #
+  # A Flutter SDK as far as these scripts can tell -- `bin/flutter`, `bin/dart`,
+  # `packages/flutter_tools` -- recording <version> the way the layout says:
+  #   json        `bin/cache/flutter.version.json`, as current SDKs and their archives do
+  #   legacy      a root `version` file, as SDKs before that did
+  #   machine     no file: only `flutter --version --machine` says, as for a checkout never run
+  #   unreadable  no file, and `flutter --version --machine` fails
+  fake_flutter_sdk() {
+    local root="$1" version="$2" layout="${3:-json}"
+    mkdir -p "$root/bin/cache" "$root/packages/flutter_tools"
+    cp "$PIN_DIR/launcher" "$root/bin/flutter"
+    printf '#!/usr/bin/env sh\nexit 0\n' > "$root/bin/dart"
+    chmod +x "$root/bin/flutter" "$root/bin/dart"
+    case "$layout" in
+      json)
+        printf '{\n  "frameworkVersion": "%s",\n  "channel": "stable"\n}\n' "$version" \
+          > "$root/bin/cache/flutter.version.json"
+        ;;
+      legacy) printf '%s\n' "$version" > "$root/version" ;;
+      *) ;;
+    esac
+    if [[ "$layout" != "unreadable" ]]; then
+      printf '{\n  "frameworkVersion": "%s",\n  "channel": "stable",\n  "flutterRoot": "%s"\n}\n' \
+        "$version" "$root" > "$root/bin/.machine.json"
+    fi
+  }
+
+  # The release archive of a fixture Flutter <version>, under both names
+  # `dart_resolve_flutter_archive` composes (x64 and arm64), so the suite runs on
+  # either architecture.
+  make_release() {
+    local version="$1"
+    fake_flutter_sdk "$PIN_DIR/build/$version/flutter" "$version" json
+    tar -cJf "$PIN_RELEASES/flutter_linux_${version}-stable.tar.xz" -C "$PIN_DIR/build/$version" flutter
+    cp "$PIN_RELEASES/flutter_linux_${version}-stable.tar.xz" \
+      "$PIN_RELEASES/flutter_linux_arm64_${version}-stable.tar.xz"
+  }
+  for version in 3.47.0 3.50.1 3.50.2; do
+    make_release "$version"
+  done
+  # Two releases that are not what they say: 3.49.9 is not an archive at all,
+  # and 3.49.8 unpacks a Flutter that reports 3.47.0. The manifest below
+  # publishes the digest of what is served, so both pass the download check and
+  # are caught only after it.
+  for name in flutter_linux_3.49.9-stable.tar.xz flutter_linux_arm64_3.49.9-stable.tar.xz; do
+    printf 'not an archive\n' > "$PIN_RELEASES/$name"
+  done
+  for name in flutter_linux_3.49.8-stable.tar.xz flutter_linux_arm64_3.49.8-stable.tar.xz; do
+    cp "$PIN_RELEASES/flutter_linux_3.47.0-stable.tar.xz" "$PIN_RELEASES/$name"
+  done
+
+  # `releases_linux.json` as Google publishes it: every archive with its sha256,
+  # and 3.50.2 as the current stable release.
+  for archive in "$PIN_RELEASES"/flutter_linux_*.tar.xz; do
+    name="${archive##*/}"
+    version="${name#flutter_linux_}"
+    arch="x64"
+    if [[ "$version" == arm64_* ]]; then
+      arch="arm64"
+      version="${version#arm64_}"
+    fi
+    version="${version%-stable.tar.xz}"
+    jq -n --arg archive "stable/linux/$name" --arg version "$version" --arg arch "$arch" \
+      --arg sha "$(sha256sum "$archive" | cut -d' ' -f1)" \
+      '{hash: ("hash-" + $version), channel: "stable", version: $version, dart_sdk_arch: $arch,
+        archive: $archive, sha256: $sha}'
+  done | jq -s '{current_release: {stable: "hash-3.50.2"}, releases: .}' \
+    > "$PIN_RELEASES/releases_linux.json"
+
+  # `curl` as the SDK install calls it: serves a release or the manifest from
+  # disk, `-o` or stdout, and records the URL; a name it does not hold is a 404,
+  # which `curl -f` reports as exit 22. PIN_CURL_DELAY holds every transfer, so
+  # jobs started together are all downloading at once.
+  cat > "$PIN_STUBS/curl" <<'EOF'
+#!/usr/bin/env sh
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    https://*) url="$1" ;;
+  esac
+  shift
+done
+printf '%s\n' "$url" >> "$PIN_CURL_LOG"
+src="$PIN_RELEASES/${url##*/}"
+[ -f "$src" ] || exit 22
+sleep "${PIN_CURL_DELAY:-0}"
+if [ -n "$out" ]; then
+  cat "$src" > "$out"
+else
+  cat "$src"
+fi
+EOF
+  chmod +x "$PIN_STUBS/curl"
+
+  # The suite's PATH less every directory that holds a `flutter` or a `dart`
+  # (`~/.local/bin` on a developer's machine), behind the stub `curl`.
+  PIN_PATH="$PIN_STUBS"
+  IFS=: read -r -a PIN_ENTRIES <<< "$HERMETIC_PATH"
+  for entry in "${PIN_ENTRIES[@]}"; do
+    if [[ -n "$entry" && ! -e "$entry/flutter" && ! -e "$entry/dart" ]]; then
+      PIN_PATH="$PIN_PATH:$entry"
+    fi
+  done
+
+  PIN_PROJECT="$(make_project pinapp flutter)"
+
+  # pin_job <home> [VAR=value...]
+  #
+  # One CI step's worth of `dart_ensure_sdk` in the Flutter fixture project,
+  # under <home>, with PIN_EXTRA_PATH (a runner's own SDK, say) ahead of the PATH
+  # above. Prints `status=`, then the `flutter` and `dart` it leaves first on
+  # PATH and the version that `flutter` reports -- what every later command of
+  # the step runs, read with nothing but `sed` so the verdict depends on no
+  # helper of the code under test. The log goes to PIN_LOG (default
+  # <home>/ensure.log), every URL fetched to <home>/curl.log.
+  pin_job() {
+    local home="$1"
+    shift
+    mkdir -p "$home"
+    : >> "$home/curl.log"
+    (
+      cd "$PIN_PROJECT" || exit 1
+      status=0
+      hermetic env -u GITHUB_PATH -u TF_BUILD -u CI HOME="$home" \
+        PATH="${PIN_EXTRA_PATH:+$PIN_EXTRA_PATH:}$PIN_PATH" PIN_RELEASES="$PIN_RELEASES" \
+        PIN_CURL_LOG="$home/curl.log" PIN_LOG="$home/ensure.log" "$@" \
+        sh -c '
+          . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh"
+          dart_ensure_sdk > "$PIN_LOG" 2>&1
+          echo "flutter=$(command -v flutter)"
+          echo "dart=$(command -v dart)"
+          echo "runs=$(flutter --version --machine 2> /dev/null \
+            | sed -n "s/^.*\"frameworkVersion\": \"\([^\"]*\)\".*\$/\1/p")"
+        ' || status=$?
+      echo "status=$status"
+    )
+  }
+
+  # publish_job <home> [VAR=value...]: `dart_ensure_sdk` and then
+  # `dart_publish_sdk_path`, as a setup step runs them; prints what the second
+  # wrote to stdout, the channel Azure DevOps reads.
+  publish_job() {
+    local home="$1"
+    shift
+    mkdir -p "$home"
+    (
+      cd "$PIN_PROJECT" || exit 1
+      hermetic env -u GITHUB_PATH -u TF_BUILD -u CI HOME="$home" PATH="$PIN_PATH" \
+        PIN_RELEASES="$PIN_RELEASES" PIN_CURL_LOG="$home/curl.log" "$@" \
+        sh -c '
+          . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh"
+          dart_ensure_sdk > "$HOME/publish.log" 2>&1
+          dart_publish_sdk_path
+        ' || true
+    )
+  }
+
+  # field <name> <output>: the value of a `name=value` line a job printed
+  field() { sed -n "s/^$1=//p" <<< "$2"; }
+
+  # reports <flutter>: the version a fixture `flutter` reports, read with `sed`
+  # alone, as `pin_job` reads it
+  reports() { "$1" --version --machine 2> /dev/null | sed -n 's/^.*"frameworkVersion": "\([^"]*\)".*$/\1/p'; }
+
+  # fingerprint <dir>: changes when anything under <dir> is added, removed,
+  # renamed or rewritten
+  fingerprint() {
+    { find "$1" -print | LC_ALL=C sort; find "$1" -type f -exec cksum {} + | LC_ALL=C sort; } | cksum
+  }
+
+  # version_of <sdk-root>: what `dart_flutter_sdk_version` reads there
+  version_of() {
+    hermetic env PATH="$PIN_PATH" sh -c \
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_sdk_version "$1"' sh "$1"
+  }
+
+  # stale_host <home>: a self-hosted runner's HOME after an earlier pin -- 3.47.0
+  # unpacked at `~/.local/share/flutter` and linked from `~/.local/bin`, which the
+  # scripts put on PATH. The state of the runners that built with an older
+  # Flutter whatever FLUTTER_VERSION said.
+  stale_host() {
+    fake_flutter_sdk "$1/.local/share/flutter" 3.47.0 json
+    mkdir -p "$1/.local/bin"
+    ln -s "$1/.local/share/flutter/bin/flutter" "$1/.local/bin/flutter"
+    ln -s "$1/.local/share/flutter/bin/dart" "$1/.local/bin/dart"
+  }
+
+  echo "  (the pin)"
+  # given
+  for value in 3.50.1 3.51.0-0.3.pre; do
+    # when
+    PIN="$(hermetic env FLUTTER_VERSION="$value" sh -c \
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_pin || echo "(none)"')"
+    # then
+    assert_equals "FLUTTER_VERSION=$value pins $value" "$value" "$PIN"
+  done
+  # given: values that name no exact version, two of which would climb out of the install root
+  for value in '' stable latest 3.50 v1.12.13+hotfix.9 ../3.50.1 '3.50.1/../../x' '3.50.1 '; do
+    # when
+    PIN="$(hermetic env FLUTTER_VERSION="$value" sh -c \
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_pin || echo "(none)"')"
+    # then
+    assert_equals "FLUTTER_VERSION='$value' pins nothing" "(none)" "$PIN"
+  done
+
+  echo "  (reading an SDK's version)"
+  # given: SDKs of 3.50.1 recording it every way one does, and one that cannot
+  for layout in json legacy machine unreadable; do
+    fake_flutter_sdk "$PIN_DIR/layout-$layout" 3.50.1 "$layout"
+  done
+  fake_flutter_sdk "$PIN_DIR/layout-minified" 3.50.1 unreadable
+  printf '{"frameworkVersion":"3.50.1","channel":"stable"}' \
+    > "$PIN_DIR/layout-minified/bin/cache/flutter.version.json"
+  # when
+  VERSION_JSON="$(version_of "$PIN_DIR/layout-json")"
+  VERSION_MINIFIED="$(version_of "$PIN_DIR/layout-minified")"
+  VERSION_LEGACY="$(version_of "$PIN_DIR/layout-legacy")"
+  VERSION_MACHINE="$(version_of "$PIN_DIR/layout-machine")"
+  VERSION_UNREADABLE="$(version_of "$PIN_DIR/layout-unreadable")"
+
+  # then
+  assert_equals "version: read from bin/cache/flutter.version.json" "3.50.1" "$VERSION_JSON"
+  assert_equals "version: read from a one-line flutter.version.json" "3.50.1" "$VERSION_MINIFIED"
+  assert_equals "version: read from an older SDK's root version file" "3.50.1" "$VERSION_LEGACY"
+  assert_equals "version: asked of flutter --version --machine when no file records it" \
+    "3.50.1" "$VERSION_MACHINE"
+  assert_equals "version: nothing when no file records it and flutter cannot say" "" "$VERSION_UNREADABLE"
+
+  echo "  (a runner whose ~/.local/bin links another Flutter -- the defect)"
+  # given
+  HOME_STALE="$PIN_DIR/home-stale"
+  stale_host "$HOME_STALE"
+  STALE_SDK="$HOME_STALE/.local/share/flutter"
+  PINNED_SDK="$HOME_STALE/.local/share/flutter-versions/3.50.1"
+  STALE_BEFORE="$(fingerprint "$STALE_SDK")"
+
+  # when
+  OUT="$(pin_job "$HOME_STALE" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "pinned: the step succeeds" "0" "$(field status "$OUT")"
+  assert_equals "pinned: every later command runs the pinned Flutter, not the 3.47.0 on PATH" \
+    "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pinned: flutter resolves to the pinned SDK, installed beside the stale one" \
+    "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "pinned: dart is the pinned SDK's own, not the stale ~/.local/bin/dart" \
+    "$PINNED_SDK/bin/dart" "$(field dart "$OUT")"
+  assert_true "pinned: one line names the version found, the pin and where the pin is installed" \
+    "grep -qxF 'FLUTTER_VERSION is 3.50.1, but the Flutter at $STALE_SDK is 3.47.0; this job uses Flutter 3.50.1 from $PINNED_SDK.' '$HOME_STALE/ensure.log'"
+  assert_equals "pinned: the pinned release is downloaded once" \
+    "1" "$(grep -c 'flutter_linux_\(arm64_\)\{0,1\}3\.50\.1-stable\.tar\.xz$' "$HOME_STALE/curl.log" || true)"
+  assert_true "pinned: ...and checked against the digest the release manifest publishes" \
+    "grep -q 'Checksum OK' '$HOME_STALE/ensure.log'"
+  assert_equals "pinned: the stale SDK is left byte for byte, since another job may be running it" \
+    "$STALE_BEFORE" "$(fingerprint "$STALE_SDK")"
+  assert_equals "pinned: ~/.local/bin/flutter still links the stale SDK, for the jobs running through it" \
+    "$STALE_SDK/bin/flutter" "$(readlink "$HOME_STALE/.local/bin/flutter")"
+  assert_equals "pinned: nothing is left of the download or the unpack but the SDK" \
+    "3.50.1" "$(ls -A "$HOME_STALE/.local/share/flutter-versions")"
+
+  # given: the same host, where that job installed 3.50.1 beside the stale SDK
+  : > "$HOME_STALE/curl.log"
+
+  # when
+  OUT="$(pin_job "$HOME_STALE" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "pinned, the next job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pinned, the next job: from the SDK installed beside the stale one" \
+    "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "pinned, the next job: downloads nothing" "" "$(cat "$HOME_STALE/curl.log")"
+  assert_true "pinned, the next job: still says the Flutter on PATH is not the pin" \
+    "grep -qF 'but the Flutter at $STALE_SDK is 3.47.0; this job uses Flutter 3.50.1 from $PINNED_SDK.' '$HOME_STALE/ensure.log'"
+
+  echo "  (a Flutter on PATH that is the pin, or is somebody else's)"
+  # given: a runner whose own Flutter, outside HOME like /opt/flutter, is the pinned version
+  RUNNER_SDK="$PIN_DIR/runner-sdk-3.50.1"
+  fake_flutter_sdk "$RUNNER_SDK" 3.50.1 json
+  HOME_MATCH="$PIN_DIR/home-match"
+
+  # when
+  OUT="$(PIN_EXTRA_PATH="$RUNNER_SDK/bin" pin_job "$HOME_MATCH" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "pin met on PATH: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pin met on PATH: from the runner's own SDK" "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "pin met on PATH: downloads nothing" "" "$(cat "$HOME_MATCH/curl.log")"
+  assert_true "pin met on PATH: installs nothing" "[[ ! -e '$HOME_MATCH/.local/share/flutter-versions' ]]"
+  assert_true "pin met on PATH: says which Flutter it uses" \
+    "grep -qxF 'Using Flutter 3.50.1 from $RUNNER_SDK (FLUTTER_VERSION).' '$HOME_MATCH/ensure.log'"
+
+  # given: a version manager's shim on PATH -- not an SDK's own launcher, so
+  # only `flutter --version --machine` can say what it runs, and from where --
+  # running that same 3.50.1
+  SHIM_DIR="$PIN_DIR/shims"
+  mkdir -p "$SHIM_DIR"
+  printf '#!/usr/bin/env sh\nexec "%s/bin/flutter" "$@"\n' "$RUNNER_SDK" > "$SHIM_DIR/flutter"
+  chmod +x "$SHIM_DIR/flutter"
+  HOME_SHIM="$PIN_DIR/home-shim"
+
+  # when
+  OUT="$(PIN_EXTRA_PATH="$SHIM_DIR" pin_job "$HOME_SHIM" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "a shim that runs the pin: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "a shim that runs the pin: the SDK it reports is put first, so a re-pointed shim cannot move the job" \
+    "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "a shim that runs the pin: downloads nothing" "" "$(cat "$HOME_SHIM/curl.log")"
+
+  # given: a runner whose own Flutter is 3.47.0, read-only as an install by somebody else is
+  FOREIGN_SDK="$PIN_DIR/runner-sdk-3.47.0"
+  fake_flutter_sdk "$FOREIGN_SDK" 3.47.0 json
+  chmod -R a-w "$FOREIGN_SDK"
+  FOREIGN_BEFORE="$(fingerprint "$FOREIGN_SDK")"
+  HOME_FOREIGN="$PIN_DIR/home-foreign"
+
+  # when
+  OUT="$(PIN_EXTRA_PATH="$FOREIGN_SDK/bin" pin_job "$HOME_FOREIGN" FLUTTER_VERSION=3.50.1)"
+  chmod -R u+w "$FOREIGN_SDK"
+
+  # then
+  assert_equals "somebody else's Flutter: the job runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "somebody else's Flutter: through the pinned SDK, put ahead of it on PATH" \
+    "$HOME_FOREIGN/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "somebody else's Flutter: is left byte for byte" "$FOREIGN_BEFORE" "$(fingerprint "$FOREIGN_SDK")"
+  assert_true "somebody else's Flutter: the line names it and its version" \
+    "grep -qF 'but the Flutter at $FOREIGN_SDK is 3.47.0;' '$HOME_FOREIGN/ensure.log'"
+  assert_true "somebody else's Flutter: no ~/.local/bin link is written while a flutter is on PATH" \
+    "[[ ! -e '$HOME_FOREIGN/.local/bin/flutter' && ! -L '$HOME_FOREIGN/.local/bin/flutter' ]]"
+
+  # given: a runner whose own Flutter cannot say which version it is
+  HOME_UNREADABLE="$PIN_DIR/home-unreadable"
+
+  # when
+  OUT="$(PIN_EXTRA_PATH="$PIN_DIR/layout-unreadable/bin" pin_job "$HOME_UNREADABLE" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "an unreadable version is not the pin: the pinned 3.50.1 is installed and run" \
+    "3.50.1" "$(field runs "$OUT")"
+  assert_true "an unreadable version is not the pin: the line says so" \
+    "grep -qF 'but the Flutter at $PIN_DIR/layout-unreadable is of a version that cannot be read;' '$HOME_UNREADABLE/ensure.log'"
+
+  echo "  (no pin: today's behaviour)"
+  # given: a stale host, and no FLUTTER_VERSION
+  HOME_UNPINNED="$PIN_DIR/home-unpinned"
+  stale_host "$HOME_UNPINNED"
+
+  # when
+  OUT="$(pin_job "$HOME_UNPINNED")"
+
+  # then
+  assert_equals "unpinned: the Flutter already on PATH is used, whatever its version" \
+    "3.47.0" "$(field runs "$OUT")"
+  assert_equals "unpinned: through PATH as it was" "$HOME_UNPINNED/.local/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "unpinned: downloads nothing" "" "$(cat "$HOME_UNPINNED/curl.log")"
+  assert_true "unpinned: installs nothing" "[[ ! -e '$HOME_UNPINNED/.local/share/flutter-versions' ]]"
+
+  # given: a machine with no Flutter anywhere, and no FLUTTER_VERSION
+  HOME_BARE="$PIN_DIR/home-bare"
+
+  # when
+  OUT="$(pin_job "$HOME_BARE")"
+
+  # then
+  assert_equals "unpinned, bare machine: the current stable release is installed and run" \
+    "3.50.2" "$(field runs "$OUT")"
+  assert_equals "unpinned, bare machine: unpacked at ~/.local/share/flutter, as it always was" \
+    "3.50.2" "$(reports "$HOME_BARE/.local/share/flutter/bin/flutter")"
+  assert_equals "unpinned, bare machine: linked from ~/.local/bin, as it always was" \
+    "$HOME_BARE/.local/share/flutter/bin/flutter" "$(readlink "$HOME_BARE/.local/bin/flutter")"
+  assert_true "unpinned, bare machine: nothing is unpacked beside it" \
+    "[[ ! -e '$HOME_BARE/.local/share/flutter-versions' ]]"
+
+  # given: no FLUTTER_VERSION, and at ~/.local/share/flutter what an unpack that
+  # died half way leaves -- no runnable `flutter`, the link to it leading nowhere
+  HOME_HALF="$PIN_DIR/home-half"
+  mkdir -p "$HOME_HALF/.local/share/flutter/bin/cache" "$HOME_HALF/.local/bin"
+  printf 'partial\n' > "$HOME_HALF/.local/share/flutter/bin/cache/partial"
+  ln -s "$HOME_HALF/.local/share/flutter/bin/flutter" "$HOME_HALF/.local/bin/flutter"
+  HALF_BEFORE="$(fingerprint "$HOME_HALF/.local/share/flutter")"
+
+  # when
+  OUT="$(pin_job "$HOME_HALF")"
+
+  # then
+  assert_equals "unpinned, half an SDK in place: the current release is installed and run" \
+    "3.50.2" "$(field runs "$OUT")"
+  assert_equals "unpinned, half an SDK in place: beside it, under its own version" \
+    "$HOME_HALF/.local/share/flutter-versions/3.50.2/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "unpinned, half an SDK in place: what is there is no longer deleted, in case a job is writing it" \
+    "$HALF_BEFORE" "$(fingerprint "$HOME_HALF/.local/share/flutter")"
+  assert_equals "unpinned, half an SDK in place: the link that led nowhere now leads the next job to the new SDK" \
+    "$HOME_HALF/.local/share/flutter-versions/3.50.2/bin/flutter" "$(readlink "$HOME_HALF/.local/bin/flutter")"
+
+  echo "  (a download that is not the SDK it names)"
+  # given: a bare host, and a pinned release whose download is not an archive
+  HOME_GARBAGE="$PIN_DIR/home-garbage"
+
+  # when
+  OUT="$(pin_job "$HOME_GARBAGE" FLUTTER_VERSION=3.49.9)"
+
+  # then
+  assert_equals "a download that does not unpack: the step fails" "1" "$(field status "$OUT")"
+  assert_true "a download that does not unpack: says so" \
+    "grep -q 'flutter_linux_\(arm64_\)\{0,1\}3\.49\.9-stable\.tar\.xz did not unpack into a Flutter SDK' '$HOME_GARBAGE/ensure.log'"
+  assert_equals "a download that does not unpack: leaves nothing behind" \
+    "" "$(ls -A "$HOME_GARBAGE/.local/share/flutter-versions" 2> /dev/null)"
+
+  # given: a bare host, and a pinned release that unpacks a Flutter of another version
+  HOME_MISLABELLED="$PIN_DIR/home-mislabelled"
+
+  # when
+  OUT="$(pin_job "$HOME_MISLABELLED" FLUTTER_VERSION=3.49.8)"
+
+  # then
+  assert_equals "an archive whose SDK reports another version: the step fails" "1" "$(field status "$OUT")"
+  assert_true "an archive whose SDK reports another version: names both" \
+    "grep -q 'unpacked Flutter 3.47.0, not 3.49.8\.' '$HOME_MISLABELLED/ensure.log'"
+  assert_equals "an archive whose SDK reports another version: places nothing" \
+    "" "$(ls -A "$HOME_MISLABELLED/.local/share/flutter-versions" 2> /dev/null)"
+
+  # given: stale hosts, and a FLUTTER_VERSION that names no exact version
+  for value in 3.50 stable ../../3.50.1; do
+    HOME_LOOSE="$PIN_DIR/home-loose-$(printf '%s' "$value" | cksum | cut -d' ' -f1)"
+    stale_host "$HOME_LOOSE"
+
+    # when
+    OUT="$(pin_job "$HOME_LOOSE" FLUTTER_VERSION="$value")"
+
+    # then
+    assert_equals "FLUTTER_VERSION='$value': not enforced, the Flutter on PATH runs" "3.47.0" "$(field runs "$OUT")"
+    assert_true "FLUTTER_VERSION='$value': says it is not enforced" \
+      "grep -qF \"FLUTTER_VERSION='$value' names no exact Flutter version\" '$HOME_LOOSE/ensure.log'"
+    assert_equals "FLUTTER_VERSION='$value': downloads nothing" "" "$(cat "$HOME_LOOSE/curl.log")"
+    assert_equals "FLUTTER_VERSION='$value': creates nothing named after it" \
+      "" "$(find "$HOME_LOOSE" -name "${value##*/}")"
+  done
+
+  echo "  (DART_SDK_INSTALL_DIR, and an SDK an earlier run unpacked there)"
+  # given: a GitLab CI job -- a fresh HOME, and DART_SDK_INSTALL_DIR holding the
+  # 3.47.0 an earlier pin unpacked at `flutter/`, restored from the cache
+  SDK_DIR="$PIN_DIR/project-cache/.sdk"
+  fake_flutter_sdk "$SDK_DIR/flutter" 3.47.0 json
+  CACHED_BEFORE="$(fingerprint "$SDK_DIR/flutter")"
+  HOME_GITLAB="$PIN_DIR/home-gitlab"
+
+  # when
+  OUT="$(pin_job "$HOME_GITLAB" DART_SDK_INSTALL_DIR="$SDK_DIR" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "DART_SDK_INSTALL_DIR: runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "DART_SDK_INSTALL_DIR: installed under it, beside the cached SDK" \
+    "$SDK_DIR/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "DART_SDK_INSTALL_DIR: the cached 3.47.0 is left byte for byte" \
+    "$CACHED_BEFORE" "$(fingerprint "$SDK_DIR/flutter")"
+  assert_true "DART_SDK_INSTALL_DIR: the line names the cached SDK it did not use" \
+    "grep -qxF 'FLUTTER_VERSION is 3.50.1, but the Flutter at $SDK_DIR/flutter is 3.47.0; this job uses Flutter 3.50.1 from $SDK_DIR/flutter-versions/3.50.1.' '$HOME_GITLAB/ensure.log'"
+  assert_true "DART_SDK_INSTALL_DIR: nothing is unpacked under HOME" "[[ ! -e '$HOME_GITLAB/.local/share/flutter-versions' ]]"
+  assert_equals "DART_SDK_INSTALL_DIR: with no flutter on PATH, ~/.local/bin links the SDK installed, as a first install always did" \
+    "$SDK_DIR/flutter-versions/3.50.1/bin/flutter" "$(readlink "$HOME_GITLAB/.local/bin/flutter")"
+
+  # given: an install root whose `flutter/` IS the pin, recorded in an older SDK's root `version` file
+  SDK_DIR_PINNED="$PIN_DIR/install-pinned"
+  fake_flutter_sdk "$SDK_DIR_PINNED/flutter" 3.50.1 legacy
+  HOME_REUSE="$PIN_DIR/home-reuse"
+
+  # when
+  OUT="$(pin_job "$HOME_REUSE" DART_SDK_INSTALL_DIR="$SDK_DIR_PINNED" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "an SDK unpacked at the install root that is the pin: reused" \
+    "$SDK_DIR_PINNED/flutter/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "an SDK unpacked at the install root that is the pin: nothing downloaded" "" "$(cat "$HOME_REUSE/curl.log")"
+
+  echo "  (jobs that run together on one HOME)"
+  # given: a fresh host and four jobs pinned to 3.50.1 that start together, each
+  # held a second in its download so that all four are unpacking at once
+  HOME_RACE="$PIN_DIR/home-race"
+  RACE_PIDS=()
+
+  # when
+  for job in 1 2 3 4; do
+    pin_job "$HOME_RACE" FLUTTER_VERSION=3.50.1 PIN_CURL_DELAY=1 PIN_LOG="$HOME_RACE/job-$job.log" \
+      > "$PIN_DIR/race-$job.out" &
+    RACE_PIDS+=("$!")
+  done
+  for pid in "${RACE_PIDS[@]}"; do
+    wait "$pid" || true
+  done
+
+  # then
+  for job in 1 2 3 4; do
+    OUT="$(cat "$PIN_DIR/race-$job.out")"
+    assert_equals "together, job $job: succeeds" "0" "$(field status "$OUT")"
+    assert_equals "together, job $job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+    assert_equals "together, job $job: from the one SDK placed for all of them" \
+      "$HOME_RACE/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
+    assert_true "together, job $job: never finds the place taken by something that is not the SDK" \
+      "! grep -q 'holds something that is not' '$HOME_RACE/job-$job.log'"
+  done
+  assert_equals "together: one SDK is placed, and nothing is left of the copies that lost" \
+    "3.50.1" "$(ls -A "$HOME_RACE/.local/share/flutter-versions")"
+  assert_equals "together: the SDK placed is whole" \
+    "3.50.1" "$(version_of "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
+  echo "        ($(grep -c 'flutter_linux_' "$HOME_RACE/curl.log" || true) downloads; $(cat "$HOME_RACE"/job-*.log | grep -c 'Another job unpacked' || true) jobs used another's copy)"
+
+  # given: that host, whose 3.50.1 jobs may still be running, and a job pinned to 3.47.0
+  RACE_BEFORE="$(fingerprint "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
+  LINK_BEFORE="$(readlink "$HOME_RACE/.local/bin/flutter" || true)"
+
+  # when
+  OUT="$(pin_job "$HOME_RACE" FLUTTER_VERSION=3.47.0)"
+
+  # then
+  assert_equals "another pin on the same host: runs 3.47.0" "3.47.0" "$(field runs "$OUT")"
+  assert_equals "another pin on the same host: from its own side-by-side install" \
+    "$HOME_RACE/.local/share/flutter-versions/3.47.0/bin/flutter" "$(field flutter "$OUT")"
+  assert_equals "another pin on the same host: leaves the 3.50.1 the other jobs run byte for byte" \
+    "$RACE_BEFORE" "$(fingerprint "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
+  assert_equals "another pin on the same host: re-points no ~/.local/bin link" \
+    "$LINK_BEFORE" "$(readlink "$HOME_RACE/.local/bin/flutter" || true)"
+
+  # given: a host whose flutter-versions/3.50.1 holds a Flutter that reports
+  # 3.47.0 -- a damaged or hand-made directory nothing proves is unused
+  HOME_OCCUPIED="$PIN_DIR/home-occupied"
+  OCCUPIED="$HOME_OCCUPIED/.local/share/flutter-versions/3.50.1"
+  fake_flutter_sdk "$OCCUPIED" 3.47.0 json
+  OCCUPIED_BEFORE="$(fingerprint "$OCCUPIED")"
+
+  # when
+  OUT="$(pin_job "$HOME_OCCUPIED" FLUTTER_VERSION=3.50.1)"
+  PRIVATE_FLUTTER="$(field flutter "$OUT")"
+
+  # then
+  assert_equals "a taken place: the job still runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_true "a taken place: from a copy of its own, beside it" \
+    "[[ \"\$PRIVATE_FLUTTER\" == '$HOME_OCCUPIED/.local/share/flutter-versions/.3.50.1.'*'/flutter/bin/flutter' ]]"
+  assert_equals "a taken place: what holds it is left byte for byte" "$OCCUPIED_BEFORE" "$(fingerprint "$OCCUPIED")"
+  assert_true "a taken place: a warning names it for a person to remove" \
+    "grep -qF 'WARNING: $OCCUPIED holds something that is not Flutter 3.50.1;' '$HOME_OCCUPIED/ensure.log'"
+
+  echo "  (git trust, and a dry run)"
+  # given: a CI runner (CI=true) on a bare host, its global git configuration a file of this case's own
+  HOME_TRUST="$PIN_DIR/home-trust"
+  TRUST_CONFIG="$PIN_DIR/trust.gitconfig"
+  : > "$TRUST_CONFIG"
+
+  # when
+  pin_job "$HOME_TRUST" FLUTTER_VERSION=3.50.1 CI=true GIT_CONFIG_GLOBAL="$TRUST_CONFIG" > /dev/null
+
+  # then
+  assert_true "git trust: the pinned SDK installed beside the default one is marked safe" \
+    "git config --file '$TRUST_CONFIG' --get-all safe.directory | grep -qxF '$HOME_TRUST/.local/share/flutter-versions/3.50.1'"
+
+  # given: a stale host, in a dry run
+  HOME_DRY="$PIN_DIR/home-dry"
+  stale_host "$HOME_DRY"
+
+  # when
+  OUT="$(pin_job "$HOME_DRY" DART_DRY_RUN=true FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "dry run: downloads nothing" "" "$(cat "$HOME_DRY/curl.log")"
+  assert_true "dry run: installs nothing" "[[ ! -e '$HOME_DRY/.local/share/flutter-versions' ]]"
+
+  echo "  (the SDK handed to the steps after this one)"
+  # given: a stale self-hosted host, a pinned setup step, and the file GitHub
+  # reads every later step's PATH from
+  HOME_PUBLISH="$PIN_DIR/home-publish"
+  stale_host "$HOME_PUBLISH"
+  PUBLISHED_BIN="$HOME_PUBLISH/.local/share/flutter-versions/3.50.1/bin"
+  GH_PATH_FILE="$PIN_DIR/github-path"
+  : > "$GH_PATH_FILE"
+
+  # when
+  publish_job "$HOME_PUBLISH" GITHUB_PATH="$GH_PATH_FILE" FLUTTER_VERSION=3.50.1 > /dev/null
+  # The runner's own rule applied: each line moved to the front of PATH in turn.
+  LATER_PATH="$(awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) printf "%s:", line[i] }' "$GH_PATH_FILE")$PIN_PATH"
+
+  # then
+  assert_equals "GitHub: the pinned SDK's bin is the LAST line, which the runner puts first" \
+    "$PUBLISHED_BIN" "$(tail -n 1 "$GH_PATH_FILE")"
+  assert_true "GitHub: ~/.local/bin is handed over too, before it" \
+    "grep -qxF '$HOME_PUBLISH/.local/bin' '$GH_PATH_FILE'"
+  assert_equals "GitHub: a later step's flutter is the pinned one, though ~/.local/bin/flutter links 3.47.0" \
+    "3.50.1" "$(hermetic env HOME="$HOME_PUBLISH" PATH="$LATER_PATH" sh -c 'flutter --version --machine' \
+      | sed -n 's/^.*"frameworkVersion": "\(.*\)".*$/\1/p')"
+
+  # given: the same step on Azure DevOps
+
+  # when
+  AZURE_OUT="$(publish_job "$HOME_PUBLISH" TF_BUILD=True FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "Azure DevOps: the pinned SDK's bin is the last task.prependpath, which the agent puts first" \
+    "##vso[task.prependpath]$PUBLISHED_BIN" "$(grep '^##vso\[task\.prependpath\]' <<< "$AZURE_OUT" | tail -n 1)"
+  assert_true "Azure DevOps: ~/.local/bin is prepended too, before it" \
+    "grep -qxF '##vso[task.prependpath]$HOME_PUBLISH/.local/bin' <<< \"\$AZURE_OUT\""
+
+  # given: neither GITHUB_PATH nor TF_BUILD -- GitLab CI, or a developer's machine
+
+  # when
+  LOCAL_OUT="$(publish_job "$HOME_PUBLISH" FLUTTER_VERSION=3.50.1)"
+
+  # then
+  assert_equals "GitLab CI and a developer's machine: nothing is written" "" "$LOCAL_OUT"
+
+  echo "  (the templates)"
+  # given
+  BUILD_ACTION="$SCRIPTS_DIR/github/dart/stages/30-tests/build/action.yaml"
+  AZURE_ABSTRACT="$SCRIPTS_DIR/azure-devops/dart/abstracts/dart.yaml"
+  GITLAB_ABSTRACT="$SCRIPTS_DIR/gitlab/dart/abstracts/dart.yaml"
+
+  # when
+  INSTALL_RUN="$(yaml_query "$BUILD_ACTION" '[.runs.steps[] | select(.name == "Install the toolchain")][0].run // ""')"
+  AZURE_SETUP="$(yaml_query "$AZURE_ABSTRACT" '[.steps[] | select(.displayName == "Install the Dart/Flutter SDK")][0].script // ""')"
+
+  # then
+  assert_true "GitHub: 'Install the toolchain' hands the SDK on with dart_publish_sdk_path, after resolving it" \
+    "awk '/dart_ensure_sdk/ { e = NR } /dart_publish_sdk_path/ { p = NR } END { exit !(e && p > e) }' <<< \"\$INSTALL_RUN\""
+  assert_true "GitHub: ...and writes no GITHUB_PATH line of its own, which could land after the SDK's" \
+    "! grep -q 'GITHUB_PATH' <<< \"\$INSTALL_RUN\""
+  assert_true "the setup runner hands the SDK it resolved to the steps after it" \
+    "grep -v '^[[:space:]]*#' '$DART_DIR/setup/run.sh' | awk '/^dart_ensure_sdk\$/ { e = NR } /^dart_publish_sdk_path\$/ { p = NR } END { exit !(e && p > e) }'"
+  assert_true "Azure DevOps: the SDK step runs the setup runner, which hands the SDK on" \
+    "grep -q 'languages/dart/setup/run.sh' <<< \"\$AZURE_SETUP\""
+  assert_true "Azure DevOps: ...and prepends nothing itself, which would come before the pinned SDK" \
+    "! grep -qF '##vso[task.prependpath]' <<< \"\$AZURE_SETUP\""
+  for abstract in .dart .dart-android; do
+    assert_equals "GitLab: $abstract resolves the SDK in the job's own shell, last in before_script" \
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_ensure_sdk' \
+      "$(yaml_query "$GITLAB_ABSTRACT" '.[$job].before_script | last | tostring' --arg job "$abstract")"
+    assert_equals "GitLab: $abstract resolves it after the PATH export, so it lands in front" \
+      "yes" \
+      "$(yaml_query "$GITLAB_ABSTRACT" \
+        '.[$job].before_script | map(tostring) as $s
+         | ([$s | to_entries[] | select(.value | startswith("export PATH=")) | .key] | last) as $p
+         | if $p != null and $p < ($s | length) - 1 then "yes" else "no" end' --arg job "$abstract")"
+  done
+
+  # given: every GitHub Dart action that caches the SDK unpacked at ~/.local/share/flutter
+  CACHING_ACTIONS="$(grep -rlx --include=action.yaml '[[:space:]]*[~]/.local/share/flutter' "$SCRIPTS_DIR/github/dart" | LC_ALL=C sort)"
+  MISSING_CACHE=""
+
+  # when
+  for action in $CACHING_ACTIONS; do
+    if ! yaml_query "$action" '.runs.steps[] | select(.uses // "" | startswith("actions/cache@")) | .with.path' \
+      | grep -qx '[~]/.local/share/flutter-versions'; then
+      MISSING_CACHE="$MISSING_CACHE ${action#"$SCRIPTS_DIR"/}"
+    fi
+  done
+
+  # then
+  assert_true "GitHub: the sweep found the Dart actions that cache the SDK" \
+    "[[ $(wc -l <<< "$CACHING_ACTIONS") -ge 8 ]]"
+  assert_equals "GitHub: each caches the versions unpacked beside it too, or a hosted runner downloads a pinned SDK every run" \
+    "" "$MISSING_CACHE"
+else
+  skip "xz or sha256sum is not installed; the FLUTTER_VERSION enforcement cases need both"
+fi
 
 # ---------------------------------------------------------------------------
 echo ""

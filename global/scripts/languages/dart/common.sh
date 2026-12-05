@@ -22,7 +22,9 @@
 #    an install step, each `run.sh` calls `dart_ensure_sdk`, which reuses an SDK
 #    already on `PATH` (or already unpacked under `~/.local/share`) and only
 #    downloads when there is nothing to reuse. The cost of the check is one
-#    `command -v`.
+#    `command -v` -- plus one version file read when `FLUTTER_VERSION` pins an
+#    exact version, because then only an SDK of THAT version may be reused (see
+#    `dart_ensure_pinned_flutter`).
 #
 # 3. `DART_DRY_RUN=true` RESOLVES AND RECORDS COMMANDS WITHOUT RUNNING THEM.
 #    This is the only reason `make test` can exercise the whole Dart family
@@ -211,12 +213,14 @@ dart_extract_archive() {
         echo "Install it on the runner (the 'unzip' package on Debian and Ubuntu)." >&2
         exit 1
       fi
-      unzip -q "$_da_archive" -d "$_da_dest"
+      # The status is returned rather than left to `set -e`, which does not
+      # apply when the caller tests this function in an `if`.
+      unzip -q "$_da_archive" -d "$_da_dest" || return 1
       ;;
     *.tar.xz)
       # BusyBox tar understands `-J`; GNU tar does too. `xz` itself is the part
       # that is occasionally missing, and tar reports that clearly.
-      tar -xJf "$_da_archive" -C "$_da_dest"
+      tar -xJf "$_da_archive" -C "$_da_dest" || return 1
       ;;
     *)
       echo "ERROR: unsupported archive format for '$_da_archive'." >&2
@@ -380,56 +384,447 @@ dart_flutter_archive_sha256() {
   return 0
 }
 
+# dart_flutter_pin
+#
+# Echo the exact Flutter version `FLUTTER_VERSION` pins, or return 1 when it
+# pins none.
+#
+# Exact means MAJOR.MINOR.PATCH with an optional pre-release or build suffix
+# (`3.50.1`, `3.51.0-0.3.pre`) -- the shape of every release
+# `releases_linux.json` has listed since April 2020; only the older ones carry a
+# leading `v`. The value becomes a directory name under the install root, so its
+# characters are checked before anything else: a `/` or a `..` would otherwise
+# put the SDK somewhere else entirely. An empty value pins nothing, which keeps
+# today's "whatever Flutter is there" behaviour, and so does anything else that
+# names no exact version (`stable`, `3.50`); `dart_ensure_sdk` warns about those.
+dart_flutter_pin() {
+  case "${FLUTTER_VERSION:-}" in
+    '' | *[!0-9A-Za-z.+-]*) return 1 ;;
+    *) ;;
+  esac
+  if ! printf '%s\n' "$FLUTTER_VERSION" \
+    | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.+-]*)?$'; then
+    return 1
+  fi
+  printf '%s' "$FLUTTER_VERSION"
+}
+
+# dart_json_string <field>
+#
+# The value of the first `"<field>": "<value>"` pair in the JSON on stdin, or
+# nothing. Flutter writes both documents read with it --
+# `bin/cache/flutter.version.json` and `flutter --version --machine` -- one key
+# per line, but nothing here depends on that: the pair is matched wherever it
+# sits on its line. Not `jq`: pinning a version needs neither the release
+# manifest nor `jq` (see `dart_resolve_flutter_archive`), and finding out which
+# Flutter is already installed must not start to.
+dart_json_string() {
+  sed -n 's/^.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' | sed -n '1p'
+}
+
+# dart_flutter_version_from_files <sdk-root>
+#
+# Echo the framework version the Flutter SDK at <sdk-root> records in its own
+# files, without running anything: `bin/cache/flutter.version.json`
+# (`frameworkVersion`), which current SDKs write and their release archives
+# carry, then the root `version` file older SDKs kept instead. Nothing when it
+# records none.
+dart_flutter_version_from_files() {
+  _dvf_version=""
+  if [ -r "$1/bin/cache/flutter.version.json" ]; then
+    _dvf_version="$(dart_json_string frameworkVersion < "$1/bin/cache/flutter.version.json")" \
+      || _dvf_version=""
+  fi
+  if [ -z "$_dvf_version" ] && [ -r "$1/version" ]; then
+    _dvf_version="$(sed -n '1{s/[[:space:]]//g;p;}' "$1/version")" || _dvf_version=""
+  fi
+  printf '%s' "$_dvf_version"
+  unset _dvf_version
+  return 0
+}
+
+# dart_flutter_sdk_version <sdk-root>
+#
+# Echo the framework version of the Flutter SDK at <sdk-root>, or nothing when
+# it cannot be read -- which every caller treats as NOT the pinned version.
+#
+# The SDK's own files come first because reading one costs nothing and runs
+# nothing. Only an SDK that records its version in neither -- a git checkout
+# that has never run, say -- is asked with `flutter --version --machine`, which
+# can take a while there because that first run bootstraps the SDK's cache.
+dart_flutter_sdk_version() {
+  _dsv_version="$(dart_flutter_version_from_files "$1")"
+  if [ -z "$_dsv_version" ] && [ -x "$1/bin/flutter" ]; then
+    _dsv_version="$("$1/bin/flutter" --version --machine 2> /dev/null \
+      | dart_json_string frameworkVersion)" || _dsv_version=""
+  fi
+  printf '%s' "$_dsv_version"
+  unset _dsv_version
+  return 0
+}
+
+# dart_flutter_sdk_is <sdk-root> [version]
+#
+# 0 when <sdk-root> holds a runnable Flutter SDK -- of <version>, when one is
+# given.
+dart_flutter_sdk_is() {
+  [ -x "$1/bin/flutter" ] || return 1
+  [ -z "${2:-}" ] || [ "$(dart_flutter_sdk_version "$1")" = "$2" ]
+}
+
+# dart_flutter_root_of <flutter-executable>
+#
+# Echo the root of the Flutter SDK a `flutter` found on PATH belongs to, or
+# nothing when it belongs to none (a version manager's shim, say). Links are
+# followed the way the SDK's own launcher follows them -- `~/.local/bin/flutter`
+# is one -- and the root is printed as a PHYSICAL path, so a job pinned to it
+# is not moved by a link somebody re-points later.
+dart_flutter_root_of() {
+  _dfr_path="$1"
+  _dfr_hops=0
+  while [ -L "$_dfr_path" ] && [ "$_dfr_hops" -lt 32 ]; do
+    _dfr_link="$(readlink "$_dfr_path")" || break
+    case "$_dfr_link" in
+      /*) _dfr_path="$_dfr_link" ;;
+      *) _dfr_path="${_dfr_path%/*}/$_dfr_link" ;;
+    esac
+    _dfr_hops=$((_dfr_hops + 1))
+  done
+  _dfr_root="$(cd -P "${_dfr_path%/*}/.." 2> /dev/null && pwd -P)" || _dfr_root=""
+  # `packages/flutter_tools` tells an SDK from any other directory that happens
+  # to hold a `bin/flutter`, such as `~/.local` itself.
+  if [ -n "$_dfr_root" ] && [ "${_dfr_path##*/}" = "flutter" ] \
+    && [ -x "$_dfr_root/bin/flutter" ] && [ -d "$_dfr_root/packages/flutter_tools" ]; then
+    printf '%s' "$_dfr_root"
+  fi
+  unset _dfr_path _dfr_hops _dfr_link _dfr_root
+  return 0
+}
+
+# dart_flutter_versions_dir
+#
+# Where this library unpacks a Flutter SDK BESIDE the one at
+# `$(dart_sdk_install_dir)/flutter`: one directory per version, named after it
+# (`flutter-versions/3.50.1`). A pinned version always goes here, never over the
+# SDK at `flutter`, which other jobs on the host may be running -- and which the
+# previous revision of these scripts still deletes and unpacks in place when it
+# finds it incomplete, so a pinned SDK placed there could be removed under a
+# job by a pipeline that has not picked this revision up yet. An unpinned
+# install comes here too when something that is not a runnable SDK holds
+# `flutter` (see `dart_install_flutter_sdk`).
+dart_flutter_versions_dir() {
+  printf '%s' "$(dart_sdk_install_dir)/flutter-versions"
+}
+
+# dart_flutter_archive_version <archive-path>
+#
+# Echo the version a release archive's name carries
+# (`stable/linux/flutter_linux_arm64_3.50.1-stable.tar.xz` -> `3.50.1`), or
+# nothing when that is not a name a directory can safely take.
+dart_flutter_archive_version() {
+  _dav_version="${1##*/}"
+  _dav_version="${_dav_version#flutter_linux_}"
+  _dav_version="${_dav_version#arm64_}"
+  _dav_version="${_dav_version%.tar.xz}"
+  _dav_version="${_dav_version%-*}"
+  case "$_dav_version" in
+    '' | .* | *[!0-9A-Za-z.+-]*) _dav_version="" ;;
+    *) ;;
+  esac
+  printf '%s' "$_dav_version"
+  unset _dav_version
+}
+
+# dart_place_directory <source> <destination>
+#
+# Rename <source> onto <destination> in ONE step, or fail and change nothing.
+#
+# `mv -T` is that single rename(2): it succeeds onto a name nothing holds (or an
+# empty directory) and fails onto a directory with anything in it. A plain `mv`
+# onto an existing directory moves the source INTO it instead -- here, nesting
+# one SDK inside the SDK another job placed a moment earlier. `-T` is GNU's and
+# BusyBox's, which every image the Dart templates run on carries (the family
+# needs glibc for the SDK itself); where it is refused and nothing is at
+# <destination> yet, a plain rename into that free name does the same.
+dart_place_directory() {
+  if mv -T "$1" "$2" 2> /dev/null; then
+    return 0
+  fi
+  if [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2> /dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+# dart_unpack_flutter_sdk <archive-path> <destination> [expected-version]
+#
+# Download a Flutter release archive and put its SDK at <destination>, then set
+# `DART_FLUTTER_UNPACKED` to the SDK root the caller is to use.
+#
+# THE SDK APPEARS AT <destination> WHOLE OR NOT AT ALL, AND NOTHING ALREADY ON
+# DISK IS DELETED OR OVERWRITTEN. Several runner instances on one host share
+# `$HOME` and a pipeline's parallel jobs get here together, so the archive is
+# downloaded and unpacked in a directory of this job's own BESIDE <destination>
+# (one filesystem) and the finished SDK is renamed onto it with
+# `dart_place_directory`. Another job therefore finds no SDK there or a complete
+# one, never one still being written; it used to unpack in place, after deleting
+# whatever was there, through a fixed `/tmp/flutter-sdk.tar.xz` every
+# concurrent install also wrote. Two jobs that race to the same version both
+# download it; the one whose rename comes second uses the winner's SDK and
+# deletes only its own copy.
+#
+# No lock is taken, deliberately. `flock(1)` would be available on every image
+# the templates use -- it is util-linux's, which Debian and Ubuntu mark
+# Essential, and BusyBox carries an applet -- but it buys nothing the rename
+# does not: the race costs at most one extra download, while a lock would hold
+# every job on the host behind a transfer of more than a gigabyte, and would add
+# a second mechanism whose failure modes (a lock file on a network home) have to
+# be understood as well.
+#
+# When <destination> is already taken by something that is NOT the SDK asked
+# for, it is left exactly as it is: it may be in use, and nothing a check could
+# see from outside proves that it is not. This job keeps its own copy where it
+# unpacked it, says so, and leaves the stray directory to a person.
+#
+# A digest is used when `releases_linux.json` publishes one. Same trade-off as
+# the Dart SDK above: the version is the consumer's to choose, so this verifies
+# transport and storage integrity rather than publisher identity.
+dart_unpack_flutter_sdk() {
+  _du_archive="$1"
+  _du_dest="$2"
+  _du_expect="${3:-}"
+  _du_url="https://storage.googleapis.com/flutter_infra_release/releases/$_du_archive"
+  DART_FLUTTER_UNPACKED=""
+
+  if ! mkdir -p "${_du_dest%/*}" \
+    || ! _du_stage="$(mktemp -d "${_du_dest%/*}/.${_du_dest##*/}.XXXXXX")"; then
+    echo "ERROR: could not create a directory to unpack the Flutter SDK in, beside $_du_dest." >&2
+    exit 1
+  fi
+
+  echo "Downloading the Flutter SDK ($_du_archive)..."
+  _du_sha="$(dart_flutter_archive_sha256 "${FLUTTER_CHANNEL:-stable}" "$_du_archive")"
+  if [ -z "$_du_sha" ]; then
+    echo "WARNING: no sha256 published for '$_du_archive'; downloading without verification." >&2
+    _du_sha="SKIP"
+  fi
+  if ! download_verified "$_du_url" "$_du_stage/flutter-sdk.tar.xz" "$_du_sha"; then
+    rm -rf "$_du_stage"
+    exit 1
+  fi
+  # The archive contains a top-level `flutter/` directory.
+  if ! dart_extract_archive "$_du_stage/flutter-sdk.tar.xz" "$_du_stage" \
+    || [ ! -x "$_du_stage/flutter/bin/flutter" ]; then
+    echo "ERROR: $_du_url did not unpack into a Flutter SDK." >&2
+    rm -rf "$_du_stage"
+    exit 1
+  fi
+  rm -f "$_du_stage/flutter-sdk.tar.xz"
+
+  # Read from the archive's own version file, never by running the SDK from
+  # here: a first run writes paths into its cache, and this directory is about
+  # to be renamed. An archive that records no version is taken on its name.
+  if [ -n "$_du_expect" ]; then
+    _du_found="$(dart_flutter_version_from_files "$_du_stage/flutter")"
+    if [ -n "$_du_found" ] && [ "$_du_found" != "$_du_expect" ]; then
+      echo "ERROR: $_du_url unpacked Flutter $_du_found, not $_du_expect." >&2
+      rm -rf "$_du_stage"
+      exit 1
+    fi
+  fi
+
+  if dart_place_directory "$_du_stage/flutter" "$_du_dest"; then
+    rm -rf "$_du_stage"
+    DART_FLUTTER_UNPACKED="$_du_dest"
+  elif dart_flutter_sdk_is "$_du_dest" "$_du_expect"; then
+    echo "Another job unpacked this Flutter SDK at $_du_dest first; using that one."
+    rm -rf "$_du_stage"
+    DART_FLUTTER_UNPACKED="$_du_dest"
+  else
+    _du_what="${_du_expect:+Flutter $_du_expect}"
+    echo "WARNING: $_du_dest holds something that is not ${_du_what:-a runnable Flutter SDK}; it is left as it is, in case a job is using it." >&2
+    echo "         This job uses its own copy at $_du_stage/flutter. Remove $_du_dest once nothing runs from it." >&2
+    DART_FLUTTER_UNPACKED="$_du_stage/flutter"
+  fi
+
+  unset _du_archive _du_dest _du_expect _du_url _du_stage _du_sha _du_found _du_what
+  return 0
+}
+
+# dart_flutter_use <sdk-root>
+#
+# Point this job at the SDK at <sdk-root> by putting its `bin` FIRST on PATH, so
+# `flutter` and the SDK's own `dart` resolve to it whatever else PATH holds --
+# `~/.local/bin`, a runner's own SDK, a `subosito/flutter-action` install.
+#
+# PATH, not the `~/.local/bin` links, is what selects the SDK. The runner
+# instances on a host share `$HOME`, so re-pointing a link there would swap the
+# SDK under every job of theirs that is mid-build. The SDK's own `dart` matters
+# as much as `flutter`: `dart analyze --format=machine` is the only
+# machine-readable analyzer output there is (`flutter analyze` has no
+# `--format` -- flutter/flutter#95090), so the analyze and format jobs drive
+# `dart` even on a Flutter project, and it must be the Flutter SDK's OWN Dart or
+# the analysis runs against another SDK than the app is built with.
+dart_flutter_use() {
+  DART_FLUTTER_ROOT="$1"
+  case ":$PATH:" in
+    ":$1/bin:"*) ;;
+    *) PATH="$1/bin:$PATH" && export PATH ;;
+  esac
+}
+
+# dart_flutter_link <sdk-root>
+#
+# Link `flutter` and its bundled `dart` into `~/.local/bin`, as the first
+# install on a machine always has, for a command run outside these scripts --
+# a template's own step, a consumer's build command.
+#
+# A link is written only where nothing runnable stands (no file, or a link into
+# an SDK that is gone), never over a working one: other jobs on this host may be
+# running whatever it points at. A failure is not fatal, because PATH (see
+# `dart_flutter_use`), not the link, is what this job runs through.
+dart_flutter_link() {
+  for _dfl_tool in flutter dart; do
+    if [ ! -x "$HOME/.local/bin/$_dfl_tool" ]; then
+      ln -sf "$1/bin/$_dfl_tool" "$HOME/.local/bin/$_dfl_tool" 2> /dev/null || true
+    fi
+  done
+  unset _dfl_tool
+  return 0
+}
+
 # dart_install_flutter_sdk
 #
-# Install the Flutter SDK under `~/.local/share/flutter` and symlink both
-# `flutter` and its bundled `dart` into `~/.local/bin`.
+# Make a Flutter SDK runnable when no version is pinned and none is on PATH:
+# reuse the one unpacked at `$(dart_sdk_install_dir)/flutter`, or install the
+# current release of `FLUTTER_CHANNEL` there, then link `flutter` and its `dart`
+# into `~/.local/bin` (see `dart_flutter_link`) and put the SDK first on PATH.
 #
-# Symlinking `dart` matters: `dart analyze --format=machine` is the only
-# machine-readable analyzer output there is (`flutter analyze` has no `--format`
-# -- flutter/flutter#95090), so the analyze and format jobs drive `dart` even on
-# a Flutter project. It must be the Flutter SDK's OWN Dart, not a separately
-# installed one, or the analysis runs against a different SDK than the app is
-# built with and reports imports it cannot resolve.
+# Something at that root that is NOT a runnable SDK -- an unpack that died half
+# way under the code that unpacked in place, or one still in progress under it
+# in another job -- used to be deleted here. Nothing proves no job is using it,
+# so it is now left alone and the release is unpacked beside it, under its own
+# version; the link written below leads the next job there, since the old one
+# leads nowhere.
 dart_install_flutter_sdk() {
-  _dfi_channel="${FLUTTER_CHANNEL:-stable}"
   _dfi_root="$(dart_sdk_install_dir)/flutter"
 
   if [ -x "$_dfi_root/bin/flutter" ]; then
     echo "Reusing the Flutter SDK already unpacked at $_dfi_root."
   else
-    _dfi_archive="$(dart_resolve_flutter_archive "$_dfi_channel")" || exit 1
-    _dfi_url="https://storage.googleapis.com/flutter_infra_release/releases/$_dfi_archive"
-    echo "Downloading the Flutter SDK ($_dfi_archive)..."
-    # `releases_linux.json` carries a `sha256` for every release, and
-    # `dart_resolve_flutter_archive` has already fetched and parsed that file to
-    # find the archive path -- so the digest is read from the same document,
-    # with no second request. Same trade-off as the Dart SDK above: the version
-    # is the consumer's to choose, so this verifies transport and storage
-    # integrity rather than publisher identity.
-    _dfi_sha="$(dart_flutter_archive_sha256 "$_dfi_channel" "$_dfi_archive")"
-    if [ -n "$_dfi_sha" ]; then
-      if ! download_verified "$_dfi_url" /tmp/flutter-sdk.tar.xz "$_dfi_sha"; then
+    _dfi_archive="$(dart_resolve_flutter_archive "${FLUTTER_CHANNEL:-stable}")" || exit 1
+    if [ -e "$_dfi_root" ] || [ -L "$_dfi_root" ]; then
+      _dfi_version="$(dart_flutter_archive_version "$_dfi_archive")"
+      if [ -z "$_dfi_version" ]; then
+        echo "ERROR: $_dfi_root is not a runnable Flutter SDK, and '$_dfi_archive' names no version to unpack it beside." >&2
+        echo "       Remove $_dfi_root once nothing runs from it, or pin FLUTTER_VERSION." >&2
         exit 1
       fi
-    else
-      echo "WARNING: no sha256 published for '$_dfi_archive'; downloading without verification." >&2
-      if ! download_verified "$_dfi_url" /tmp/flutter-sdk.tar.xz "SKIP"; then
-        exit 1
-      fi
+      echo "$_dfi_root is not a runnable Flutter SDK; it is left as it is, and this release is unpacked beside it."
+      _dfi_root="$(dart_flutter_versions_dir)/$_dfi_version"
     fi
-    # The archive contains a top-level `flutter/` directory.
-    rm -rf "$_dfi_root"
-    dart_extract_archive /tmp/flutter-sdk.tar.xz "$(dart_sdk_install_dir)"
-    rm -f /tmp/flutter-sdk.tar.xz
+    if dart_flutter_sdk_is "$_dfi_root"; then
+      echo "Reusing the Flutter SDK already unpacked at $_dfi_root."
+    else
+      dart_unpack_flutter_sdk "$_dfi_archive" "$_dfi_root"
+      _dfi_root="$DART_FLUTTER_UNPACKED"
+    fi
   fi
 
-  # Git is told to trust the SDK by `dart_trust_flutter_sdk`, which
-  # `dart_ensure_sdk` runs after this, in this process and in every later one.
-  ln -sf "$_dfi_root/bin/flutter" "$HOME/.local/bin/flutter"
-  ln -sf "$_dfi_root/bin/dart" "$HOME/.local/bin/dart"
+  dart_flutter_link "$_dfi_root"
+  dart_flutter_use "$_dfi_root"
 
-  unset _dfi_channel _dfi_root _dfi_archive _dfi_url
+  unset _dfi_root _dfi_archive _dfi_version
+  return 0
+}
+
+# dart_ensure_pinned_flutter <version>
+#
+# Make <version> the Flutter every later command of this job runs, and say
+# which SDK that is.
+#
+# THE FIRST SDK FOUND THAT *IS* <version> WINS, in this order: the `flutter`
+# already on PATH (a runner's own SDK, `subosito/flutter-action`, an earlier
+# step of this job), this library's side-by-side install of the version (see
+# `dart_flutter_versions_dir`), then the SDK an unpinned run unpacked at
+# `$(dart_sdk_install_dir)/flutter`. When none is, the version is installed
+# beside them. Its version is read from each SDK's own files (see
+# `dart_flutter_sdk_version`) and one that cannot be read is not the pin.
+#
+# This is the fix for a pin that only ever applied to a machine with no Flutter
+# at all: a `flutter` on PATH used to win whatever its version, and an SDK
+# unpacked under an earlier pin was reused forever, so the self-hosted runners
+# of one pool built the same commit with different Flutters.
+#
+# An SDK that is not <version> is never modified, moved or deleted -- whoever
+# installed it, and whichever job may be running it right now. The chosen one
+# goes FIRST on PATH instead (`dart_flutter_use`), and the `~/.local/bin` links
+# are written only when no `flutter` was on PATH at all, exactly when the first
+# install on a machine has always written them.
+dart_ensure_pinned_flutter() {
+  _dp_pin="$1"
+  _dp_root=""
+  _dp_other=""
+
+  _dp_exe="$(command -v flutter 2> /dev/null)" || _dp_exe=""
+  if [ -n "$_dp_exe" ]; then
+    _dp_root="$(dart_flutter_root_of "$_dp_exe")"
+    if [ -n "$_dp_root" ]; then
+      _dp_version="$(dart_flutter_sdk_version "$_dp_root")"
+      _dp_where="$_dp_root"
+    else
+      # Not an SDK's own launcher: only it can say what it runs, and where.
+      _dp_machine="$("$_dp_exe" --version --machine 2> /dev/null)" || _dp_machine=""
+      _dp_version="$(printf '%s\n' "$_dp_machine" | dart_json_string frameworkVersion)" \
+        || _dp_version=""
+      _dp_root="$(printf '%s\n' "$_dp_machine" | dart_json_string flutterRoot)" || _dp_root=""
+      if [ -z "$_dp_root" ] || [ ! -x "$_dp_root/bin/flutter" ]; then
+        _dp_root=""
+      fi
+      _dp_where="$_dp_exe"
+    fi
+    if [ "$_dp_version" = "$_dp_pin" ]; then
+      if [ -n "$_dp_root" ]; then
+        dart_flutter_use "$_dp_root"
+      fi
+      echo "Using Flutter $_dp_pin from ${_dp_root:-$_dp_exe} (FLUTTER_VERSION)."
+      unset _dp_pin _dp_root _dp_other _dp_exe _dp_version _dp_where _dp_machine
+      return 0
+    fi
+    _dp_other="the Flutter at $_dp_where is ${_dp_version:-of a version that cannot be read}"
+    _dp_root=""
+  fi
+
+  _dp_versioned="$(dart_flutter_versions_dir)/$_dp_pin"
+  _dp_legacy="$(dart_sdk_install_dir)/flutter"
+  if dart_flutter_sdk_is "$_dp_versioned" "$_dp_pin"; then
+    _dp_root="$_dp_versioned"
+  elif [ -x "$_dp_legacy/bin/flutter" ]; then
+    _dp_version="$(dart_flutter_sdk_version "$_dp_legacy")"
+    if [ "$_dp_version" = "$_dp_pin" ]; then
+      _dp_root="$_dp_legacy"
+    elif [ -z "$_dp_other" ]; then
+      _dp_other="the Flutter at $_dp_legacy is ${_dp_version:-of a version that cannot be read}"
+    fi
+  fi
+  if [ -z "$_dp_root" ]; then
+    _dp_archive="$(dart_resolve_flutter_archive "${FLUTTER_CHANNEL:-stable}")" || exit 1
+    dart_unpack_flutter_sdk "$_dp_archive" "$_dp_versioned" "$_dp_pin"
+    _dp_root="$DART_FLUTTER_UNPACKED"
+  fi
+
+  if [ -z "$_dp_exe" ]; then
+    dart_flutter_link "$_dp_root"
+  fi
+  dart_flutter_use "$_dp_root"
+  if [ -n "$_dp_other" ]; then
+    echo "FLUTTER_VERSION is $_dp_pin, but $_dp_other; this job uses Flutter $_dp_pin from $_dp_root."
+  else
+    echo "Using Flutter $_dp_pin from $_dp_root (FLUTTER_VERSION)."
+  fi
+
+  unset _dp_pin _dp_root _dp_other _dp_exe _dp_version _dp_where _dp_machine _dp_versioned \
+    _dp_legacy _dp_archive
   return 0
 }
 
@@ -447,11 +842,27 @@ dart_install_flutter_sdk() {
 # only, through the environment, and never writes the developer's own
 # `~/.gitconfig`. That is why this runs on every call rather than once, at
 # install: every Dart runner is a process of its own.
+#
+# Two SDKs qualify: the one unpacked at `$(dart_sdk_install_dir)/flutter`, as
+# always, and the one this job resolved when it is one this library unpacked
+# beside it (`DART_FLUTTER_ROOT` under the install root) -- a pinned version.
+# An SDK somebody else installed is theirs to configure.
 dart_trust_flutter_sdk() {
+  if ! command -v git > /dev/null 2>&1; then
+    return 0
+  fi
   _dtf_root="$(dart_sdk_install_dir)/flutter"
-  if [ -d "$_dtf_root" ] && command -v git > /dev/null 2>&1; then
+  if [ -d "$_dtf_root" ]; then
     git_trust_directory "$_dtf_root"
   fi
+  case "${DART_FLUTTER_ROOT:-}" in
+    "$(dart_sdk_install_dir)"/*)
+      if [ "$DART_FLUTTER_ROOT" != "$_dtf_root" ] && [ -d "$DART_FLUTTER_ROOT" ]; then
+        git_trust_directory "$DART_FLUTTER_ROOT"
+      fi
+      ;;
+    *) ;;
+  esac
   unset _dtf_root
   return 0
 }
@@ -488,9 +899,18 @@ dart_ensure_sdk() {
   fi
 
   if [ "$DART_TOOLCHAIN" = "flutter" ]; then
-    if ! command -v flutter > /dev/null 2>&1; then
-      dart_install_flutter_sdk
+    DART_FLUTTER_ROOT=""
+    if _de_pin="$(dart_flutter_pin)"; then
+      dart_ensure_pinned_flutter "$_de_pin"
+    else
+      if [ -n "${FLUTTER_VERSION:-}" ]; then
+        echo "WARNING: FLUTTER_VERSION='$FLUTTER_VERSION' names no exact Flutter version (such as 3.50.1), so it is not enforced." >&2
+      fi
+      if ! command -v flutter > /dev/null 2>&1; then
+        dart_install_flutter_sdk
+      fi
     fi
+    unset _de_pin
     dart_trust_flutter_sdk
     # A pre-installed Flutter (e.g. `subosito/flutter-action`, or a self-hosted
     # agent's own SDK) puts `flutter` on PATH but not always `dart`. Recover the
@@ -508,6 +928,62 @@ dart_ensure_sdk() {
     fi
   fi
 
+  return 0
+}
+
+# dart_publish_sdk_path
+#
+# Hand the toolchain `dart_ensure_sdk` resolved to the CI steps that run after
+# this one. Each of them starts in a fresh shell, so the PATH set here is gone
+# by then: GitHub Actions reads one directory per line of `$GITHUB_PATH`, Azure
+# DevOps one `##vso[task.prependpath]` per directory. GitLab CI runs a job's
+# `before_script` and `script` in one shell and needs neither, so nothing is
+# written there -- nor on a developer's machine.
+#
+# THE ORDER IS THE POINT. Both runners put the directory handed over LAST at the
+# FRONT of PATH, so `~/.local/bin` and the pub cache go first and the SDK's own
+# `bin` last. Written the other way round, as the GitHub build action used to
+# write them, `~/.local/bin` comes first, and on a self-hosted runner its
+# `flutter` is whatever SDK the host's first install linked there -- not
+# necessarily the version FLUTTER_VERSION pins, which every later step would
+# then lose.
+#
+# Each tool is looked up under `if`, never `cmd && dir >> file`: a GitHub step
+# runs under `set -e`, where a `&&` list whose left side is false exits 1 --
+# precisely when a toolchain is legitimately absent, which is every pure Dart
+# project for `flutter`.
+dart_publish_sdk_path() {
+  dart_publish_path_entry "$HOME/.local/bin"
+  dart_publish_path_entry "${PUB_CACHE:-$HOME/.pub-cache}/bin"
+  # `dart` before `flutter`, so a Flutter SDK's `bin` -- where both live -- is
+  # handed over last; once, when the two share it.
+  _dps_last=""
+  for _dps_tool in dart flutter; do
+    _dps_exe="$(command -v "$_dps_tool" 2> /dev/null)" || _dps_exe=""
+    case "$_dps_exe" in
+      /*)
+        if [ "${_dps_exe%/*}" != "$_dps_last" ]; then
+          _dps_last="${_dps_exe%/*}"
+          dart_publish_path_entry "$_dps_last"
+        fi
+        ;;
+      *) ;;
+    esac
+  done
+  unset _dps_tool _dps_exe _dps_last
+  return 0
+}
+
+# dart_publish_path_entry <directory>
+#
+# Hand one directory to the steps after this one, through whichever channel the
+# CI platform running this step reads (see `dart_publish_sdk_path`).
+dart_publish_path_entry() {
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    printf '%s\n' "$1" >> "$GITHUB_PATH"
+  elif [ -n "${TF_BUILD:-}" ]; then
+    printf '##vso[task.prependpath]%s\n' "$1"
+  fi
   return 0
 }
 

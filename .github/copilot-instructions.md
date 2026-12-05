@@ -183,6 +183,8 @@ asking the network nothing -- `test-dependency-updates.sh` runs it live with eve
 
 One set of scripts serves both toolchains: `dart_detect_toolchain` reads the project's `pubspec.yaml` and picks `flutter` when it finds a `flutter:\n    sdk: flutter` dependency, `dart` otherwise (`DART_TOOLCHAIN` overrides). The SDK is installed from Google's release archive rather than pulled as a Docker image, so no anonymous Docker Hub rate limit can fail the job. Every runner honours `DART_DRY_RUN=true`, which resolves and records commands without installing or executing anything — that is what makes the family testable offline.
 
+A `FLUTTER_VERSION` that names an exact version is enforced: `dart_ensure_sdk` takes the first SDK that is that version (the `flutter` on PATH, then `$(dart_sdk_install_dir)/flutter-versions/<version>`, then `$(dart_sdk_install_dir)/flutter`) or installs it into `flutter-versions/<version>`, and puts it first on PATH; `dart_publish_sdk_path` hands it to later CI steps last, so it comes first there too. Jobs on one host share `$HOME`, so an SDK is unpacked privately and renamed into place, and nothing installed is ever deleted, overwritten or re-linked.
+
 | Tool             | Purpose                                                     | Script Location                                |
 |------------------|-------------------------------------------------------------|------------------------------------------------|
 | **setup**        | Installs the Dart or Flutter SDK                            | `global/scripts/languages/dart/setup/run.sh`     |

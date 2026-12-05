@@ -44,6 +44,11 @@ include:
     - !reference [ .scripts-repo, before_script ]
     - $SCRIPTS_DIR/global/scripts/languages/dart/setup/run.sh
     - export PATH="$HOME/.local/bin:$PATH:$PUB_CACHE/bin"
+    # A job's `script` runs in this same shell, so the SDK resolved here is the
+    # one a command the job runs itself finds (`DART_TEST_BUILD_COMMAND`): with
+    # FLUTTER_VERSION pinned, that version, put ahead of `~/.local/bin`, whose
+    # `flutter` may link another one on a runner that keeps its HOME.
+    - . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_ensure_sdk
   tags:
     - 'dev-gitlab-runner-onprem'
   rules:
@@ -65,5 +70,9 @@ include:
   before_script:
     - !reference [ .scripts-repo, before_script ]
     # The image already ships the SDK, so `dart_ensure_sdk` finds it on PATH and
-    # downloads nothing; only `apt-get` is skipped relative to `.dart`.
+    # downloads nothing -- unless FLUTTER_VERSION pins another version, which it
+    # then installs beside the image's and puts first on PATH: here for the
+    # job's own commands, as each runner does for itself. Only `apt-get` is
+    # skipped relative to `.dart`.
     - export PATH="$HOME/.local/bin:$PATH:$PUB_CACHE/bin"
+    - . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_ensure_sdk

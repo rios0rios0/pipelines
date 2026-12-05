@@ -10,7 +10,8 @@ set -e
 #
 #   - A pipeline that wants the (potentially slow) first SDK download to happen
 #     in a named step, so a cold-runner install is legible in the job log
-#     instead of being attributed to whichever job happened to run first.
+#     instead of being attributed to whichever job happened to run first -- and
+#     the SDK it resolved handed to every later step (`dart_publish_sdk_path`).
 #   - `make setup-dart` locally.
 #
 # The toolchain is detected from `pubspec.yaml` unless `DART_TOOLCHAIN` forces
@@ -26,6 +27,11 @@ fi
 
 dart_prepare_reports "dart-setup"
 dart_ensure_sdk
+# A setup step exists for the steps after it, which start in shells of their
+# own: hand them the toolchain just resolved -- the pinned SDK FIRST on PATH --
+# through `$GITHUB_PATH` or `task.prependpath`. Nothing is written on GitLab CI,
+# where `before_script` and `script` share one shell, or on a developer's machine.
+dart_publish_sdk_path
 
 echo "Toolchain: $DART_TOOLCHAIN"
 

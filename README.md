@@ -2691,6 +2691,37 @@ Docker image, for the same reason every other tool here is installed natively:
 Docker Hub rate-limits anonymous pulls, and a large SDK image is exactly what
 trips that limit.
 
+**A pinned Flutter is the Flutter every step runs.** When `FLUTTER_VERSION`
+(`flutter_version` on GitHub Actions) names an exact version such as `3.50.1`,
+the scripts use the first SDK they find that *is* that version -- the `flutter`
+already on `PATH`, then `<install dir>/flutter-versions/<version>`, then
+`<install dir>/flutter` (`DART_SDK_INSTALL_DIR`, `~/.local/share` by default)
+-- and otherwise install it into `flutter-versions/<version>`, beside whatever
+is already there. The version is read from the SDK's own
+`bin/cache/flutter.version.json` (or the root `version` file older SDKs keep),
+with `flutter --version --machine` as the fallback, and a version that cannot be
+read does not count as the pin. The chosen SDK goes first on `PATH`, and the
+setup step hands it to later steps the same way. When another Flutter was
+found, one line says so:
+
+```text
+FLUTTER_VERSION is 3.50.1, but the Flutter at /home/runner/.local/share/flutter is 3.47.0; this job uses Flutter 3.50.1 from /home/runner/.local/share/flutter-versions/3.50.1.
+```
+
+Nothing already installed is changed: an SDK that is not the pin -- a runner's
+own, one from `subosito/flutter-action`, one an earlier pin unpacked -- is left
+as it is, and so are the `~/.local/bin` links other jobs may be running through.
+Runner instances that share a `$HOME` may run Dart jobs at the same time, so an
+SDK is downloaded and unpacked in a directory of the job's own and renamed into
+place in one step: another job sees no SDK there or a whole one, and two jobs
+that race to the same version each download it and keep whichever was renamed
+first. Because nothing is ever deleted, a self-hosted runner keeps one directory
+per version pinned on it (2.5 GB for Flutter 3.50.2 once it has run, from a
+1.5 GB download); remove the ones no pipeline pins any more while no job is
+running. Without a pin -- `FLUTTER_VERSION` unset, or not an exact version,
+which is warned about -- nothing changes: the `flutter` on `PATH` is used,
+whatever its version.
+
 ##### Dart & Flutter Tool Coverage
 
 **Three tools in this repository's standard stack do not support Dart.** Each

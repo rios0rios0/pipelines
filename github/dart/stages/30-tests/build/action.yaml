@@ -83,6 +83,7 @@ runs:
       with:
         path: |
           ~/.local/share/flutter
+          ~/.local/share/flutter-versions
           ~/.local/share/dart-sdk
           ~/.pub-cache
         key: "dart-${{ runner.os }}-${{ inputs.flutter_version }}-${{ inputs.dart_sdk_version }}-${{ hashFiles('**/pubspec.lock') }}"
@@ -114,6 +115,11 @@ runs:
     # composite action's steps are separate shells, so a consumer's command finds no `flutter` at
     # all unless the two share one. Exporting instead of merging the two steps is what keeps
     # `build_command` a plain command rather than a fragment spliced into somebody else's script.
+    #
+    # `dart_publish_sdk_path` writes the SDK's directory LAST, because the runner puts the last
+    # line of `$GITHUB_PATH` first on PATH. Written after it, as this step used to write it,
+    # `~/.local/bin` would come first, and on a self-hosted runner its `flutter` can be another
+    # version than the one FLUTTER_VERSION pins and `dart_pub_get` has just resolved against.
     - name: 'Install the toolchain'
       if: "inputs.build_command != ''"
       shell: 'bash'
@@ -121,16 +127,7 @@ runs:
         . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh"
         dart_ensure_sdk
         dart_pub_get
-        # Each guarded with `if`, never `cmd && dir >> file`: this step runs under `set -e`, where
-        # a `&&` list whose left side is false exits 1 and fails the job -- precisely when a
-        # toolchain is legitimately absent, which is every pure Dart project for `flutter`.
-        if command -v flutter > /dev/null 2>&1; then
-          dirname "$(command -v flutter)" >> "$GITHUB_PATH"
-        fi
-        if command -v dart > /dev/null 2>&1; then
-          dirname "$(command -v dart)" >> "$GITHUB_PATH"
-        fi
-        printf '%s\n' "$HOME/.local/bin" "${PUB_CACHE:-$HOME/.pub-cache}/bin" >> "$GITHUB_PATH"
+        dart_publish_sdk_path
       env:
         FLUTTER_VERSION: "${{ inputs.flutter_version }}"
         DART_SDK_VERSION: "${{ inputs.dart_sdk_version }}"

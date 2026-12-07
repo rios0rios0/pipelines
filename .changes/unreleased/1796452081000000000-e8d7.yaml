@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'bumped the pinned dependencies the scheduled `Dependency Updates` workflow found outdated: 1 GitHub Action (`softprops/action-gh-release` `v3.0.5`), 7 container image digests (`amazon/aws-cli:latest`, `bitnami/kubectl:latest`, `ghcr.io/rios0rios0/pipelines/awscli:latest`, `ghcr.io/rios0rios0/pipelines/golang:1.27-awscli`, `ghcr.io/rios0rios0/pipelines/python:3.14-pdm-trixie`, `node:22-alpine`, `ubuntu:24.04`) and 2 tool pins (`FLYCTL` `0.5.19`, `KNIP` `6.49.0`), each binary''s new SHA-256 taken from its release asset; kept 2 inline copies in step with `pinned-versions.sh`'
+time: '2026-12-05T06:28:01.000000000Z'

@@ -572,15 +572,7 @@ CYCLONEDX_GOMOD_VERSION="${CYCLONEDX_GOMOD_VERSION:-${CYCLONEDX_GOMOD_PINNED_VER
 # behaviour on the day it landed -- it only stopped the behaviour changing
 # underneath a consumer afterwards.
 #
-# `cooldown=4` is a one-time exception, not a policy. PDM 2.29.8 writes
-# `lock_version = "4.6.0"`, which keeps an `extra` marker on each dependency of
-# an extra. 2.29.7 rewrites such a lock and reads those markers as never
-# matching, so it leaves the dependencies of extras out of the environment
-# (KI-09 in `.docs/known-issues.md`), and a consumer whose lock a newer PDM
-# wrote ran its jobs without them. 2.29.8 was adopted four days after it was
-# published instead of a week after. Remove the option once 2.29.8 is past the
-# default cooldown (2026-12-07), so the next release waits the full week again.
-# upstream: pypi pdm cooldown=4
+# upstream: pypi pdm
 PDM_SPEC="${PDM_SPEC:-pdm==2.29.8}"
 # PDM does not pin its own dependencies, and `unearth` 0.19.0 (2026-10-27) breaks
 # PDM 2.29.2 at install (`super(type, obj): obj (instance of PDMPyPIClient) is

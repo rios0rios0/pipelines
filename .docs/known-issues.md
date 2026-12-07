@@ -380,7 +380,8 @@ privately and fix them.
     installs the same packages as 2.29.7 and leaves the lock unchanged. Its own requirements are
     those of 2.29.7, so the `unearth` and `hishel` pins beside it hold.
   - 2.29.8 was adopted four days after its release instead of a week, under a one-time
-    `cooldown=4` on the pin, to be removed once it is past the default cooldown on 2026-12-07.
+    `cooldown=4` on the pin that was removed once 2.29.8 was past the default cooldown on
+    2026-12-07.
   - The Azure DevOps abstract and the GitHub Actions steps install 2.29.8 from the merge on. GitLab
     CI runs the image pinned by digest in `gitlab/python/abstracts/pdm.yaml`, which reaches 2.29.8
     once the scheduled dependency update pins the image the merge rebuilds.

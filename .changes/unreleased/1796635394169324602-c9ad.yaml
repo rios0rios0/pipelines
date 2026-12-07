@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'refreshed `AGENTS.md`, `.github/copilot-instructions.md`, `.github/skills/code-review/SKILL.md` and `README.md`: listed the `azure-security-gate`, `terraform-init-retry` and `terra-coverage-artifact` suites, replaced the removed `make test-<suite>` targets with `make test ONLY=<suite>`, made `make test` the required check, restored the 35 management stage on GitHub Actions, and dropped a GitLab `PYTHON_VERSION` example nothing reads'
+time: '2026-12-07T09:23:14.169237009Z'

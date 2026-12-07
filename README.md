@@ -379,7 +379,7 @@ jobs:
 The cost is queueing: with one such runner per host, the heavy jobs of concurrent pipelines wait for
 each other instead of sharing a host. Empty, the default, leaves both jobs on `runs_on`. Only
 `go.yaml` takes them, and so does every workflow composed on it: `go-docker.yaml`, `go-flyio.yaml`,
-`go-render.yaml`, `go-binary.yaml` and `go-library.yaml`. `make test-workflow-composition` fails if
+`go-render.yaml`, `go-binary.yaml` and `go-library.yaml`. `make test ONLY=workflow-composition` fails if
 a composed workflow stops forwarding either one.
 
 #### Test Only What a Pull Request Can Reach (`test_selection`)
@@ -1268,9 +1268,6 @@ include:
 ```yaml
 include:
   - remote: 'https://raw.githubusercontent.com/rios0rios0/pipelines/main/gitlab/python/pdm-docker.yaml'
-
-variables:
-  PYTHON_VERSION: "3.11"  # Optional: specify a Python version
 ```
 
 #### Usage Example (Dart / Flutter)

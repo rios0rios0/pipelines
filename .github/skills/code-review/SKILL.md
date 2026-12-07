@@ -82,14 +82,14 @@ makefiles/             the Makefile targets consumers import
 - **A weakened gate is worse than a failing one.** Lowering a severity threshold, adding a blanket exclusion, or making a scanner non-blocking silently disables the check for every consuming repository. Reject it unless the pull request argues the case and narrows the scope.
 - **Templates must stay vendor-consistent.** A capability added to the GitHub template but not to the GitLab and Azure DevOps equivalents leaves consumers on those platforms behind — say so explicitly in the review.
 - **Shell scripts run in strangers' CI.** `set -euo pipefail`, quoted expansions, no unvalidated `eval`, and no secret echoed into the log. ShellCheck findings are fixed, not disabled.
-- **This repository is not an application.** There is no build/run cycle for itself; validation means running the template against an example project.
+- **This repository is not an application.** Nothing here builds or runs on its own; validation is `make test` plus running a changed template against an example project.
 
 ### Commands a reviewer should be able to quote
 
 ```bash
 make test ONLY=supply-chain          # pinning gate — must pass
 make test ONLY=dependency-updates    # upstream annotation coverage
-make test                       # the full test-* script suite
+make test                       # every suite in .github/tests, then the Go helpers' unit tests
 make test ONLY=workflow-composition  # the @main and $/ self-reference rules
 ```
 
@@ -109,7 +109,7 @@ so that adding a case is a new entry rather than an edit to the dispatcher. Flag
 
 ## Tests
 
-Validation is the `make test-*` script suite in this repository plus running the changed template against a real consumer project. Security scanning takes 2–15 minutes and container builds up to 30 — a slow job is not a hung job, so do not report one as a defect.
+Validation is `make test` in this repository (`make test ONLY=<suite>` for one suite) plus running the changed template against a real consumer project. Security scanning takes 2–15 minutes and container builds up to 30 — a slow job is not a hung job, so do not report one as a defect.
 
 ## Documentation and change control
 

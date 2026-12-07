@@ -7,8 +7,8 @@ This repository provides comprehensive SDLC pipeline templates for GitHub Action
 ## Quick Reference
 
 **Essential Commands:**
-- `make test` - Run every validation suite; the prerequisites of the root `Makefile`'s `test` target are the authoritative list
-- `make test-<suite>` - Run one suite; each target runs one script in `.github/tests/` (`AGENTS.md` lists every target with what it covers)
+- `make test` - Run every suite `.github/tests/run.sh` finds (each `test-<name>.sh`), then the Go helpers' unit tests
+- `make test ONLY=<suite>` - Run the named suites only: a script's name without `test-` and `.sh`, or `go-helpers` (the suite table in `AGENTS.md` says what each covers)
 - `make test ONLY=go-helpers` - Run the Go helpers' unit tests (`go test ./...` over the root module; offline)
 - `make lint` - Lint the Go helpers with the shared golden golangci-lint configuration (downloads the pinned golangci-lint)
 - `make check-dependency-updates` - Report which pinned dependencies have a newer release (hits the network)
@@ -355,7 +355,7 @@ pipelines/
 
 ### Pipeline Architecture
 
-Each platform follows the same numbered stages (10, 20, 30, 35, 40, 50; GitHub Actions has no 35 stage):
+Each platform follows the same numbered stages (10, 20, 30, 35, 40, 50):
 
 1. **🔍 Code Check (Style/Quality)** - Linting, formatting, code quality, rebase verification
 2. **🔒 Security (SCA/SAST)** - Vulnerability scanning, secret detection
@@ -567,9 +567,6 @@ stages:
 ```yaml
 include:
   - remote: 'https://raw.githubusercontent.com/rios0rios0/pipelines/main/gitlab/python/pdm-docker.yaml'
-
-variables:
-  PYTHON_VERSION: "3.11"  # Optional: specify Python version
 ```
 
 #### Java with Maven (GitLab CI)
@@ -801,35 +798,27 @@ way.
 
 ## Validation and Testing
 
-### Critical Testing Requirements
-- **NEVER CANCEL long-running commands** - Some operations take 10+ minutes
-- **Always test across all three platforms** (GitHub, GitLab, Azure DevOps)
-- **Validate security scanning tools work** in target environments
-- **Test container builds** with proper authentication
-- **Run validation tests**: Execute `make test` before submitting changes
-- **Verify coverage completeness**: Ensure coverage includes all packages, not just tested ones
+### Before Submitting
+- Run `make test`.
+- Changes must work on all three platforms (GitHub Actions, GitLab CI, Azure DevOps).
+- Prove a container change builds with `make build NAME=<image> TAG=<tag>`; it needs no registry login.
+- Security scans and container builds can run 10–30 minutes without output; let them finish rather than cancelling.
 
-### Manual Validation Steps
-1. **Clone repository using provided scripts**
-2. **Test script execution** in isolated environment
-3. **Validate pipeline templates** by including them in test projects
-4. **Verify Docker container builds** (may require network access)
-5. **Check security scanning tools** download and run correctly
-6. **Run test suite**: Execute `make test` for all validation tests
+### Validating Template Changes
+`make test` is this repository's own check. A change to how a template behaves is also worth running in a
+consumer project (`.docs/examples/` has examples for every platform) before it is released.
 
 ### Test Suite Usage
 ```bash
-make test                       # every suite (the Makefile's `test` prerequisites)
+make test                       # every suite .github/tests/run.sh finds, then the Go helpers' unit tests
 make test ONLY=workflow-composition  # one suite, e.g. before touching .github/workflows/
 ```
 
-Test scripts are located in `.github/tests/`; the Quick Reference above covers the target families.
+Test scripts are located in `.github/tests/`; the Quick Reference above covers how suites are named.
 
-### Coverage Testing Requirements
-- Coverage reports MUST include all packages with Go files
-- Untested packages MUST appear as 0% covered in reports
-- Overall coverage percentage MUST reflect complete codebase visibility
-- Test scenarios MUST validate comprehensive coverage behavior
+### Go Coverage Covers Every Package
+The Go test runner passes every package directory to `-coverpkg` (`global/scripts/languages/golang/test/run.sh`),
+so a package with no tests appears at 0% and the total reflects the whole module. Keep that when changing the runner.
 
 ### Environment Requirements
 - Docker (for container builds; the security tools install natively)
@@ -843,14 +832,13 @@ Test scripts are located in `.github/tests/`; the Quick Reference above covers t
 ### This is NOT an Application
 - This repository provides **pipeline templates and scripts**, not a runnable application
 - Users **consume these templates** in their own projects
-- **No traditional build/test/run cycle** exists for the repository itself
-- **Validation involves testing the templates** in example projects
+- Nothing here builds or runs on its own, but `make test` runs the repository's own suites offline
+- Template changes are also validated by running them in example projects
 
 ### Timeout and Performance Expectations
 - Script downloads: **1-5 seconds**
 - Security scanning: **2-10 minutes** depending on tool and project size
 - Container builds: **5-30 minutes** depending on base image and dependencies
-- **NEVER CANCEL** operations that appear to be hanging - they may be downloading large images
 
 ### Detailed Performance Table
 
@@ -864,8 +852,6 @@ Test scripts are located in `.github/tests/`; the Quick Reference above covers t
 | Container builds             | 5-30 minutes      | Depends on base image and dependencies |
 | Go testing with coverage     | 10-60 seconds     | Depends on test suite size             |
 | SonarQube analysis           | 2-10 minutes      | Depends on codebase size               |
-
-**Important:** Never cancel operations that appear to be hanging - they may be downloading large Docker images or security rule sets.
 
 ### Known Limitations in Sandbox Environments
 - Container builds may fail due to SSL certificate issues
@@ -938,7 +924,7 @@ Test scripts are located in `.github/tests/`; the Quick Reference above covers t
 - **Cause:** Network restrictions in CI environment
 - **Solution:** This is expected in restricted environments; contact platform administrator
 
-Always validate changes by testing the pipeline templates in actual projects rather than testing the repository in isolation.
+Run `make test`, and for a template change also run the template in a consumer project.
 
 <!-- chlog:start -->
 ## Changelog (chlog) — MANDATORY

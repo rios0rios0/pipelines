@@ -28,6 +28,7 @@ there is no target to add and no list to keep in step.
 | `argocd-pipeline` | The Argo CD pipeline (template wiring, pins, installers, and the lint, render and schema runners, proven with real helm and kubeconform on neutral fixture charts; SKIPs what it cannot run on a developer's machine with no network, and fails on it under CI) |
 | `azure-devops-rebase-check` | The Azure DevOps rebase check in `quality:basic-checks`: the pull request's source commit judged, not the merge commit the build checks out; the target fetched with the job's token through the environment, never a command line; every path that cannot reach a verdict failing |
 | `azure-secret-env` | That every Azure step consuming a credential maps it through `env:` |
+| `azure-security-gate` | The Azure DevOps security stage's opt-in gate, `ENABLE_SECURITY_GATE`: a boolean, `false` by default, declared and forwarded by every hop from the Docker entry points to the shared SAST templates; each scan step's `continueOnError` its negation, the report published under `always()` |
 | `azure-step-names` | Azure DevOps step-name uniqueness across expanded templates |
 | `basic-checks` | Basic-checks changelog validation (chlog fragments + legacy CHANGELOG.md) |
 | `build-env-vars` | The step that resolves `build_env_vars` in the three Cloudflare deployment workflows (one identical step, what it writes, no Python) |
@@ -91,9 +92,11 @@ there is no target to add and no list to keep in step.
 | `sonarqube-auto-derive` | SonarQube auto-derivation and the retry of a scanner run the server broke |
 | `supply-chain` | The supply-chain pinning contract (actions, images, binaries, packages) |
 | `terra-coverage` | The Terraform generic coverage report generator |
+| `terra-coverage-artifact` | The retry contract of the `terra-coverage` artifact the Azure DevOps Terraform test stage publishes for the SonarQube stage (published once, by a passing attempt; a failed attempt's reports under a name of its own; the job token read from stdin) |
 | `terra-install` | The terra CLI installer (pin check, installs that run together on one HOME, Azure DevOps step stops at a failed install, the job's token on every GitHub step that runs `terra install`, on that step alone) |
 | `terra-pipeline` | The Terraform/terra pipeline's CodeQL tool gap (GitHub, GitLab, Azure, terra.mk, terraform.mk), and two parameter chains of its entry point: the coverage hand-off to Sonar and `POOL`, the agent pool every stage it emits runs on |
 | `terra-test-roots` | The terra-test tier's opt-in root-module run (`TERRA_TEST_ROOTS`) |
+| `terraform-init-retry` | The retry contract of `terraform_init_cached` (`global/scripts/shared/terraform-provider-mirror.sh`): a failed online `init` retried after a growing wait, every wait of a run drawing on one budget that survives subshells |
 | `terraform-provider-mirror` | The local Terraform provider mirror |
 | `terraform-validate` | The root-module `terraform validate` tier |
 | `test-pyramid` | The test-pyramid check end to end against fixture repositories (the verdict, the policy read from the target branch and never from the pull request, the merge base rather than the target's tip, a merge commit and a shallow clone, the GitHub and Azure DevOps annotations and summaries, the exit statuses), its wiring -- every GitHub base workflow, GitLab CI and Azure DevOps tests stage runs it on pull requests only, for a language a profile exists for -- and `make test-pyramid`; the classification and the verdict are unit-tested in Go (`go-helpers`) |

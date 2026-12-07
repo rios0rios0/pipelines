@@ -402,12 +402,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.18"
+FLYCTL_PINNED_VERSION="0.5.19"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="1fbf7ce538ab8aae6500ece68fc18de4b056d16ab02464d058cd93da87ac0972"
+FLYCTL_SHA256_X86_64="403d14a46d495d112c98dcf42aacd397833f5e471eb2b6c6f42cde4bbca45a0a"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="0fde78e5d2fa5b827fc950f6b4d6b6331ec2a97d0f89f8140138a080c9dce104"
+FLYCTL_SHA256_ARM64="461d00c87ae9f28c5644b86317798b6d5ca48b40757e00ceb1d176bdc1d9e129"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -605,4 +605,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.48.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.49.0}"

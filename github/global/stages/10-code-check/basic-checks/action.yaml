@@ -9,6 +9,13 @@ inputs:
       it, `off` skips the check.
     required: false
     default: 'warn'
+  rebase_check:
+    description: >-
+      How a branch behind the target is held: `enforce` fails, `warn` reports it and passes, `off`
+      skips the check. The default stays `enforce` because this check judges the branch's own head,
+      not its merge with the target.
+    required: false
+    default: 'enforce'
 
 runs:
   using: 'composite'
@@ -29,7 +36,21 @@ runs:
       # the shell, never a fragment of its script.
       env:
         TARGET_BRANCH: "${{ inputs.target_branch }}"
+        REBASE_CHECK: "${{ inputs.rebase_check }}"
       run: |
+        REBASE_CHECK_MODE="${REBASE_CHECK:-enforce}"
+        case "$REBASE_CHECK_MODE" in
+          warn | enforce | off) ;;
+          *)
+            echo "::warning title=Rebase check::rebase_check='$REBASE_CHECK_MODE' is none of warn, enforce, off; using enforce."
+            REBASE_CHECK_MODE='enforce'
+            ;;
+        esac
+        if [ "$REBASE_CHECK_MODE" = 'off' ]; then
+          echo "rebase_check=off: the branch is not checked against '$TARGET_BRANCH'."
+          exit 0
+        fi
+
         echo "Checking if branch is rebased on top of '$TARGET_BRANCH'..."
 
         git fetch origin "$TARGET_BRANCH" --no-tags
@@ -42,6 +63,9 @@ runs:
 
         if git merge-base --is-ancestor "origin/$TARGET_BRANCH" HEAD; then
           echo "Branch is up-to-date with '$TARGET_BRANCH'. No rebase needed."
+        elif [ "$REBASE_CHECK_MODE" = 'warn' ]; then
+          BEHIND_COUNT=$(git rev-list HEAD.."origin/$TARGET_BRANCH" --count 2>/dev/null || echo "unknown")
+          echo "::warning title=Rebase check::Branch is $BEHIND_COUNT commit(s) behind '$TARGET_BRANCH'. rebase_check=warn reports it without failing; set enforce to fail on it."
         else
           BEHIND_COUNT=$(git rev-list HEAD.."origin/$TARGET_BRANCH" --count 2>/dev/null || echo "unknown")
           echo ""

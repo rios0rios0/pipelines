@@ -68,7 +68,7 @@ func SortMains(names []string) {
 	})
 }
 
-// anchor is the position of the first module or resource an output's text
+// anchor is the position of the first module or resource an output's value
 // references, and false when it references none the positions know. The
 // first `module.<name>` counts, then any earlier-placed `<type>.<name>`.
 func anchor(output string, positions map[string]int) (int, bool) {
@@ -160,12 +160,14 @@ func isDigit(b byte) bool {
 }
 
 // CheckOutputs holds a stack's `outputs.tf` to rule E: outputs follow the
-// declaration order of the first module or resource each references in
-// `main*.tf`. Only outputs that reference one are constrained; one that only
-// passes a variable or local through rides along with the output before it
-// when fixed, rather than jumping around. With `fix` it returns the rewritten
-// text and true when it rewrote it. `positions` are read only once the file
-// has two outputs to order.
+// declaration order of the first module or resource each one's `value`
+// references in `main*.tf` -- the value alone, so a description that names a
+// resource neither moves an output nor makes the order depend on where rule G
+// puts the description. Only outputs whose value references one are
+// constrained; one that only passes a variable or local through rides along
+// with the output before it when fixed, rather than jumping around. With
+// `fix` it returns the rewritten text and true when it rewrote it.
+// `positions` are read only once the file has two outputs to order.
 func CheckOutputs(
 	source, path string, positions func() (map[string]int, error), fix bool,
 ) ([]Finding, string, bool, error) {
@@ -194,7 +196,7 @@ func orderOutputs(
 	running := -1
 	var anchored []labelled[int]
 	for i, block := range blocks {
-		if position, found := anchor(source[block.Start:block.End], positions); found {
+		if position, found := anchor(outputValue(source[block.Start:block.End]), positions); found {
 			running = position
 			anchored = append(anchored, labelled[int]{label: block.Name, key: position})
 		}

@@ -209,6 +209,22 @@ func TestCheckOutputs(t *testing.T) {
 			"('a'(pos 00) after pos 01 ('b'))", findings[0].Message)
 	})
 
+	t.Run("should anchor an output by its value, never by a module its description names", func(t *testing.T) {
+		t.Parallel()
+		// given
+		// Each description names the other output's module, ahead of the value.
+		described := "output \"a\" {\n  description = \"Unlike module.beta.\"\n  value       = module.alpha.id\n}\n\n" +
+			"output \"b\" {\n  description = \"Unlike module.alpha.\"\n  value       = module.beta.id\n}\n"
+
+		// when
+		findings, _, changed, err := entities.CheckOutputs(described, "outputs.tf", positions, false)
+
+		// then
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Empty(t, findings)
+	})
+
 	t.Run("should keep a pass-through output with the output before it when fixing", func(t *testing.T) {
 		t.Parallel()
 		// given

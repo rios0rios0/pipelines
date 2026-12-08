@@ -62,11 +62,12 @@ func (w *InMemoryWorkspace) Excluded(path string) bool {
 	return paths.HasPart(path, ".terraform", ".git", ".pipelines")
 }
 
-// Named are the held files called `name` below `base`, not excluded.
+// Named are the held files below `base` whose name matches the shell-style
+// `name`, not excluded.
 func (w *InMemoryWorkspace) Named(base, name string) []string {
 	var found []string
 	for _, file := range w.sorted() {
-		if strings.HasPrefix(file, base+"/") && paths.Base(file) == name && !w.Excluded(file) {
+		if strings.HasPrefix(file, base+"/") && paths.Match(paths.Base(file), name) && !w.Excluded(file) {
 			found = append(found, file)
 		}
 	}

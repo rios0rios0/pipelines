@@ -2792,8 +2792,27 @@ Dense Terragrunt monorepos keep their `*.hcl` / `*.tf` files in a consistent ord
 - **`environments/**/root.hcl`** — `dependency` blocks and the `inputs` block ordered ascending by dependency number (the `environments/NN_` prefix).
 - **`stacks/*/variables.tf`** — a `// SET ON .HCL` section before a `// SET ON .ENV` section; dependency-derived variables ordered by dependency number inside `.HCL`.
 - **`**/providers.tf`** (stacks + modules) — `required_providers` and `provider` blocks ordered heaviest → lightest (cloud → data → orchestration → network → utility → trivial like `random`/`null`/`local`).
-- **`stacks/*/outputs.tf`** — outputs ordered to follow the declaration order of the modules/resources they reference in `main*.tf`.
+- **`stacks/*/outputs.tf`** — outputs ordered to follow the declaration order of the modules/resources their `value` references in `main*.tf` (a resource named in a description does not count).
 - **dead inputs** — every `inputs = {}` key (in a `root.hcl` or a leaf `terragrunt.hcl`) must be declared as a `variable` in the target stack. An undeclared input is dead code: Terraform silently drops the `TF_VAR_` Terragrunt exports for it, so the value is passed and never read. These are **reported only, never auto-removed** — the finding names the exact keys so you can delete them before pushing.
+- **argument order** — inside every `variable` and `output` block of every `.tf` file (stacks, modules, a single-module repository's root alike), the arguments follow the [Terraform style guide](https://developer.hashicorp.com/terraform/language/style): a variable takes `type`, `description`, `default`, `sensitive`, then its `validation` blocks; an output takes `type`, `description`, `value`, `sensitive`. The guide leaves the other arguments unordered, so they follow `sensitive` in the order each block's reference lists them (`nullable`, `ephemeral`, `const`, `deprecated` for a variable; `ephemeral`, `depends_on`, `deprecated` for an output, whose `precondition` blocks come last). An argument the rule does not know is never moved, and a comment directly above an argument moves with it. The declarations in a `.terraform-var-catalog.hcl` are held to the same order; the `variables-shared.tf` files `var-catalog` generates from them are not checked, so after a `--fix` that rewrites the catalog, regenerate them with `var-catalog/run.sh`.
+
+```hcl
+variable "image_tag" {
+  type        = string
+  description = "The image tag to deploy."
+  default     = "v1.0.0"
+
+  validation {
+    condition     = length(var.image_tag) > 0
+    error_message = "The image tag must not be empty."
+  }
+}
+
+output "endpoint" {
+  description = "The service's public endpoint."
+  value       = module.service.endpoint
+}
+```
 
 ```bash
 # check (CI gate; writes build/reports/junit-order-check.xml)
@@ -2813,7 +2832,7 @@ The provider ranking and path exclusions can be overridden per-repo with an opti
 }
 ```
 
-Only Go 1.25 or newer is required (no Terraform binary): the checker is a Go helper built from the pipelines checkout on every run, and the CI templates provision Go for its job. The `--fix` rewriter is round-trip-safe: it only reorders existing blocks and leaves any file it cannot parse cleanly untouched. Dead inputs are the one exception to `--fix` — they are reported but never deleted, since removing content would break that invariant.
+Only Go 1.25 or newer is required (no Terraform binary): the checker is a Go helper built from the pipelines checkout on every run, and the CI templates provision Go for its job. The `--fix` rewriter is round-trip-safe: it only reorders existing blocks and arguments, and leaves any file or block it cannot parse cleanly untouched (a block whose arguments it cannot read is a warning, not a failure). Dead inputs are the one exception to `--fix` — they are reported but never deleted, since removing content would break that invariant. Moving an argument past one whose value spans several lines changes which attributes `terraform fmt` aligns together, so run the formatter after `--fix`, as above.
 
 ### Usage Examples
 

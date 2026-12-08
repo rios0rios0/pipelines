@@ -22,6 +22,13 @@
 //     `main*.tf`, of the first module or resource each references.
 //   - F. terragrunt inputs: every key of an `inputs = {}` -- in a `root.hcl` or
 //     a leaf `terragrunt.hcl` -- declared as a `variable` in its stack.
+//   - G. every `variable` and `output` block of every `.tf` file, and every
+//     declaration in the var-catalog catalog: its arguments in the order the
+//     Terraform style guide gives -- `type`, `description`, `default`,
+//     `sensitive`, then `validation` blocks for a variable; `type`,
+//     `description`, `value`, `sensitive` for an output -- with the arguments
+//     the guide leaves out after `sensitive` and nested blocks last. A file
+//     var-catalog generated is left to the catalog it is rendered from.
 //
 // `--fix` never drops, duplicates or corrupts content: it parses each region
 // into exact substrings, verifies they reproduce the region byte for byte,
@@ -44,6 +51,7 @@ import (
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/flags"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/paths"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/text"
+	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/varcatalog"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/order-check/internal/domain/commands"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/order-check/internal/domain/entities"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/order-check/internal/infrastructure/reports"
@@ -55,6 +63,8 @@ const (
 	configName = ".terraform-order.json"
 	fixTip     = "  Tip: run your formatter to normalize alignment " +
 		"(`terra format`, or `terraform fmt -recursive` + `terragrunt hcl format`)."
+	catalogTip = "  Tip: " + varcatalog.CatalogName + " changed; regenerate each stack's " +
+		varcatalog.OutputName + " with the var-catalog runner (`var-catalog/run.sh`)."
 )
 
 func parser() flags.Parser {
@@ -138,6 +148,7 @@ func loadConfig(root, explicit string) (entities.Config, error) {
 func summarise(results []entities.FileResult, fix bool, stdout, stderr io.Writer) int {
 	errorCount, warnings, fixed := 0, 0, 0
 	failing := map[string]bool{}
+	catalogFixed := false
 	for _, result := range results {
 		for _, finding := range result.Findings {
 			line := "  " + strings.ToUpper(string(finding.Severity)) + ": [" + finding.Rule + "] " +
@@ -153,6 +164,7 @@ func summarise(results []entities.FileResult, fix bool, stdout, stderr io.Writer
 		}
 		if result.Fixed {
 			fixed++
+			catalogFixed = catalogFixed || result.Path == varcatalog.CatalogName
 			_, _ = fmt.Fprintf(stdout, "  FIXED: %s\n", result.Path)
 		}
 	}
@@ -160,10 +172,14 @@ func summarise(results []entities.FileResult, fix bool, stdout, stderr io.Writer
 		_, _ = fmt.Fprintf(stdout, "\norder-check: rewrote %d file(s); %d unfixable error(s), %d warning(s).\n",
 			fixed, errorCount, warnings)
 		if fixed > 0 {
-			// Reordering `root.hcl` inputs changes the `=` alignment of each
-			// group; the `.tf` reordering is already fmt-clean. Alignment is left
-			// to the repository's formatter, the one the code-check stage enforces.
+			// Reordering `root.hcl` inputs, or a block's arguments around one
+			// that spans lines, changes which attributes `terraform fmt` aligns
+			// together. Alignment is left to the repository's formatter, the one
+			// the code-check stage enforces.
 			_, _ = fmt.Fprintln(stdout, fixTip)
+		}
+		if catalogFixed {
+			_, _ = fmt.Fprintln(stdout, catalogTip)
 		}
 		if errorCount > 0 {
 			return exitFailed

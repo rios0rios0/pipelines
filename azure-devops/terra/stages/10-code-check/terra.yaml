@@ -45,9 +45,10 @@ stages:
 
       # Enforces the team's file-ordering standard (dependency/inputs in
       # root.hcl, .HCL/.ENV grouping in variables.tf, heaviest->lightest
-      # providers.tf, main.tf-ordered outputs.tf). The checker is a Go helper
-      # built from the pipelines checkout, so the job installs Go and reuses
-      # scripts-repo without the terra CLI or Terraform. Run
+      # providers.tf, main.tf-ordered outputs.tf, the Terraform style guide's
+      # argument order inside every variable and output block). The checker is
+      # a Go helper built from the pipelines checkout, so the job installs Go
+      # and reuses scripts-repo without the terra CLI or Terraform. Run
       # `order-check/run.sh --fix` locally to auto-sort.
       - job: 'style_order_check'
         displayName: 'style:order-check'

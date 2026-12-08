@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the Terraform `order-check` outputs rule anchoring an output by the first module or resource its whole block mentioned, a description included: it reads the `value` alone now, as documented, so a description that names a resource no longer moves the output, and the new argument-order rule moving descriptions above values cannot make the two rules disagree'
+time: '2026-12-08T18:39:08.534513278Z'

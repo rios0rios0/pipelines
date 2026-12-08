@@ -177,9 +177,11 @@ jobs:
 
   # Enforces the team's file-ordering standard: dependency/inputs ordering in
   # root.hcl, the // SET ON .HCL / .ENV grouping in variables.tf, the
-  # heaviest->lightest provider order in providers.tf, and main.tf-ordered
-  # outputs.tf. The checker is a Go helper built from the pipelines checkout,
-  # so the job provisions Go and nothing else -- no terra CLI, no Terraform.
+  # heaviest->lightest provider order in providers.tf, main.tf-ordered
+  # outputs.tf, and the Terraform style guide's argument order inside every
+  # variable and output block. The checker is a Go helper built from the
+  # pipelines checkout, so the job provisions Go and nothing else -- no terra
+  # CLI, no Terraform.
   # Run `order-check/run.sh --fix` locally to auto-sort before pushing.
   code_check-style_order_check:
     name: 'code-check > style:order-check'

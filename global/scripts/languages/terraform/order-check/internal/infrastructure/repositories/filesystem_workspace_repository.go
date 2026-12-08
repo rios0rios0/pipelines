@@ -50,7 +50,7 @@ func (r *FilesystemWorkspaceRepository) Excluded(path string) bool {
 	return paths.HasPart(path, excluded()...)
 }
 
-// Named finds the entries called `name` below `base`.
+// Named finds the entries below `base` whose name matches `name`.
 func (r *FilesystemWorkspaceRepository) Named(base, name string) []string {
 	var found []string
 	for _, path := range paths.RGlob(base, name, excluded()...) {

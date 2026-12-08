@@ -9,6 +9,7 @@ set -e
 #   * stacks/*/variables.tf .HCL/.ENV sections
 #   * **/providers.tf provider weight ordering (stacks + modules)
 #   * stacks/*/outputs.tf main.tf declaration ordering
+#   * every variable/output block's arguments in the Terraform style guide's order
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUN_SH="$SCRIPTS_DIR/global/scripts/languages/terraform/order-check/run.sh"
@@ -976,6 +977,177 @@ set +e; REPORT_PATH="build/reports" "$RUN_SH" --repo-dir "$R23" --fix > /dev/nul
 assert_true "run.sh reports the error and exits 1" "[ $RC23 -eq 1 ] && echo \"\$OUT23\" | grep -q 'root-hcl-deps'"
 assert_true "run.sh --fix rewrites the file and exits 0" "[ $RC23B -eq 0 ]"
 assert_true "run.sh wrote the JUnit report" "[ -f '$R23/build/reports/junit-order-check.xml' ]"
+
+# =============================================================================
+# Test 24: variable/output arguments out of the Terraform style guide's order
+#   in a module and a stack -> detected, then fixed with nothing lost.
+# =============================================================================
+echo "TEST 24: variable/output arguments follow the Terraform style guide's order"
+# given -- a module variable written type, default, description (with a heredoc
+#          and a validation block), and a stack output written value, description
+R24="$TEST_DIR/arguments"
+make_clean_repo "$R24"
+cat > "$R24/modules/foo/variables.tf" << 'HCL'
+variable "image_tag" {
+  type    = string
+  default = "v1.0.0"
+  # Why the tag is pinned.
+  description = <<-EOT
+    Pinned image tag; a } in the prose is not a brace.
+  EOT
+
+  validation {
+    condition     = length(var.image_tag) > 0
+    error_message = "The tag must not be empty."
+  }
+}
+HCL
+cat > "$R24/stacks/04_app/outputs.tf" << 'HCL'
+output "a" {
+  value       = module.alpha.id
+  description = "Alpha's id."
+}
+
+output "b" {
+  value = module.beta.id
+}
+HCL
+cp "$R24/modules/foo/variables.tf" "$TEST_DIR/arguments-before.tf"
+# when (check)
+set +e; OUT24="$(oc --repo-dir "$R24" 2>&1)"; RC24=$?; set -e
+# then
+assert_true "check fails (exit 1)" "[ $RC24 -eq 1 ]"
+assert_true "flags the module variable with both orders" \
+  "echo \"\$OUT24\" | grep -qF '[argument-order] modules/foo/variables.tf: variable \"image_tag\" (line 1): arguments ordered type, default, description, validation; Terraform'\''s style guide orders them type, description, default, validation'"
+assert_true "flags the stack output" \
+  "echo \"\$OUT24\" | grep -qF '[argument-order] stacks/04_app/outputs.tf: output \"a\" (line 1): arguments ordered value, description'"
+assert_true "does NOT flag the output whose only argument is its value" "! echo \"\$OUT24\" | grep -q 'output \"b\"'"
+# when (fix)
+oc --repo-dir "$R24" --fix >/dev/null 2>&1
+set +e; oc --repo-dir "$R24" >/dev/null 2>&1; RC24B=$?; set -e
+# then
+assert_true "re-check passes after --fix" "[ $RC24B -eq 0 ]"
+assert_true "description (with its comment) now precedes default" \
+  "awk '/# Why the tag/{c=NR} /description = <<-EOT/{d=NR} /default = /{f=NR} END{exit !(c<d && d<f)}' '$R24/modules/foo/variables.tf'"
+assert_true "validation block stays last" \
+  "awk '/default = /{f=NR} /validation {/{v=NR} END{exit !(f<v)}' '$R24/modules/foo/variables.tf'"
+assert_true "no line lost or added (same lines, reordered)" \
+  "diff -q <(sort '$TEST_DIR/arguments-before.tf') <(sort '$R24/modules/foo/variables.tf') >/dev/null"
+assert_true "output description now precedes its value" \
+  "awk '/description = \"Alpha/{d=NR} /value       = module.alpha/{v=NR} END{exit !(d<v)}' '$R24/stacks/04_app/outputs.tf'"
+
+# =============================================================================
+# Test 25: the argument fix is idempotent.
+# =============================================================================
+echo "TEST 25: a second --fix rewrites nothing"
+# when
+OUT25="$(oc --repo-dir "$R24" --fix 2>&1)"
+# then
+assert_true "second --fix rewrites 0 files" "echo \"\$OUT25\" | grep -q 'rewrote 0 file'"
+
+# =============================================================================
+# Test 26: a var-catalog generated file is left alone; its catalog is checked
+#   and fixed instead, and regenerating then keeps both gates green.
+# =============================================================================
+echo "TEST 26: the var-catalog catalog is held to the order, never its generated files"
+# given -- the catalog and the file generated from it, both out of order
+VC="$TEST_DIR/var-catalog"
+if ! CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off \
+  go -C "$SCRIPTS_DIR" build -trimpath -o "$VC" ./global/scripts/languages/terraform/var-catalog; then
+  echo -e "${RED}FAIL: could not build the var-catalog generator (it needs Go 1.25 or newer)${NC}"
+  exit 1
+fi
+R26="$TEST_DIR/catalog"
+make_clean_repo "$R26"
+cat > "$R26/.terraform-var-catalog.hcl" << 'HCL'
+locals {
+  declarations = {
+    region = <<-EOT
+      variable "region" {
+        type        = string
+        default     = "eu"
+        description = "The region."
+      }
+    EOT
+  }
+}
+HCL
+cat > "$R26/stacks/04_app/main.tf" << 'HCL'
+module "alpha" {
+  source = "../../modules/foo"
+  region = var.region
+}
+
+module "beta" {
+  source = "../../modules/foo"
+}
+HCL
+"$VC" --repo-dir "$R26" >/dev/null 2>&1
+GENERATED_BEFORE="$(cat "$R26/stacks/04_app/variables-shared.tf")"
+# when (check)
+set +e; OUT26="$(oc --repo-dir "$R26" 2>&1)"; RC26=$?; set -e
+# then
+assert_true "check fails on the catalog's declaration" \
+  "[ $RC26 -eq 1 ] && echo \"\$OUT26\" | grep -qF '[argument-order] .terraform-var-catalog.hcl: variable \"region\" (line 4)'"
+assert_true "does NOT flag the generated variables-shared.tf" "! echo \"\$OUT26\" | grep -q 'variables-shared.tf'"
+# when (fix, then regenerate)
+OUT26B="$(oc --repo-dir "$R26" --fix 2>&1)"
+GENERATED_AFTER_FIX="$(cat "$R26/stacks/04_app/variables-shared.tf")"
+"$VC" --repo-dir "$R26" >/dev/null 2>&1
+set +e; "$VC" --repo-dir "$R26" --check >/dev/null 2>&1; RC26C=$?; set -e
+set +e; oc --repo-dir "$R26" >/dev/null 2>&1; RC26D=$?; set -e
+# then
+assert_true "--fix leaves the generated file to var-catalog" "[ \"\$GENERATED_BEFORE\" = \"\$GENERATED_AFTER_FIX\" ]"
+assert_true "--fix tells the developer to regenerate" "echo \"\$OUT26B\" | grep -q 'regenerate each stack'"
+assert_true "var-catalog --check passes after regenerating" "[ $RC26C -eq 0 ]"
+assert_true "order-check passes after regenerating" "[ $RC26D -eq 0 ]"
+assert_true "the regenerated file carries the style guide's order" \
+  "awk '/description = /{d=NR} /default     = /{f=NR} END{exit !(d<f)}' '$R26/stacks/04_app/variables-shared.tf'"
+
+# =============================================================================
+# Test 27: a root-level .tf (single-module repository) is checked; an ignored
+#   one is not; a declaration inside a heredoc is text, never rewritten.
+# =============================================================================
+echo "TEST 27: root-level files, the ignore list and heredocs"
+# given
+R27="$TEST_DIR/root-level"
+mkdir -p "$R27/legacy"
+cat > "$R27/outputs.tf" << 'HCL'
+output "id" {
+  sensitive   = true
+  value       = "x"
+  description = "The id."
+}
+HCL
+cat > "$R27/legacy/variables.tf" << 'HCL'
+variable "old" {
+  default = 1
+  type    = number
+}
+HCL
+cat > "$R27/main.tf" << 'HCL'
+resource "local_file" "template" {
+  filename = "out.tf"
+  content  = <<-EOT
+variable "generated" {
+  default = 1
+  type    = number
+}
+  EOT
+}
+HCL
+printf '{"ignore": ["legacy/**"]}\n' > "$R27/.terraform-order.json"
+MAIN_BEFORE="$(cat "$R27/main.tf")"
+# when
+set +e; OUT27="$(oc --repo-dir "$R27" 2>&1)"; RC27=$?; set -e
+oc --repo-dir "$R27" --fix >/dev/null 2>&1
+# then
+assert_true "flags the root-level output" \
+  "[ $RC27 -eq 1 ] && echo \"\$OUT27\" | grep -qF 'outputs.tf: output \"id\" (line 1): arguments ordered sensitive, value, description; Terraform'\''s style guide orders them description, value, sensitive'"
+assert_true "skips the ignored file" "! echo \"\$OUT27\" | grep -q 'legacy/variables.tf'"
+assert_true "does not read the declaration inside a heredoc" "! echo \"\$OUT27\" | grep -q 'generated'"
+assert_true "--fix leaves the heredoc's text exactly as it was" "[ \"\$MAIN_BEFORE\" = \"\$(cat '$R27/main.tf')\" ]"
+assert_true "--fix leaves the ignored file alone" "grep -q '^  default = 1' '$R27/legacy/variables.tf'"
 
 # =============================================================================
 # Summary

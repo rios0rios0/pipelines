@@ -14,8 +14,9 @@ type WorkspaceRepository interface {
 	IsFile(path string) bool
 	// IsDir is a directory, following symlinks.
 	IsDir(path string) bool
-	// Named are the entries called `name` at any depth below `base`, in path
-	// order, never descending into a symlink or an excluded directory.
+	// Named are the entries whose name matches the shell-style `name` --
+	// `root.hcl`, or `*.tf` -- at any depth below `base`, in path order, never
+	// descending into a symlink or an excluded directory.
 	Named(base, name string) []string
 	// Directories are the directories directly in `dir`, excluded ones left
 	// out, in path order.

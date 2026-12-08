@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/paths"
+	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/varcatalog"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/order-check/internal/domain/entities"
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/order-check/internal/domain/repositories"
 )
@@ -34,9 +35,11 @@ func NewCheckOrderCommand(workspace repositories.WorkspaceRepository, config ent
 // Execute runs every rule over the repository and returns the files that
 // broke one or were rewritten, in the order they were checked: `root.hcl`
 // files (rules A, B and F), each stack's `variables.tf` and `outputs.tf`
-// (C and E), every `providers.tf` (D), then leaf `terragrunt.hcl` (F).
-// Reading or parsing a file that cannot be read stops the run; files
-// rewritten before that stay rewritten.
+// (C and E), every `providers.tf` (D), leaf `terragrunt.hcl` (F), then every
+// `.tf` file and the var-catalog catalog (G). A file two rules read is one
+// result, so it is one test case in the report and counted once as
+// rewritten. Reading or parsing a file that cannot be read stops the run;
+// files rewritten before that stay rewritten.
 func (c *CheckOrderCommand) Execute(fix bool) ([]entities.FileResult, error) {
 	c.fix, c.declared = fix, map[string]declarations{}
 	inputsByStack := map[string]map[string]entities.Number{}
@@ -59,12 +62,12 @@ func (c *CheckOrderCommand) Execute(fix bool) ([]entities.FileResult, error) {
 		return nil, err
 	}
 	results = append(results, stackResults...)
-	for _, step := range []func() ([]entities.FileResult, error){c.checkProviders, c.checkTerragrunt} {
+	for _, step := range []func() ([]entities.FileResult, error){c.checkProviders, c.checkTerragrunt, c.checkArguments} {
 		found, stepErr := step()
 		if stepErr != nil {
 			return nil, stepErr
 		}
-		results = append(results, found...)
+		results = merged(results, found)
 	}
 	var reported []entities.FileResult
 	for _, result := range results {
@@ -253,6 +256,40 @@ func (c *CheckOrderCommand) checkTerragrunt() ([]entities.FileResult, error) {
 	return results, nil
 }
 
+// checkArguments is rule G for every `.tf` file -- a stack's, a module's, the
+// repository root's -- and for the var-catalog catalog. A `variables-shared.tf`
+// var-catalog generated is left to it: its declarations are the catalog's,
+// held to the rule there, and a rewrite of the file itself would be drift
+// `var-catalog --check` fails on until the catalog changed too.
+func (c *CheckOrderCommand) checkArguments() ([]entities.FileResult, error) {
+	var results []entities.FileResult
+	tf := func(source, relative string) ([]entities.Finding, string, bool, error) {
+		if varcatalog.IsGenerated(source) {
+			return nil, source, false, nil
+		}
+		findings, rewritten, changed := entities.CheckArguments(source, relative, c.fix)
+		return findings, rewritten, changed, nil
+	}
+	for _, path := range c.workspace.Named(c.workspace.Root(), "*.tf") {
+		result, checked, err := c.checkFile(path, tf)
+		if err != nil {
+			return nil, err
+		}
+		if checked {
+			results = append(results, result)
+		}
+	}
+	result, checked, err := c.checkFile(paths.Join(c.workspace.Root(), varcatalog.CatalogName),
+		func(source, relative string) ([]entities.Finding, string, bool, error) {
+			findings, rewritten, changed := entities.CheckCatalogArguments(source, relative, c.fix)
+			return findings, rewritten, changed, nil
+		})
+	if checked {
+		results = append(results, result)
+	}
+	return results, err
+}
+
 // deadInputs is rule F for one terragrunt file: nothing when its stack cannot
 // be pinned down or is a container.
 func (c *CheckOrderCommand) deadInputs(path string) ([]entities.Finding, error) {
@@ -373,4 +410,23 @@ func (c *CheckOrderCommand) mainPositions(stack string) (map[string]int, error) 
 		sources = append(sources, source)
 	}
 	return entities.MainPositions(sources), nil
+}
+
+// merged folds `more` into `results`: a file already there gains the new
+// findings and fix, so a file two rules read stays one result.
+func merged(results, more []entities.FileResult) []entities.FileResult {
+	index := make(map[string]int, len(results))
+	for position, result := range results {
+		index[result.Path] = position
+	}
+	for _, result := range more {
+		if position, found := index[result.Path]; found {
+			results[position].Findings = append(results[position].Findings, result.Findings...)
+			results[position].Fixed = results[position].Fixed || result.Fixed
+			continue
+		}
+		index[result.Path] = len(results)
+		results = append(results, result)
+	}
+	return results
 }

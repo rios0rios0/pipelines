@@ -18,11 +18,13 @@ style:tflint:
 
 # Enforces the team's file-ordering standard (dependency/inputs in root.hcl,
 # .HCL/.ENV grouping in variables.tf, heaviest->lightest providers.tf,
-# main.tf-ordered outputs.tf). The checker is a Go helper built from the
-# pipelines checkout, so the job runs on the same Go image as '.terra' -- at
-# least the `go` directive of this repository's `go.mod`, and git is already
-# in it -- but needs no terra CLI or Terraform, so it extends '.scripts-repo'
-# rather than '.terra'. Run 'order-check/run.sh --fix' locally to auto-sort.
+# main.tf-ordered outputs.tf, the Terraform style guide's argument order
+# inside every variable and output block). The checker is a Go helper built
+# from the pipelines checkout, so the job runs on the same Go image as
+# '.terra' -- at least the `go` directive of this repository's `go.mod`, and
+# git is already in it -- but needs no terra CLI or Terraform, so it extends
+# '.scripts-repo' rather than '.terra'. Run 'order-check/run.sh --fix' locally
+# to auto-sort.
 order:check:
   extends: '.scripts-repo'
   image: 'golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5'

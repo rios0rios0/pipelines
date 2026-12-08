@@ -66,6 +66,25 @@ func TestRun(t *testing.T) {
 		assert.Zero(t, recheck)
 	})
 
+	t.Run("should tell the developer to regenerate the shared variables after rewriting the catalog",
+		func(t *testing.T) {
+			t.Parallel()
+			// given
+			root := checkout(t)
+			catalog := "locals {\n  declarations = {\n    y = <<-EOT\n      variable \"y\" {\n        default = 1\n" +
+				"        type    = number\n      }\n    EOT\n  }\n}\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".terraform-var-catalog.hcl"), []byte(catalog), 0o600))
+
+			// when
+			code, stdout, _ := run("--repo-dir", root, "--report", "build/reports", "--fix")
+
+			// then
+			assert.Zero(t, code)
+			assert.Contains(t, stdout, "  FIXED: .terraform-var-catalog.hcl\n")
+			assert.Contains(t, stdout, "  Tip: .terraform-var-catalog.hcl changed; regenerate each stack's "+
+				"variables-shared.tf with the var-catalog runner (`var-catalog/run.sh`).\n")
+		})
+
 	t.Run("should fail naming the directory when the repository does not exist", func(t *testing.T) {
 		t.Parallel()
 		// given

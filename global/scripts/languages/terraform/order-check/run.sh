@@ -15,6 +15,10 @@
 #   * **/providers.tf            -- providers ordered heaviest -> lightest
 #   * stacks/*/outputs.tf        -- outputs ordered by main*.tf declaration order
 #   * terragrunt inputs          -- every input declared as a stack variable
+#   * **/*.tf variable/output    -- arguments in the Terraform style guide's
+#     blocks (and the var-catalog   order: type, description, default,
+#     catalog's declarations)       sensitive, validation / type, description,
+#                                   value, sensitive
 #
 # Emits build/reports/junit-order-check.xml (override the directory via
 # REPORT_PATH) so CI providers render results in their Tests tab. The checker

@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed the Python jobs installing a lock that PDM `2.29.8` wrote (`lock_version` `4.6.0`) without the dependencies of its extras: `PDM_SPEC` and its copies in the Azure DevOps abstract, the four GitHub Actions steps and both PDM images moved from `2.29.7`, which rewrites such a lock and reads its `extra` markers as never matching, to `2.29.8`, which installs it as written and installs a `4.5.1` lock as `2.29.7` did. It was adopted four days after its release under a one-time `cooldown=4` on the pin, to be removed once `2.29.8` is past the default cooldown on 2026-12-07, and it closes KI-09'
-time: '2026-12-04T19:21:00.198747265Z'

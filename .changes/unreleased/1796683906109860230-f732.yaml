@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed the PDM pin in `global/scripts/shared/pinned-versions.sh` back to the default seven-day cooldown: the one-time `cooldown=4` on its `# upstream:` annotation, which let #847 adopt PDM `2.29.8` four days after its release, was removed now that `2.29.8` is past the default cooldown, so the next PDM release waits the full week again. The pinned version stays `2.29.8`'
-time: '2026-12-07T22:51:46.109860230Z'

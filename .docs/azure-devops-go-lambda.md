@@ -58,4 +58,19 @@ stages:
       SAM_CONFIG_ENV: 'default'
 ```
 
+### AWS Region, Service Connection and SAM Stack
+
+Both entry templates take `AWS_REGION` and `AWS_SERVICE_CONNECTION` and hand them to the delivery and deployment stages; `go-lambda.yaml` also takes `STACK_NAME` and `PARAMETER_OVERRIDES` for a SAM deployment (`DEPLOY_STRATEGY: 'sam'`), passed to `sam deploy` as `--stack-name` and `--parameter-overrides`. A parameter that is set wins over a pipeline variable of the same name; one left empty falls back to that variable (from a variable group, say), so a pipeline that already sets `AWS_REGION` or `AWS_SERVICE_CONNECTION` as variables keeps working. `STACK_NAME` and `PARAMETER_OVERRIDES` are optional: without them `sam deploy` takes the stack name from `samconfig.toml`. In `go-lambda.yaml`, `AWS_REGION` defaults to `us-east-1`, so pass it whenever the function lives elsewhere.
+
+```yaml
+stages:
+  - template: 'azure-devops/golang/go-lambda.yaml@pipelines'
+    parameters:
+      DEPLOY_STRATEGY: 'sam'
+      AWS_REGION: 'eu-west-1'
+      AWS_SERVICE_CONNECTION: 'my-aws-connection'
+      STACK_NAME: 'my-go-lambda-stack'
+      PARAMETER_OVERRIDES: 'Environment=production LogLevel=info'
+```
+
 See the [complete example](.docs/examples/go-lambda-example/) for full pipeline configuration files.

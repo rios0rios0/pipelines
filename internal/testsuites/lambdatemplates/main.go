@@ -4,7 +4,8 @@
 //
 //	lambdatemplates syntax       every Lambda template parses
 //	lambdatemplates structure    the main and stage templates carry their keys
-//	lambdatemplates parameters   every parameter a main template references is defined
+//	lambdatemplates parameters   every parameter a main template references is defined, and
+//	                             every one it passes to a stage is declared by that stage
 //	lambdatemplates credentials  the SAM delivery builds before, and apart from, the steps holding AWS credentials
 //	lambdatemplates sam <file>   a SAM template, CloudFormation's tags accepted, with its keys
 //	lambdatemplates yaml <file>  the file is YAML

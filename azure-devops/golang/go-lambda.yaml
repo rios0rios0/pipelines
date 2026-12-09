@@ -46,10 +46,14 @@ parameters:
   - name: 'SAM_CONFIG_ENV'
     type: 'string'
     default: 'default'
+  # SAM only, both optional: the stack name (otherwise `samconfig.toml`'s) and the
+  # space-separated `Key=Value` pairs handed to `sam deploy --parameter-overrides`.
   - name: 'PARAMETER_OVERRIDES'
     type: 'string'
+    default: ''
   - name: 'STACK_NAME'
     type: 'string'
+    default: ''
 
 stages:
   - template: 'stages/10-code-check/go.yaml'
@@ -65,6 +69,8 @@ stages:
       DEPLOY_STRATEGY: ${{ parameters.DEPLOY_STRATEGY }}
       S3_BUCKET: ${{ parameters.S3_BUCKET }}
       S3_KEY_PREFIX: ${{ parameters.S3_KEY_PREFIX }}
+      AWS_REGION: ${{ parameters.AWS_REGION }}
+      AWS_SERVICE_CONNECTION: ${{ parameters.AWS_SERVICE_CONNECTION }}
   - template: 'stages/50-deployment/lambda.yaml'
     parameters:
       LAMBDA_FUNCTION_NAME: ${{ parameters.LAMBDA_FUNCTION_NAME }}

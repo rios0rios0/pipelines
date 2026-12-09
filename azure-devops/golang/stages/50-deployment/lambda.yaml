@@ -26,6 +26,23 @@ parameters:
   - name: 'SAM_CONFIG_ENV'
     type: 'string'
     default: 'default'
+  # The four below are optional. Each one left empty falls back to the pipeline
+  # variable of the same name (a variable group, say), which is how this stage
+  # read them before it declared them; one that is set wins over that variable.
+  - name: 'AWS_REGION'
+    type: 'string'
+    default: ''
+  - name: 'AWS_SERVICE_CONNECTION'
+    type: 'string'
+    default: ''
+  # SAM only: the stack name (otherwise `samconfig.toml`'s) and the
+  # space-separated `Key=Value` pairs handed to `sam deploy --parameter-overrides`.
+  - name: 'STACK_NAME'
+    type: 'string'
+    default: ''
+  - name: 'PARAMETER_OVERRIDES'
+    type: 'string'
+    default: ''
 
 stages:
   - stage: 'deployment'
@@ -40,6 +57,17 @@ stages:
           # Keep toolchain resolution consistent with the delivery stage so any
           # Go invocation during deploy honors the consumer's go.mod version.
           GOTOOLCHAIN: 'auto'
+          # A parameter that is set becomes a job variable, which shadows the pipeline
+          # variable of the same name; one left empty adds nothing, so that variable
+          # still applies. Every step below reads these as `$(...)` macros.
+          ${{ if ne(parameters.AWS_REGION, '') }}:
+            AWS_REGION: ${{ parameters.AWS_REGION }}
+          ${{ if ne(parameters.AWS_SERVICE_CONNECTION, '') }}:
+            AWS_SERVICE_CONNECTION: ${{ parameters.AWS_SERVICE_CONNECTION }}
+          ${{ if ne(parameters.STACK_NAME, '') }}:
+            STACK_NAME: ${{ parameters.STACK_NAME }}
+          ${{ if ne(parameters.PARAMETER_OVERRIDES, '') }}:
+            PARAMETER_OVERRIDES: ${{ parameters.PARAMETER_OVERRIDES }}
         steps:
           - task: 'DownloadPipelineArtifact@2'
             inputs:

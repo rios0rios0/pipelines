@@ -802,6 +802,23 @@ for impl in \
   assert_contains "$impl" '"$AUTOUPDATE_PREFIX"*)'
 done
 
+echo ""
+echo "── all three rebase checks take the same REBASE_CHECK modes ──"
+
+# Azure DevOps defaults to warn (its build runs on the merge with the target); the
+# others judge the branch alone, so they default to enforce. The executed cases are
+# in test-azure-devops-rebase-check.sh and test-gitlab-rebase-check.sh.
+for impl in \
+  'github/global/stages/10-code-check/basic-checks/action.yaml' \
+  'gitlab/global/stages/10-code-check/basic-checks.yaml' \
+  'azure-devops/global/stages/10-code-check/basic-checks.yaml'; do
+  assert_contains "$impl" 'warn | enforce | off)'
+done
+assert_contains 'azure-devops/global/stages/10-code-check/basic-checks.yaml' 'REBASE_CHECK_MODE="${REBASE_CHECK:-warn}"'
+assert_contains 'gitlab/global/stages/10-code-check/basic-checks.yaml' 'REBASE_CHECK_MODE="${REBASE_CHECK:-enforce}"'
+assert_contains 'github/global/stages/10-code-check/basic-checks/action.yaml' 'REBASE_CHECK: "${{ inputs.rebase_check }}"'
+assert_contains 'github/global/stages/10-code-check/basic-checks/action.yaml' "default: 'enforce'"
+
 # ── summary ───────────────────────────────────────────────────────────────────
 
 echo ""

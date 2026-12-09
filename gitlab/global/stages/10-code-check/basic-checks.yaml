@@ -44,8 +44,25 @@ quality:basic-checks:
         exit 0
       fi
 
-      if git merge-base --is-ancestor "$TARGET_COMMIT" "$SOURCE_COMMIT"; then
+      # REBASE_CHECK (a CI/CD variable) sets how a branch behind the target is held: `enforce`
+      # (default) fails, `warn` reports it and passes, `off` skips the check. The default stays
+      # enforce here because an ordinary merge request pipeline tests the branch, not its merge.
+      REBASE_CHECK_MODE="${REBASE_CHECK:-enforce}"
+      case "$REBASE_CHECK_MODE" in
+        warn | enforce | off) ;;
+        *)
+          echo "WARNING: REBASE_CHECK='$REBASE_CHECK_MODE' is none of warn, enforce, off; using enforce."
+          REBASE_CHECK_MODE='enforce'
+          ;;
+      esac
+
+      if [ "$REBASE_CHECK_MODE" = 'off' ]; then
+        echo "REBASE_CHECK=off: the branch is not checked against '$TARGET_BRANCH'."
+      elif git merge-base --is-ancestor "$TARGET_COMMIT" "$SOURCE_COMMIT"; then
         echo "Branch is up-to-date with '$TARGET_BRANCH'. No rebase needed."
+      elif [ "$REBASE_CHECK_MODE" = 'warn' ]; then
+        BEHIND_COUNT=$(git rev-list "$SOURCE_COMMIT".."$TARGET_COMMIT" --count 2>/dev/null || echo "unknown")
+        echo "WARNING: Branch is $BEHIND_COUNT commit(s) behind '$TARGET_BRANCH'. REBASE_CHECK=warn reports it without failing; set enforce to fail on it."
       else
         BEHIND_COUNT=$(git rev-list "$SOURCE_COMMIT".."$TARGET_COMMIT" --count 2>/dev/null || echo "unknown")
         echo ""

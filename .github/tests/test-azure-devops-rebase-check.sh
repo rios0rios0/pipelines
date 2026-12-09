@@ -12,7 +12,8 @@
 # The step's real script is extracted from the template and run the way the agent runs it
 # (`bash --noprofile --norc <file>`), in a clone that reproduces the agent's checkout of a merge
 # ref: a source branch that is behind the target must fail, a rebased one must pass, and every
-# path where the check cannot reach a verdict must fail rather than pass. A `git` wrapper records
+# path where the check cannot reach a verdict must fail rather than pass. Behind fails under
+# REBASE_CHECK=enforce; the default, warn, passes with a warning. A `git` wrapper records
 # each call, so the cases can also pin how the job's token reaches the fetch.
 set -u
 
@@ -142,11 +143,11 @@ run_step() {
 echo "=== Azure DevOps rebase check ==="
 
 echo ""
-echo "Test 1: a source branch behind the target fails, though the merge commit contains the target"
+echo "Test 1: under REBASE_CHECK=enforce, a source branch behind the target fails, though the merge commit contains the target"
 # given
 checkout "$SANDBOX/pr1" 'refs/pull/1/merge' || exit 1
 # when
-run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCEBRANCH='refs/heads/feat/behind' SYSTEM_PULLREQUEST_SOURCECOMMITID="$BEHIND_SHA"
+run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCEBRANCH='refs/heads/feat/behind' SYSTEM_PULLREQUEST_SOURCECOMMITID="$BEHIND_SHA" REBASE_CHECK='enforce'
 # then
 check "the step fails" exited 1
 check "naming the branch as not rebased" has "$OUT" "ERROR: Branch is NOT rebased on top of 'main'."
@@ -167,7 +168,7 @@ echo ""
 echo "Test 3: without the agent's source commit, the merge commit's second parent is judged"
 # given the two checkouts above, and no SYSTEM_PULLREQUEST_SOURCECOMMITID
 # when
-run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCEBRANCH='refs/heads/feat/behind'
+run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCEBRANCH='refs/heads/feat/behind' REBASE_CHECK='enforce'
 # then
 check "the branch behind the target still fails" exited 1
 check "as one commit behind" has "$OUT" "The branch is 1 commit(s) behind."
@@ -241,6 +242,30 @@ run_step "$SANDBOX/pr2" SYSTEM_PULLREQUEST_SOURCECOMMITID="$REBASED_SHA"
 check "the step passes" exited 0
 check "saying the branch is merged" has "$OUT" "is already part of 'main' (likely merged). Skipping all basic checks."
 check "without judging it" lacks "$OUT" "=== Changelog Check ==="
+
+echo ""
+echo "Test 8: by default a branch behind the target warns and passes; off skips; an unknown value warns"
+# given the restored main, so the behind branch is one commit behind again
+fixture_git -C "$SEED" push -q -f "$ORIGIN" 'main:main' || exit 1
+# when
+run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCECOMMITID="$BEHIND_SHA"
+# then
+check "the step passes" exited 0
+check "with an Azure DevOps warning naming the count" has "$OUT" "##vso[task.logissue type=warning]Branch is 1 commit(s) behind 'main'."
+check "and no error" lacks "$OUT" "ERROR: Branch is NOT rebased"
+check "on to the changelog check" has "$OUT" "Found changelog fragment(s):"
+# when
+run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCECOMMITID="$BEHIND_SHA" REBASE_CHECK='off'
+# then
+check "off passes" exited 0
+check "saying the branch is not checked" has "$OUT" "REBASE_CHECK=off: the branch is not checked against 'main'."
+check "with no warning" lacks "$OUT" "task.logissue type=warning]Branch is"
+# when
+run_step "$SANDBOX/pr1" SYSTEM_PULLREQUEST_SOURCECOMMITID="$BEHIND_SHA" REBASE_CHECK='strict'
+# then
+check "an unknown value passes as warn" exited 0
+check "naming the value it ignored" has "$OUT" "REBASE_CHECK='strict' is none of warn, enforce, off; using warn."
+check "and warning on the branch" has "$OUT" "Branch is 1 commit(s) behind 'main'."
 
 echo ""
 echo "=== Results ==="

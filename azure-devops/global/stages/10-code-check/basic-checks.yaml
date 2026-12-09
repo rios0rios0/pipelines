@@ -67,8 +67,27 @@ jobs:
             exit 0
           fi
 
-          if git merge-base --is-ancestor "$TARGET_COMMIT" "$SOURCE_COMMIT"; then
+          # REBASE_CHECK (a pipeline or variable-group variable) sets how a branch behind the target is
+          # held: `warn` (default) reports it and passes, `enforce` fails, `off` skips the check. Warn is
+          # safe here because this build already runs on the merge with the target, and a conflict stops
+          # that merge on its own; failing made every open pull request rebase, and lose its approvals,
+          # after each merge.
+          REBASE_CHECK_MODE="${REBASE_CHECK:-warn}"
+          case "$REBASE_CHECK_MODE" in
+            warn | enforce | off) ;;
+            *)
+              echo "WARNING: REBASE_CHECK='$REBASE_CHECK_MODE' is none of warn, enforce, off; using warn."
+              REBASE_CHECK_MODE='warn'
+              ;;
+          esac
+
+          if [ "$REBASE_CHECK_MODE" = 'off' ]; then
+            echo "REBASE_CHECK=off: the branch is not checked against '$TARGET_BRANCH'."
+          elif git merge-base --is-ancestor "$TARGET_COMMIT" "$SOURCE_COMMIT"; then
             echo "Branch is up-to-date with '$TARGET_BRANCH'. No rebase needed."
+          elif [ "$REBASE_CHECK_MODE" = 'warn' ]; then
+            BEHIND_COUNT=$(git rev-list "$SOURCE_COMMIT".."$TARGET_COMMIT" --count 2>/dev/null || echo "unknown")
+            echo "##vso[task.logissue type=warning]Branch is $BEHIND_COUNT commit(s) behind '$TARGET_BRANCH'. REBASE_CHECK=warn reports it without failing, since this build ran on the merge with '$TARGET_BRANCH'; set enforce to fail on it."
           else
             BEHIND_COUNT=$(git rev-list "$SOURCE_COMMIT".."$TARGET_COMMIT" --count 2>/dev/null || echo "unknown")
             echo ""

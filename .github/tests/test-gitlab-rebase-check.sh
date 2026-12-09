@@ -137,6 +137,26 @@ check "as rebased" has "$OUT" "Branch is up-to-date with 'main'. No rebase neede
 check "on to the changelog check" has "$OUT" "Found changelog fragment(s):"
 
 echo ""
+echo "Test 1b: REBASE_CHECK=warn lets a branch behind the target pass with a warning, off skips it"
+# given the merge request pipeline of the branch behind the target, from Test 1
+# when
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='warn'
+# then
+check "the job passes" exited 0
+check "warning with the count" has "$OUT" "WARNING: Branch is 1 commit(s) behind 'main'."
+check "and no error" lacks "$OUT" "ERROR: Branch is NOT rebased"
+# when
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='off'
+# then
+check "off passes" exited 0
+check "saying the branch is not checked" has "$OUT" "REBASE_CHECK=off: the branch is not checked against 'main'."
+# when
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='strict'
+# then
+check "an unknown value still fails, as enforce" exited 1
+check "naming the value it ignored" has "$OUT" "REBASE_CHECK='strict' is none of warn, enforce, off; using enforce."
+
+echo ""
 echo "Test 2: a merged results pipeline judges CI_MERGE_REQUEST_SOURCE_BRANCH_SHA, not its merge commit"
 # given the merge commits GitLab prepares, each of which contains main
 checkout "$SANDBOX/mr1-merged" 'refs/merge-requests/1/merge' || exit 1

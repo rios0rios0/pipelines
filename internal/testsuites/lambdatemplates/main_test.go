@@ -27,7 +27,7 @@ func repository(t *testing.T, files map[string]string) string {
 	all := map[string]string{
 		"azure-devops/golang/go-lambda.yaml":                   mainTemplate,
 		"azure-devops/golang/go-lambda-sam.yaml":               mainTemplate,
-		"azure-devops/golang/stages/40-delivery/lambda.yaml":   "parameters: []\nstages: []\n",
+		"azure-devops/golang/stages/40-delivery/lambda.yaml":   "parameters:\n  - name: 'NAME'\nstages: []\n",
 		"azure-devops/golang/stages/50-deployment/lambda.yaml": "stages: []\n",
 	}
 	maps.Copy(all, files)
@@ -134,7 +134,8 @@ func TestCheckParameters(t *testing.T) {
 		// given
 		root := repository(t, map[string]string{
 			"azure-devops/golang/go-lambda.yaml": "parameters:\n  - name: 'LAMBDA_FUNCTION_NAME'\n  - name: 'SPARE'\n" +
-				"  - name: 'EXTRA'\nstages:\n  - template: x.yaml\n    parameters: {N: '${{ parameters.LAMBDA_FUNCTION_NAME }}'}\n",
+				"  - name: 'EXTRA'\nstages:\n  - template: 'stages/40-delivery/lambda.yaml'\n" +
+				"    parameters: {NAME: '${{ parameters.LAMBDA_FUNCTION_NAME }}'}\n",
 			"azure-devops/golang/go-lambda-sam.yaml": mainTemplate +
 				"variables:\n  x: '${{parameters.ZETA}} ${{ parameters.ALPHA }}'\n",
 		})
@@ -151,6 +152,45 @@ func TestCheckParameters(t *testing.T) {
 			"\nErrors:\n"+
 			"  ✗ go-lambda-sam.yaml: Parameter 'ALPHA' referenced but not defined\n"+
 			"  ✗ go-lambda-sam.yaml: Parameter 'ZETA' referenced but not defined\n", output.String())
+	})
+
+	t.Run("should fail, sorted, when a stage is passed parameters it does not declare", func(t *testing.T) {
+		t.Parallel()
+		// given
+		root := repository(t, map[string]string{
+			"azure-devops/golang/go-lambda.yaml": "parameters:\n  - name: 'REGION'\nstages:\n" +
+				"  - template: 'stages/50-deployment/lambda.yaml'\n    parameters:\n" +
+				"      ZONE: '${{ parameters.REGION }}'\n      AREA: '${{ parameters.REGION }}'\n" +
+				"      ${{ if eq(parameters.REGION, 'x') }}:\n        NAME: 'x'\n",
+		})
+
+		// when
+		var output bytes.Buffer
+		err := checkParameters(root, &output)
+
+		// then
+		require.ErrorIs(t, err, errFailed)
+		assert.Equal(t, "  ✓ go-lambda-sam.yaml\n\nErrors:\n"+
+			"  ✗ go-lambda.yaml: Parameter 'AREA' passed to 'stages/50-deployment/lambda.yaml', which does not declare it\n"+
+			"  ✗ go-lambda.yaml: Parameter 'ZONE' passed to 'stages/50-deployment/lambda.yaml', which does not declare it\n",
+			output.String())
+	})
+
+	t.Run("should fail when a stage template it passes parameters to cannot be read", func(t *testing.T) {
+		t.Parallel()
+		// given
+		root := repository(t, map[string]string{
+			"azure-devops/golang/go-lambda.yaml": "parameters:\n  - name: 'REGION'\nstages:\n" +
+				"  - template: 'stages/missing.yaml'\n    parameters: {ZONE: '${{ parameters.REGION }}'}\n",
+		})
+
+		// when
+		var output bytes.Buffer
+		err := checkParameters(root, &output)
+
+		// then
+		require.ErrorIs(t, err, errFailed)
+		assert.Contains(t, output.String(), "  ✗ go-lambda.yaml: Stage template 'stages/missing.yaml' cannot be read: ")
 	})
 
 	t.Run("should fail when a parameter has no name", func(t *testing.T) {

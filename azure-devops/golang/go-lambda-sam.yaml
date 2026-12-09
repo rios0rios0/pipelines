@@ -23,6 +23,14 @@ parameters:
   - name: 'BUILD_FLAGS'
     type: 'string'
     default: "-ldflags='-w -s'"
+  # Optional. Left empty, the stages read the pipeline variables of the same name
+  # (a variable group, say), as they always have; set, they win over them.
+  - name: 'AWS_REGION'
+    type: 'string'
+    default: ''
+  - name: 'AWS_SERVICE_CONNECTION'
+    type: 'string'
+    default: ''
 
 stages:
   - template: 'stages/10-code-check/go.yaml'
@@ -39,6 +47,8 @@ stages:
       S3_BUCKET: ${{ parameters.S3_BUCKET }}
       S3_KEY_PREFIX: ${{ parameters.S3_KEY_PREFIX }}
       RESOLVE_S3: ${{ parameters.RESOLVE_S3 }}
+      AWS_REGION: ${{ parameters.AWS_REGION }}
+      AWS_SERVICE_CONNECTION: ${{ parameters.AWS_SERVICE_CONNECTION }}
   - template: 'stages/50-deployment/lambda.yaml'
     parameters:
       LAMBDA_FUNCTION_NAME: ''  # Not needed for SAM, uses stack name from samconfig.toml
@@ -46,3 +56,5 @@ stages:
       SAM_CONFIG_ENV: ${{ parameters.SAM_CONFIG_ENV }}
       LAMBDA_RUNTIME: ${{ parameters.LAMBDA_RUNTIME }}
       LAMBDA_HANDLER: ${{ parameters.LAMBDA_HANDLER }}
+      AWS_REGION: ${{ parameters.AWS_REGION }}
+      AWS_SERVICE_CONNECTION: ${{ parameters.AWS_SERVICE_CONNECTION }}

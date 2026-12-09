@@ -159,7 +159,12 @@ func checkParameters(root string, output io.Writer) error {
 		for _, name := range unused {
 			warnings = append(warnings, fmt.Sprintf("%s: Parameter '%s' defined but not used", file.name, name))
 		}
-		if len(undefined) == 0 && len(unused) == 0 {
+		undeclared, err := stageGaps(root, file)
+		if err != nil {
+			return err
+		}
+		problems = append(problems, undeclared...)
+		if len(undefined) == 0 && len(unused) == 0 && len(undeclared) == 0 {
 			if err = writeLines(output, "  ✓ "+file.name); err != nil {
 				return err
 			}
@@ -192,6 +197,57 @@ func templateGaps(root string, file template) ([]string, []string, error) {
 		return nil, nil, fmt.Errorf("%s: %w", file.path, err)
 	}
 	return undefined, unused, nil
+}
+
+// stageGaps are the parameters a main template passes to one of its stage
+// templates without that stage declaring them. Azure Pipelines refuses such a
+// run outright ("Unexpected parameter"), so each one is an error.
+func stageGaps(root string, file template) ([]string, error) {
+	document, err := yamldoc.Load(filepath.Join(root, file.path), yamldoc.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file.path, err)
+	}
+	var problems []string
+	for _, stage := range document.Get("stages").Items() {
+		if !stage.Has("template") || !stage.Has("parameters") {
+			continue
+		}
+		name := stage.Get("template").Text()
+		path := filepath.Join(root, filepath.Dir(file.path), filepath.FromSlash(name))
+		declared, readErr := declaredParameters(path)
+		if readErr != nil {
+			problems = append(problems,
+				fmt.Sprintf("%s: Stage template '%s' cannot be read: %v", file.name, name, readErr))
+			continue
+		}
+		var passed []string
+		for _, pair := range stage.Get("parameters").Pairs() {
+			key := pair.Key.Text()
+			// A conditional insertion (`${{ if ... }}:`) is no parameter name.
+			if !strings.HasPrefix(key, "${{") && !declared[key] {
+				passed = append(passed, key)
+			}
+		}
+		sort.Strings(passed)
+		for _, key := range passed {
+			problems = append(problems,
+				fmt.Sprintf("%s: Parameter '%s' passed to '%s', which does not declare it", file.name, key, name))
+		}
+	}
+	return problems, nil
+}
+
+// declaredParameters are the names a template declares under `parameters`.
+func declaredParameters(path string) (map[string]bool, error) {
+	document, err := yamldoc.Load(path, yamldoc.Options{})
+	if err != nil {
+		return nil, err
+	}
+	declared := map[string]bool{}
+	for _, parameter := range document.Get("parameters").Items() {
+		declared[parameter.Get("name").Str()] = true
+	}
+	return declared, nil
 }
 
 // parameterGaps are the parameters a template references without defining,

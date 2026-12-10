@@ -55,6 +55,11 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the `tests > test:all` job alone; empty runs it on `runs_on`. See go.yaml.'
+      docker_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the `delivery > docker` job alone; empty runs it on `runs_on`. See go-docker.yaml.'
       extra_test_command:
         type: 'string'
         required: false
@@ -388,6 +393,7 @@ jobs:
       codeql_runs_on: ${{ inputs.codeql_runs_on }}
       lint_runs_on: ${{ inputs.lint_runs_on }}
       tests_runs_on: ${{ inputs.tests_runs_on }}
+      docker_runs_on: ${{ inputs.docker_runs_on }}
       extra_test_command: ${{ inputs.extra_test_command }}
       extra_test_name: ${{ inputs.extra_test_name }}
       extra_test_runs_on: ${{ inputs.extra_test_runs_on }}

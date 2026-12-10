@@ -52,6 +52,11 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the `tests > test:all` job alone; empty runs it on `runs_on`. See go.yaml.'
+      docker_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the `delivery > docker` job alone (with `deliver_docker`); empty runs it on `runs_on`. See go-docker.yaml.'
       extra_test_command:
         type: 'string'
         required: false
@@ -151,7 +156,8 @@ jobs:
 
   delivery-docker:
     name: 'delivery > docker'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # Its own selector, falling back to the pipeline's: see `docker_runs_on` in go-docker.yaml.
+    runs-on: ${{ fromJSON(inputs.docker_runs_on || inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/40-delivery/docker@main'
         with:

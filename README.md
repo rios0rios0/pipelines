@@ -382,6 +382,39 @@ each other instead of sharing a host. Empty, the default, leaves both jobs on `r
 `go-render.yaml`, `go-binary.yaml` and `go-library.yaml`. `make test ONLY=workflow-composition` fails if
 a composed workflow stops forwarding either one.
 
+#### The Image Build on Its Own Runners (`docker_runs_on`)
+
+`delivery > docker` builds the image for every platform at once (`linux/amd64,linux/arm64` by
+default), so a Go image's build stage compiles the whole program twice in parallel, and each
+`go build` runs as many compilers as the host has CPUs. A release starts two of those builds
+together: the default-branch run of a bump merge builds the image, and the tag run that
+`promote_release` dispatches skips every check and builds it again a few seconds later. When the
+pair landed on one 12 GB, 6-CPU host, both builds died together, six minutes into a compile that
+takes four there alone; both steps failed without printing an error, and the tag's deploy never
+ran.
+
+`docker_runs_on` sends the image build to its own runners the way `lint_runs_on` and `tests_runs_on`
+send their jobs. Pointed at the same label, the build runs at most one per host beside the other heavy
+jobs, and the second build of a release waits for a free runner instead of sharing one:
+
+```yaml
+jobs:
+  pipeline:
+    uses: 'rios0rios0/pipelines/.github/workflows/go-flyio.yaml@main'
+    with:
+      runs_on: '["self-hosted"]'
+      codeql_runs_on: '["self-hosted","heavy"]'
+      lint_runs_on: '["self-hosted","heavy"]'
+      tests_runs_on: '["self-hosted","heavy"]'
+      docker_runs_on: '["self-hosted","heavy"]'
+```
+
+The cost is the same queueing, now also in front of a deploy: the deploy needs the image, so it waits
+while the build waits for a heavy runner. Empty, the default, leaves the job on `runs_on`.
+`go-docker.yaml` takes it, and so do `go-flyio.yaml` and `go-render.yaml`, composed on it, and
+`go-binary.yaml`, for its `deliver_docker` image. `make test ONLY=workflow-composition` fails if a
+composed workflow stops forwarding it.
+
 #### Test Only What a Pull Request Can Reach (`test_selection`)
 
 A Go test job runs every package by default. `test_selection: affected` narrows both of its phases to

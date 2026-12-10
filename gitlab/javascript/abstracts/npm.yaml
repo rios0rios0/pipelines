@@ -9,7 +9,7 @@
 # decision for the JavaScript pipeline: it is the Node every consumer's SBOM is built on. `.yarn`
 # runs the same image.
 .npm:
-  image: 'node:24.22.3-trixie@sha256:770709aad57b8fdddbad76e76ce88139b9f8411eff7339bb0d923558498550b4'
+  image: 'node:24.23.0-trixie@sha256:7d914ef53d195fe50cf52f47cf5c3db456b81979a83ebee005f89c88ec2a63e6'
   cache: # relative to the project directory ($CI_PROJECT_DIR)
     key: "$CI_JOB_NAME"
     paths:

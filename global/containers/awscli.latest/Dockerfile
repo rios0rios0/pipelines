@@ -1,4 +1,4 @@
-FROM amazon/aws-cli:latest@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d
+FROM amazon/aws-cli:latest@sha256:79f6b42c51f4a3666db5f387a68c997e68910d2f1224183381cf6f39e947bbb9
 
 RUN yum install -y unzip; yum clean all
 

@@ -2,10 +2,10 @@
 
 # Install Helm at a pinned, checksum-verified version, for the Argo CD runners.
 #
-# `HelmInstaller@1` with `latest`, which is how the helm family gets its Helm,
-# would hand this family a Helm no commit chose, so a chart could go red on a day
-# nobody changed it. Runnable on its own, and the same copy runs on a developer's
-# machine and in CI.
+# A Helm no commit chose could turn a chart red on a day nobody changed it. The
+# helm family's `HelmInstaller@1` installs this same pinned release, through an
+# inline copy of `HELM_PINNED_VERSION`. Runnable on its own, and the same copy
+# runs on a developer's machine and in CI.
 
 if [ -z "$SCRIPTS_DIR" ]; then
   SCRIPTS_DIR="$(echo "$(dirname "$(realpath "$0")")" | sed 's|\(.*\)/global/scripts/.*|\1|')"

@@ -1,5 +1,17 @@
+parameters:
+  # The Helm release `style:helm-lint` and the delivery job install, such as
+  # `4.3.3`. Empty (the default) installs the release this library pins, in
+  # `global/abstracts/helm-installer.yaml`, rather than asking for the newest.
+  - name: 'HELM_VERSION'
+    type: 'string'
+    default: ''
+
 stages:
   - template: 'stages/10-code-check/helm.yaml'
+    parameters:
+      HELM_VERSION: ${{ parameters.HELM_VERSION }}
   - template: 'stages/20-security/helm.yaml'
   - template: 'stages/35-management/helm.yaml'
   - template: 'stages/40-delivery/helm.yaml'
+    parameters:
+      HELM_VERSION: ${{ parameters.HELM_VERSION }}

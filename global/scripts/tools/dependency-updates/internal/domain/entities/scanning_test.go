@@ -88,6 +88,27 @@ func TestFindDrift(t *testing.T) {
 			assert.Equal(t, "24.22.1", drift.Manifest)
 		}
 	})
+
+	t.Run("should read the HelmInstaller@1 default against the Helm pin, not a parameter", func(t *testing.T) {
+		t.Parallel()
+		// given
+		files := []entities.SourceText{{
+			Path: "helm-installer.yaml",
+			Text: "steps:\n  - task: 'HelmInstaller@1'\n    inputs:\n" +
+				"      ${{ if eq(parameters.HELM_VERSION, '') }}:\n        helmVersionToInstall: '4.3.2'\n" +
+				"      ${{ if ne(parameters.HELM_VERSION, '') }}:\n        helmVersionToInstall: ${{ parameters.HELM_VERSION }}\n",
+		}}
+		expected := map[string]string{"HELM_PINNED_VERSION": "4.3.3"}
+
+		// when
+		drifts := entities.FindDrift(files, expected)
+
+		// then
+		require.Len(t, drifts, 1)
+		assert.Equal(t, "HELM_PINNED_VERSION", drifts[0].Name)
+		assert.Equal(t, "4.3.2", drifts[0].Inline)
+		assert.Equal(t, "4.3.3", drifts[0].Manifest)
+	})
 }
 
 func TestScanImages(t *testing.T) {

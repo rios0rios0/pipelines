@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the helm family installing whatever Helm release was newest: `style:helm-lint` and the delivery job now install the pinned Helm 4.3.3 through the shared `global/abstracts/helm-installer.yaml` step, overridable with the new `HELM_VERSION` parameter of `helm-chart.yaml`, because a rate-limited lookup of the newest release made the installer fall back to Helm v3.1.2, which lints against Kubernetes 1.16 and rejects charts that require a newer `kubeVersion`; the Argo CD pin moved to the same 4.3.3, a security release, and the dependency updater now keeps the template default in step with it'
+time: '2026-12-10T22:42:58.833003536Z'

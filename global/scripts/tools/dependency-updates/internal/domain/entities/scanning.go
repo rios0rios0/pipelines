@@ -200,6 +200,9 @@ func InlineCopies() []InlineCopy {
 		// deployment templates is a range the task resolves on every run.
 		{"NODE_PINNED_VERSION", `UseNode@1'?[ \t]*\r?\n(?:[ \t]+[^\n]*\n){0,8}?[ \t]+version:[ \t]*'(\d+\.\d+\.\d+)'`},
 		{"NODE_PINNED_VERSION", `displayName:[ \t]*'Use Node\.js (\d+\.\d+\.\d+)'`},
+		// The release the helm family's `HelmInstaller@1` installs by default.
+		// Only an exact release is a copy: `latest` is a lookup on every run.
+		{"HELM_PINNED_VERSION", `helmVersionToInstall:[ \t]*'(\d+\.\d+\.\d+)'`},
 	}
 	copies := make([]InlineCopy, 0, len(rows))
 	for _, row := range rows {

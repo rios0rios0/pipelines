@@ -361,7 +361,13 @@ TERRA_SHA256_ARM64="a8b4e93e86bdf3a4358eac8ccd573b457745944a514ba096993d05f5487e
 # The helm family's templates install the same release through the platform's
 # Helm installer task, whose default (`global/abstracts/helm-installer.yaml`)
 # is an inline copy of this pin.
-# upstream: github-release helm/helm track=4
+#
+# `cooldown=4` is a one-time exception, not a policy. 4.3.3 is a security
+# release (seven advisories against 4.3.2), which the advisory database did not
+# list yet when this pin was taken, so the cooldown was not waived on its own.
+# Remove the option once 4.3.3 is past the default cooldown (2026-12-13), so
+# the next release waits the full week again.
+# upstream: github-release helm/helm track=4 cooldown=4
 # osv: Go helm.sh/helm/v4
 HELM_PINNED_VERSION="4.3.3"
 HELM_VERSION="${HELM_VERSION:-${HELM_PINNED_VERSION}}"

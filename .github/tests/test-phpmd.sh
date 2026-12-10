@@ -153,7 +153,7 @@ run_phpmd 3.0.0 1 "stub: the rule set could not be loaded"
 [ "$STATUS" -eq 1 ] \
   && print_result 0 "an error keeps its exit code" \
   || print_result 1 "an error should exit 1, exited $STATUS: $OUTPUT"
-echo "$OUTPUT" | grep -q "stub: the rule set could not be loaded" \
+grep -q "stub: the rule set could not be loaded" <<< "$OUTPUT" \
   && print_result 0 "PHPMD's own error reaches the log" \
   || print_result 1 "PHPMD's error should be in the log: $OUTPUT"
 if [ -f "$REPORT" ] && ! grep -q "stub: the rule set" "$REPORT"; then

@@ -356,7 +356,7 @@ assert_script_terminal() {
   local source_branch output
   source_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')"
   if output="$(sh "$REAL_SCRIPT" main "$source_branch" 2>&1)" \
-    && ! printf '%s' "$output" | grep -qF -- "$unexpected"; then
+    && ! grep -qF -- "$unexpected" <<< "$output"; then
     echo -e "${GREEN}PASS${NC} changelog-check.sh: $description"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -373,7 +373,7 @@ assert_script_fail() {
   if output="$(sh "$REAL_SCRIPT" main "$source_branch" 2>&1)"; then
     echo -e "${RED}FAIL${NC} changelog-check.sh: $description (expected fail, got pass)"
     TESTS_FAILED=$((TESTS_FAILED + 1))
-  elif ! printf '%s' "$output" | grep -qF "$expected"; then
+  elif ! grep -qF "$expected" <<< "$output"; then
     echo -e "${RED}FAIL${NC} changelog-check.sh: $description (failed for the wrong reason; expected \"$expected\")"
     TESTS_FAILED=$((TESTS_FAILED + 1))
   else

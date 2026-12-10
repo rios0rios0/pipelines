@@ -32,9 +32,9 @@ extract_version() {
       ;;
     *)
       subject="$(printf '%s\n' "$msg" | sed -n '1p')"
-      if echo "$subject" | grep -Eq "chore/bump-[0-9]+\.[0-9]+\.[0-9]+"; then
+      if grep -Eq "chore/bump-[0-9]+\.[0-9]+\.[0-9]+" <<< "$subject"; then
         version=$(echo "$subject" | grep -oE "chore/bump-[0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?" | head -n 1 | sed 's/chore\/bump-//')
-      elif echo "$subject" | grep -Eq "chore\(bump\):.*version to [0-9]+\.[0-9]+\.[0-9]+"; then
+      elif grep -Eq "chore\(bump\):.*version to [0-9]+\.[0-9]+\.[0-9]+" <<< "$subject"; then
         version=$(echo "$subject" | grep -oE "version to [0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?" | head -n 1 | sed 's/version to //')
       fi
       ;;

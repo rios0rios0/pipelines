@@ -149,7 +149,7 @@ echo "TEST 5: an unreadable filesystem leaves both caches alone"
 : > "$TEST_DIR/trim.log"
 if output="$(PATH="$TEST_DIR/shim:$PATH" FAKE_DISK_USED="" TRIM_LOG="$TEST_DIR/trim.log" \
     sh "$TRIM_SCRIPT" 2>&1)"; then
-  if ! grep -q CLEANED "$TEST_DIR/trim.log" && echo "$output" | grep -q "leaving both caches alone"; then
+  if ! grep -q CLEANED "$TEST_DIR/trim.log" && grep -q "leaving both caches alone" <<< "$output"; then
     print_result 0 "an unreadable percentage exits cleanly without trimming"
   else
     print_result 1 "expected a clean no-op, got: $output"

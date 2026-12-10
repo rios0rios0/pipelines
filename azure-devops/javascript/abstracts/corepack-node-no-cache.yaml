@@ -18,8 +18,8 @@
 steps:
   - task: 'UseNode@1'
     inputs:
-      version: '24.22.3'
-    displayName: 'Use Node.js 24.22.3'
+      version: '24.23.0'
+    displayName: 'Use Node.js 24.23.0'
 
   - script: |
       corepack enable

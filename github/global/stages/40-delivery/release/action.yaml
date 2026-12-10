@@ -65,9 +65,9 @@ runs:
             # commit's: a bump pull request merged with a merge commit is found
             # by its `chore/bump-` branch.
             COMMIT_SUBJECT="$(git log -1 --pretty=%B | sed -n '1p')"
-            if echo "$COMMIT_SUBJECT" | grep -Eq "chore/bump-[0-9]+\.[0-9]+\.[0-9]+"; then
+            if grep -Eq "chore/bump-[0-9]+\.[0-9]+\.[0-9]+" <<< "$COMMIT_SUBJECT"; then
               VERSION=$(echo "$COMMIT_SUBJECT" | grep -oE "chore/bump-[0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?" | head -n 1 | sed 's/chore\/bump-//')
-            elif echo "$COMMIT_SUBJECT" | grep -Eq "chore\(bump\):.*version to [0-9]+\.[0-9]+\.[0-9]+"; then
+            elif grep -Eq "chore\(bump\):.*version to [0-9]+\.[0-9]+\.[0-9]+" <<< "$COMMIT_SUBJECT"; then
               VERSION=$(echo "$COMMIT_SUBJECT" | grep -oE "version to [0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?" | head -n 1 | sed 's/version to //')
             fi
             ;;

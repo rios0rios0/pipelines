@@ -168,14 +168,14 @@ GITLEAKS_SHA256_ARMV7="8d39f0d94ba0d774b2282187656fb039a2d82893ec1fd6be7d7121aae
 # alone.
 # upstream: github-release koalaman/shellcheck
 # osv: Hackage ShellCheck
-SHELLCHECK_PINNED_VERSION="0.11.0"
+SHELLCHECK_PINNED_VERSION="0.12.0"
 SHELLCHECK_VERSION="${SHELLCHECK_VERSION:-${SHELLCHECK_PINNED_VERSION}}"
 # asset: https://github.com/koalaman/shellcheck/releases/download/v{version}/shellcheck-v{version}.linux.x86_64.tar.xz
-SHELLCHECK_SHA256_X86_64="8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+SHELLCHECK_SHA256_X86_64="28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
 # asset: https://github.com/koalaman/shellcheck/releases/download/v{version}/shellcheck-v{version}.linux.aarch64.tar.xz
-SHELLCHECK_SHA256_AARCH64="12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+SHELLCHECK_SHA256_AARCH64="ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"
 # asset: https://github.com/koalaman/shellcheck/releases/download/v{version}/shellcheck-v{version}.linux.armv6hf.tar.xz
-SHELLCHECK_SHA256_ARMV6HF="8afc50b302d5feeac9381ea114d563f0150d061520042b254d6eb715797c8223"
+SHELLCHECK_SHA256_ARMV6HF="ebefe1e1ec65f38e6679d8158e3f67bb5554415e8b2ff1e8252e5265bd7b2bef"
 
 # v2.15.1 also RENAMED the release assets from `hadolint-Linux-x86_64` to
 # `hadolint-linux-x86_64` (lower-case "l"). The previous installer resolved
@@ -227,10 +227,10 @@ OSV_SCANNER_SHA256_ARM64="983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22
 # digest the way it does for any release binary. The wheel's dependencies are
 # resolved by pip within the ranges the wheel declares, binary-only.
 # upstream: pypi checkov
-CHECKOV_PINNED_VERSION="3.4.11"
+CHECKOV_PINNED_VERSION="3.4.14"
 CHECKOV_VERSION="${CHECKOV_VERSION:-${CHECKOV_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/c/checkov/checkov-{version}-py3-none-any.whl
-CHECKOV_SHA256="0428beda741db4fa056731f76c1b2145a31ea518081a72d8d8af403e539a6df7"
+CHECKOV_SHA256="8d3f647d24efd27552aed22084067afef080e767be91dc7c4c24d5f77fb021cc"
 
 # --- Language tooling --------------------------------------------------------
 
@@ -402,12 +402,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.19"
+FLYCTL_PINNED_VERSION="0.5.25"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="403d14a46d495d112c98dcf42aacd397833f5e471eb2b6c6f42cde4bbca45a0a"
+FLYCTL_SHA256_X86_64="33b4124b1bf092aed7e1e58bd7d32b77a66119ccb25db297c1da7fd6f83ff960"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="461d00c87ae9f28c5644b86317798b6d5ca48b40757e00ceb1d176bdc1d9e129"
+FLYCTL_SHA256_ARM64="6ed8345cdd1b24763efeea73e5cc1fba1bfb7301fa9c7d750255445f3c74f134"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -509,7 +509,7 @@ SONAR_SCANNER_CLI_PINNED_VERSION="12.5.0.4351_8.5.0"
 # upstream: github-release nodejs/node track=24
 # osv: Bitnami node
 # image: node
-NODE_PINNED_VERSION="24.22.3"
+NODE_PINNED_VERSION="24.23.0"
 
 # --- Miscellaneous -----------------------------------------------------------
 
@@ -591,10 +591,10 @@ HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.0.0}"
 # upstream: pypi vulture
 VULTURE_SPEC="${VULTURE_SPEC:-vulture==2.16}"
 # upstream: pypi semgrep
-SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.187.0}"
+SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.188.0}"
 # upstream: rubygems bundler-audit
 BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.49.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.50.0}"

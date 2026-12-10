@@ -38,8 +38,8 @@ stages:
           PRE_STEPS:
             - task: 'UseNode@1'
               inputs:
-                version: '24.22.3'
-              displayName: 'Use Node.js 24.22.3'
+                version: '24.23.0'
+              displayName: 'Use Node.js 24.23.0'
 
       - template: '../../../global/stages/20-security/hadolint.yaml'
         parameters:

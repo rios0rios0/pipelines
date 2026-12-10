@@ -129,7 +129,7 @@ run_scan 0 3
 [ "$STATUS" -eq 3 ] \
   && print_result 0 "a reached vulnerability exits 3 although the -json run exited 0" \
   || print_result 1 "a reached vulnerability should exit 3, exited $STATUS: $OUTPUT"
-echo "$OUTPUT" | grep -q "GO-0000-0000" \
+grep -q "GO-0000-0000" <<< "$OUTPUT" \
   && print_result 0 "the findings are printed into the log" \
   || print_result 1 "the findings should be in the log: $OUTPUT"
 
@@ -150,7 +150,7 @@ run_scan 1 0 "loading packages failed: stub reason"
 [ "$STATUS" -eq 1 ] \
   && print_result 0 "a failed scan keeps its exit code" \
   || print_result 1 "a failed scan should exit 1, exited $STATUS: $OUTPUT"
-echo "$OUTPUT" | grep -q "loading packages failed: stub reason" \
+grep -q "loading packages failed: stub reason" <<< "$OUTPUT" \
   && print_result 0 "the scan's own error reaches the log" \
   || print_result 1 "the scan's error should be in the log: $OUTPUT"
 

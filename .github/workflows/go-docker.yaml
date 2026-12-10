@@ -26,6 +26,25 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the `tests > test:all` job alone; empty runs it on `runs_on`. See go.yaml.'
+      docker_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          JSON array of runner labels for the `delivery > docker` job alone (e.g. '["self-hosted","heavy"]').
+          Empty, the default, runs it wherever `runs_on` says.
+
+          The image is built for every platform at once (`linux/amd64,linux/arm64`), so a Go
+          image's build stage compiles the whole program twice in parallel, each `go build`
+          running as many compilers as the host has CPUs. That makes it a heavy job in the sense
+          of `lint_runs_on`, and with `promote_release` a release starts two of them together:
+          the default-branch run of a bump merge builds the image, and the tag run it dispatches
+          skips every check and builds it again a few seconds later. Two such builds that landed
+          on one 12 GB, 6-CPU host died together, six minutes into a compile that takes four
+          there alone, and both steps failed without printing an error. Pointed at the label
+          `codeql_runs_on`, `lint_runs_on` and `tests_runs_on` use, the build runs at most one
+          per host beside them, and the second build of a release waits for a free one. `runs-on`
+          is a hard selector, like `runs_on`.
       extra_test_command:
         type: 'string'
         required: false
@@ -206,7 +225,8 @@ jobs:
 
   delivery-docker:
     name: 'delivery > docker'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # Its own selector, falling back to the pipeline's: see `docker_runs_on`.
+    runs-on: ${{ fromJSON(inputs.docker_runs_on || inputs.runs_on) }}
     outputs:
       image: ${{ steps.docker.outputs.image }}
     steps:

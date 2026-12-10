@@ -569,14 +569,14 @@ small host any two heavy jobs together exhaust it, not only two analyses. `go-do
 `go-binary.yaml` give `delivery > docker` one too (`docker_runs_on`): the image build compiles the
 program once per platform, all at once, and with `promote_release` a release starts two of those
 builds within seconds, the bump merge's default-branch run and the tag run it dispatches. The chain
-parses as a
-declared-input selector, but a fallback reads correctly and still fails silently three ways, and the
-check reports each: a link after `runs_on` is never read, because `runs_on` always has a value; a link
-that is required or has a non-empty default never lets the job fall through, so the consumer's
-`runs_on` is ignored for that job; and a composed workflow that does not declare and forward its base's
-`<purpose>_runs_on` strands its consumers on `runs_on` — a drop that looks exactly like the default.
-Every runner-selecting input follows the same name, `runs_on` or `<purpose>_runs_on`, which is what
-lets the forward be demanded without the test listing the purposes.
+parses as a declared-input selector, but a fallback reads correctly and still fails silently three
+ways, and the check reports each: a link after `runs_on` is never read, because `runs_on` always has
+a value; a link that is required or has a non-empty default never lets the job fall through, so the
+consumer's `runs_on` is ignored for that job; and a composed workflow that does not declare and
+forward its base's `<purpose>_runs_on` strands its consumers on `runs_on` — a drop that looks
+exactly like the default. Every runner-selecting input follows the same name, `runs_on` or
+`<purpose>_runs_on`, which is what lets the forward be demanded without the test listing the
+purposes.
 
 The eleventh is the **mention responder's trigger guard**, which is an authorization boundary rather
 than a style rule — that job runs with `contents: write` and the repository's secrets. It shipped with

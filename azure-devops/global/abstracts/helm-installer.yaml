@@ -1,0 +1,28 @@
+# Installs Helm for the helm family's jobs, at one pinned release.
+#
+# `latest` asked GitHub's API for the newest release on every run. When that
+# lookup failed (a rate-limited 403 is enough), the installer task fell back to
+# Helm v3.1.2, which renders against Kubernetes 1.16 and so rejects a chart
+# whose `kubeVersion` requires anything newer. A pinned release is downloaded
+# from get.helm.sh directly, with no lookup and no fallback.
+#
+# The default below is an inline copy of `HELM_PINNED_VERSION` in
+# `global/scripts/shared/pinned-versions.sh`, the Helm the Argo CD runners
+# install, and the dependency updater moves both together. It is written once,
+# here: the templates above forward `HELM_VERSION` empty unless the consumer
+# sets it.
+parameters:
+  # A Helm release such as `4.3.3`, with or without the leading `v`. Empty
+  # installs the pinned release.
+  - name: 'HELM_VERSION'
+    type: 'string'
+    default: ''
+
+steps:
+  - task: 'HelmInstaller@1'
+    displayName: 'Install Helm'
+    inputs:
+      ${{ if eq(parameters.HELM_VERSION, '') }}:
+        helmVersionToInstall: '4.3.3'
+      ${{ if ne(parameters.HELM_VERSION, '') }}:
+        helmVersionToInstall: ${{ parameters.HELM_VERSION }}

@@ -1,3 +1,9 @@
+parameters:
+  # See `helm-chart.yaml`. Empty installs the pinned release.
+  - name: 'HELM_VERSION'
+    type: 'string'
+    default: ''
+
 stages:
   - stage: 'code_check'
     displayName: 'code check (style/quality)'
@@ -8,10 +14,9 @@ stages:
       - job: 'style_helm_lint'
         displayName: 'style:helm-lint'
         steps:
-          - task: HelmInstaller@1
-            displayName: 'Install Helm'
-            inputs:
-              helmVersionToInstall: 'latest'
+          - template: '../../../global/abstracts/helm-installer.yaml'
+            parameters:
+              HELM_VERSION: ${{ parameters.HELM_VERSION }}
 
           - bash: |
               set -euo pipefail

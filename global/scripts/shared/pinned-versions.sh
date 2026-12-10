@@ -358,14 +358,23 @@ TERRA_SHA256_ARM64="a8b4e93e86bdf3a4358eac8ccd573b457745944a514ba096993d05f5487e
 # binaries live on get.helm.sh, not on the GitHub releases, and each
 # has a checksum file of its own, which no single `# checksums:` line can name;
 # both digests below were compared with those files when this pin was taken.
-# upstream: github-release helm/helm track=4
+# The helm family's templates install the same release through the platform's
+# Helm installer task, whose default (`global/abstracts/helm-installer.yaml`)
+# is an inline copy of this pin.
+#
+# `cooldown=4` is a one-time exception, not a policy. 4.3.3 is a security
+# release (seven advisories against 4.3.2), which the advisory database did not
+# list yet when this pin was taken, so the cooldown was not waived on its own.
+# Remove the option once 4.3.3 is past the default cooldown (2026-12-13), so
+# the next release waits the full week again.
+# upstream: github-release helm/helm track=4 cooldown=4
 # osv: Go helm.sh/helm/v4
-HELM_PINNED_VERSION="4.3.2"
+HELM_PINNED_VERSION="4.3.3"
 HELM_VERSION="${HELM_VERSION:-${HELM_PINNED_VERSION}}"
 # asset: https://get.helm.sh/helm-v{version}-linux-amd64.tar.gz
-HELM_SHA256_AMD64="d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983"
+HELM_SHA256_AMD64="6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
 # asset: https://get.helm.sh/helm-v{version}-linux-arm64.tar.gz
-HELM_SHA256_ARM64="df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0"
+HELM_SHA256_ARM64="4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637"
 
 # upstream: github-release yannh/kubeconform
 # osv: Go github.com/yannh/kubeconform

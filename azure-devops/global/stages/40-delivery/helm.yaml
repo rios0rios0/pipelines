@@ -6,6 +6,11 @@ parameters:
   - name: 'CHART_DIRECTORY'
     type: 'string'
     default: '.'
+  # The Helm release to install. Empty installs the pinned one; see
+  # `global/abstracts/helm-installer.yaml`.
+  - name: 'HELM_VERSION'
+    type: 'string'
+    default: ''
 
 steps:
   # `HELM_REGISTRY_SERVICE_CONNECTION` is a Docker Registry service connection
@@ -20,10 +25,9 @@ steps:
       containerRegistry: "${{ parameters.HELM_REGISTRY_SERVICE_CONNECTION }}"
       command: 'login'
 
-  - task: HelmInstaller@1
-    displayName: 'Install Helm'
-    inputs:
-      helmVersionToInstall: 'latest'
+  - template: '../../abstracts/helm-installer.yaml'
+    parameters:
+      HELM_VERSION: ${{ parameters.HELM_VERSION }}
 
   - bash: |
       set -euo pipefail

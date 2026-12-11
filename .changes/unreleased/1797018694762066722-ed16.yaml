@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed `terra install` stopping on GitLab CI and Azure DevOps when GitHub rate-limits its Terragrunt lookup on a runner with no Terragrunt yet: the templates now run `install-dependencies.sh`, which runs `terra install` and, only when it fails, installs the pinned, checksum-verified Terragrunt from the release download URL and runs it once more, so a run whose lookup answers still gets the newest Terragrunt and a failed fallback never fails the step on its own'
+time: '2026-12-11T19:51:34.761971061Z'

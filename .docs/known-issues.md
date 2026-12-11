@@ -21,7 +21,7 @@ privately and fix them.
 | [KI-03](#ki-03--the-go-autobuild-runs-the-default-goal-of-a-consumer-makefile) | `global/scripts/tools/codeql/run.sh` and the `20-security/codeql` action, Go | The Go autobuild runs the default goal of a consumer Makefile | Fixed in #829 (the default goal is unchanged) |
 | [KI-04](#ki-04--gitlab-cis-debian-11-images-can-no-longer-install-packages) | `gitlab/javascript/abstracts/npm.yaml`, `gitlab/javascript/abstracts/yarn.yaml`, `gitlab/java/abstracts/maven.yaml` | GitLab CI's Debian 11 images can no longer install packages | Fixed in #775 |
 | [KI-05](#ki-05--gitlab-cis-javascript-images-run-a-nodejs-past-its-end-of-life) | `gitlab/javascript/abstracts/npm.yaml`, `gitlab/javascript/abstracts/yarn.yaml` | GitLab CI's JavaScript images run a Node.js past its end of life | Fixed in #775 |
-| [KI-06](#ki-06--terra-install-stops-when-github-rate-limits-its-lookup) | `.github/workflows/terra.yaml`, `code-check > style:terra-format` and `tests > test:all`; `gitlab/terra/abstracts/terra.yaml`; `azure-devops/terra/abstracts/terra.yaml` | `terra install` stops when GitHub rate-limits its lookup | Fixed in #801 |
+| [KI-06](#ki-06--terra-install-stops-when-github-rate-limits-its-lookup) | `.github/workflows/terra.yaml`, `code-check > style:terra-format` and `tests > test:all`; `gitlab/terra/abstracts/terra.yaml`; `azure-devops/terra/abstracts/terra.yaml` | `terra install` stops when GitHub rate-limits its lookup | Fixed in #801; GitLab CI and Azure DevOps fall back to the pinned Terragrunt |
 | [KI-07](#ki-07--the-go-sbom-generator-finds-no-main-package-outside-a-maingo) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator finds no `main` package outside a `main.go` | Fixed in #829 |
 | [KI-08](#ki-08--the-go-sbom-generator-needs-a-module-at-the-repository-root) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator needs a module at the repository root | Fixed in #831 |
 | [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Fixed in #847 |
@@ -272,8 +272,9 @@ privately and fix them.
 
 - **Where:** the `Install terra CLI` steps of `.github/workflows/terra.yaml`, in jobs
   `code_check-style_terra_format` (`code-check > style:terra-format`) and `tests-test_all`
-  (`tests > test:all`), and the `terra install` line of `gitlab/terra/abstracts/terra.yaml` and
-  `azure-devops/terra/abstracts/terra.yaml`.
+  (`tests > test:all`), and the `terra install` of `gitlab/terra/abstracts/terra.yaml` and
+  `azure-devops/terra/abstracts/terra.yaml`, which run it through
+  `global/scripts/languages/terraform/terra/install-dependencies.sh`.
 - **What happens:**
   - `terra install` resolves Terragrunt's newest version from
     `https://api.github.com/repos/gruntwork-io/terragrunt/releases/latest`. GitHub allows an
@@ -299,7 +300,40 @@ privately and fix them.
     variable reaches a script only through `env:`, which the abstract does not map. Without a
     token, 1.18.18 still retries the lookup and keeps an installed Terragrunt, so only a runner
     with no Terragrunt yet can stop, and only when the limit outlasts the retries.
-- **Status:** Fixed in #801. The GitHub Actions steps pass the token, and the pinned terra reads it.
+- **What happened next:** on 2026-12-11, a consumer's Azure DevOps runs on hosted agents failed in
+  the step `Install terra CLI + dependencies`, in several jobs and pipelines over some twenty
+  minutes, at `FATA Could not find the latest Terragrunt version to install: version lookup failed:
+  HTTP 403 from https://api.github.com/repos/gruntwork-io/terragrunt/releases/latest`, the answer to
+  an address that had spent its limit. A hosted agent starts with no Terragrunt, every job installs
+  terra again, and the limit outlasted terra's retries: exactly the case above.
+- **The fallback:**
+  - On GitLab CI and Azure DevOps, the templates run
+    `global/scripts/languages/terraform/terra/install-dependencies.sh` instead of a bare
+    `terra install`. It runs `terra install`; only when that fails does it install the pinned
+    Terragrunt (`TERRAGRUNT_PINNED_VERSION` in `global/scripts/shared/pinned-versions.sh`), verified
+    against its committed digest, from the release download URL, which is not rate limited, into
+    `$HOME/.local/bin`, where terra installs Terragrunt itself, and run `terra install` once more.
+    That run finds Terragrunt installed and keeps it when the lookup still fails.
+  - A run whose lookup answers is unchanged: it gets the newest Terragrunt, as before. Only a
+    rate-limited run gets the pin. On a runner that keeps its `$HOME` between jobs, the pin it
+    installed is then the installed Terragrunt, which terra treats as any other: it is updated
+    only under `TERRA_ASSUME_YES` or at an interactive prompt. The pin is not installed before `terra install`, because terra
+    skips the update of an installed, older Terragrunt in a non-interactive session unless
+    `TERRA_ASSUME_YES` is set, so every run would have kept the pin.
+  - The fallback never fails the step on its own: a failed download or checksum only warns, and the
+    second `terra install` decides the exit status, as the first one did before.
+  - Terraform is not exposed: terra resolves it from `checkpoint-api.hashicorp.com`, not GitHub.
+- **How it is proven:** `make test ONLY=terra-install`, Tests 7 to 10: a `terra install` that
+  succeeds runs once and downloads nothing; a failed one gets the pinned release's asset from the
+  download URL, never the API, and passes the second time; a download that fails verification
+  installs nothing, `terra install` still runs a second time and its status is the step's; and both
+  templates run the script, with no bare `terra install` left. Reproduced on 2026-12-11 with terra
+  1.18.21 in an empty `$HOME`, its lookup failing on a deliberately invalid `GITHUB_TOKEN`: the
+  first `terra install` stopped at the same `FATA`, the script installed Terragrunt 1.2.3 with its
+  checksum verified, and the second run logged `Could not check for a newer Terragrunt, keeping the
+  installed one` and exited 0.
+- **Status:** Fixed in #801 for GitHub Actions, whose steps pass the token that the pinned terra
+  reads. GitLab CI and Azure DevOps fall back to the pinned Terragrunt.
 
 ## KI-07 — The Go SBOM generator finds no `main` package outside a `main.go`
 

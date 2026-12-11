@@ -19,6 +19,14 @@
 #      answers an anonymous lookup from an address that has spent its rate limit with no
 #      `tag_name`: terra 1.18.16 stopped there with "No version match found". A terra carrying
 #      rios0rios0/terra#358 sends the token to that API.
+#   7. `install-dependencies.sh` runs `terra install` once and downloads nothing when it succeeds,
+#      so a run whose lookup answers is what it was;
+#   8. when `terra install` fails, as it does on a fresh runner with no token once GitHub rate-limits
+#      the lookup, the pinned Terragrunt is downloaded, verified and put where terra keeps it, and
+#      the second `terra install` passes;
+#   9. a pinned Terragrunt that fails verification is not installed and does not fail the step on
+#      its own: `terra install` runs a second time and its exit status is the step's;
+#  10. the Azure DevOps and GitLab templates run `install-dependencies.sh`, not a bare `terra install`.
 #
 # Runs OFFLINE. curl is a stub that serves release tarballs built here, and the "terra" inside
 # them is a shell script that answers `version` as the real binary does: logrus lines on stderr.
@@ -27,7 +35,9 @@
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 INSTALLER="$SCRIPTS_DIR/global/scripts/languages/terraform/terra/install.sh"
+DEPENDENCIES="$SCRIPTS_DIR/global/scripts/languages/terraform/terra/install-dependencies.sh"
 AZURE_STEP="$SCRIPTS_DIR/azure-devops/terra/abstracts/terra.yaml"
+GITLAB_STEP="$SCRIPTS_DIR/gitlab/terra/abstracts/terra.yaml"
 
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -227,6 +237,101 @@ if [ -n "$YQ" ]; then
 fi
 assert_true "the GitHub workflows and actions run \`terra install\` in at least one step" \
   "[ $INSTALL_STEPS -gt 0 ]"
+echo ""
+
+# --- install-dependencies.sh ----------------------------------------------------------------
+# A terra stub whose `install` fails, as terra does on a rate-limited lookup with no Terragrunt
+# installed, unless `TG_STUB_LOOKUP=ok` or a Terragrunt already runs; and a curl stub that logs the
+# URL it is asked for and serves a stand-in Terragrunt.
+TG_STUBS="$WORK/tg-stubs"
+mkdir -p "$TG_STUBS" || exit 1
+cat > "$TG_STUBS/terra" <<'STUB'
+#!/usr/bin/env sh
+[ "$1" = install ] || exit 0
+printf 'install\n' >> "$TG_STUB_TERRA_LOG"
+if [ "$TG_STUB_LOOKUP" = ok ] || terragrunt -v > /dev/null 2>&1; then
+  exit 0
+fi
+echo 'FATA Could not find the latest Terragrunt version to install: HTTP 403' >&2
+exit 1
+STUB
+cat > "$TG_STUBS/curl" <<'STUB'
+#!/usr/bin/env sh
+destination=''
+previous=''
+for argument in "$@"; do
+  [ "$previous" = "-o" ] && destination="$argument"
+  case "$argument" in https://*) printf '%s\n' "$argument" >> "$TG_STUB_CURL_LOG" ;; esac
+  previous="$argument"
+done
+cat "$TG_STUB_BINARY" > "$destination"
+STUB
+chmod +x "$TG_STUBS/terra" "$TG_STUBS/curl"
+printf '#!/bin/sh\necho "terragrunt version v0.0.0-stub"\n' > "$WORK/terragrunt-stub"
+TG_STUB_SHA256="$(sha256sum "$WORK/terragrunt-stub" | awk '{print $1}')"
+PINNED_TERRAGRUNT="$(
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/pinned-versions.sh" && printf '%s' "$TERRAGRUNT_PINNED_VERSION"
+)"
+
+# run_dependencies <home> <log> <lookup> [<sha256 override>]: one run in a clean environment.
+run_dependencies() {
+  mkdir -p "$1" || return 1
+  : > "$1/terra.log"
+  : > "$1/curl.log"
+  env -i HOME="$1" PATH="$TG_STUBS:/usr/bin:/bin" SCRIPTS_DIR="$SCRIPTS_DIR" \
+    TG_STUB_LOOKUP="$3" TG_STUB_BINARY="$WORK/terragrunt-stub" \
+    TG_STUB_TERRA_LOG="$1/terra.log" TG_STUB_CURL_LOG="$1/curl.log" \
+    ${4:+TERRAGRUNT_SHA256_OVERRIDE="$4"} \
+    "$DEPENDENCIES" > "$2" 2>&1
+}
+installs() { wc -l < "$1/terra.log" | tr -d ' '; }
+
+echo "Test 7: a \`terra install\` that succeeds is all that runs"
+run_dependencies "$WORK/tg-ok" "$WORK/tg-ok.log" ok
+TG_OK_EXIT=$?
+assert_true "the script exits 0" "[ $TG_OK_EXIT -eq 0 ]"
+assert_true "\`terra install\` runs once" "[ \"\$(installs '$WORK/tg-ok')\" = 1 ]"
+assert_true "nothing is downloaded" "[ \"\$(downloads '$WORK/tg-ok')\" = 0 ]"
+assert_true "no Terragrunt is installed" "[ ! -e '$WORK/tg-ok/.local/bin/terragrunt' ]"
+echo ""
+
+echo "Test 8: a failed \`terra install\` gets the pinned Terragrunt and passes the second time"
+run_dependencies "$WORK/tg-fallback" "$WORK/tg-fallback.log" limited "$TG_STUB_SHA256"
+TG_FALLBACK_EXIT=$?
+assert_true "the script exits 0" "[ $TG_FALLBACK_EXIT -eq 0 ]"
+assert_true "\`terra install\` runs twice" "[ \"\$(installs '$WORK/tg-fallback')\" = 2 ]"
+assert_true "the pinned release's asset is downloaded, from the download URL, once" \
+  "[ \"\$(cat '$WORK/tg-fallback/curl.log')\" = 'https://github.com/gruntwork-io/terragrunt/releases/download/v$PINNED_TERRAGRUNT/terragrunt_linux_amd64' ] || [ \"\$(uname -m)\" != x86_64 ]"
+assert_true "nothing asks the GitHub API" "! grep -q 'api.github.com' '$WORK/tg-fallback/curl.log'"
+assert_true "Terragrunt runs from \$HOME/.local/bin, where terra installs it" \
+  "'$WORK/tg-fallback/.local/bin/terragrunt' -v | grep -q 'v0.0.0-stub'"
+assert_true "no scratch directory is left beside it" \
+  "[ -z \"\$(find '$WORK/tg-fallback/.local/bin' -mindepth 1 -name '.terragrunt*')\" ]"
+echo ""
+
+echo "Test 9: a pinned Terragrunt that fails verification leaves the step to \`terra install\`"
+# No override: the committed digest of the pin, which the stand-in does not match.
+run_dependencies "$WORK/tg-tampered" "$WORK/tg-tampered.log" limited
+TG_TAMPERED_EXIT=$?
+assert_true "the exit status is the second \`terra install\`'s" "[ $TG_TAMPERED_EXIT -eq 1 ]"
+assert_true "\`terra install\` still runs twice" "[ \"\$(installs '$WORK/tg-tampered')\" = 2 ]"
+assert_true "it names the checksum mismatch" "grep -q 'checksum mismatch' '$WORK/tg-tampered.log'"
+assert_true "it warns that the fallback failed" \
+  "grep -q 'could not install the pinned Terragrunt' '$WORK/tg-tampered.log'"
+assert_true "no Terragrunt is installed" "[ ! -e '$WORK/tg-tampered/.local/bin/terragrunt' ]"
+assert_true "no scratch directory is left" \
+  "[ -z \"\$(find '$WORK/tg-tampered/.local/bin' -mindepth 1 -name '.terragrunt*')\" ]"
+echo ""
+
+echo "Test 10: the Azure DevOps and GitLab templates run install-dependencies.sh"
+for template in "$AZURE_STEP" "$GITLAB_STEP"; do
+  relative="${template#"$SCRIPTS_DIR"/}"
+  assert_true "$relative runs install-dependencies.sh" \
+    "grep -qE '^[[:space:]]+(- )?\"?[^ ]*/terraform/terra/install-dependencies\\.sh\"?\$' '$template'"
+  assert_true "$relative runs no bare \`terra install\`" \
+    "! grep -qE '^[[:space:]]+(- )?terra install' '$template'"
+done
 echo ""
 
 echo "=== Summary ==="

@@ -11,9 +11,13 @@ steps:
   # step took the exit code of the LAST line, so it passed with the install
   # failed. GitHub (`shell: bash`) and GitLab (one command per line) already stop
   # at the first failing command.
+  #
+  # `install-dependencies.sh` runs `terra install`, and when GitHub's API is rate
+  # limited -- no job token reaches it here -- installs the pinned Terragrunt and
+  # runs it once more (KI-06 in `.docs/known-issues.md`).
   - script: |
       set -e
       $(Scripts.Directory)/global/scripts/languages/terraform/terra/install.sh
-      terra install
+      $(Scripts.Directory)/global/scripts/languages/terraform/terra/install-dependencies.sh
       terra version
     displayName: 'Install terra CLI + dependencies'

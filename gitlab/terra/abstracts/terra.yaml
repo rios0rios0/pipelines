@@ -15,7 +15,8 @@ include:
   before_script:
     - !reference [.scripts-repo, before_script]
     - "$SCRIPTS_DIR/global/scripts/languages/terraform/terra/install.sh"
-    - terra install
+    # `terra install`, and the pinned Terragrunt when GitHub's API is rate limited (KI-06).
+    - "$SCRIPTS_DIR/global/scripts/languages/terraform/terra/install-dependencies.sh"
   cache:
     key: "${CI_COMMIT_REF_SLUG}"
     paths:

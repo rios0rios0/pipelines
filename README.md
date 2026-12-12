@@ -1155,6 +1155,11 @@ a generated file written beside the bundle, an artifact assertion that runs agai
 built. Set `test_build_node_version` when that command needs Node.js. The `40-delivery` stage goes
 on building the real release artifact; this is a check.
 
+**A bounded test run.** `tests > test:all` is cancelled, and fails, after `test_timeout_minutes`
+(60 by default), because `flutter test --machine` prints nothing until it ends and a stuck suite
+would otherwise hold its runner for GitHub's six hours. Every workflow composed on `dart.yaml`
+forwards the input, so a consumer with a larger suite widens it there.
+
 **Coverage on a pull request.** `tests > test:all` posts one sticky comment per pull request --
 the totals table, the floor it was judged against and the coverage of every source file the change
 touches -- updated in place on every push, and writes the same table to the job summary of every

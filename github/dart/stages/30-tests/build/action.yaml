@@ -64,6 +64,13 @@ inputs:
       Install Node.js before the build when the command needs it. Empty installs nothing rather
       than relying on whatever the runner happens to ship, which on a self-hosted fleet is not
       knowable from here.
+  build_token:
+    required: false
+    default: ''
+    description: >-
+      A credential for `build_command` alone, exposed to the step that runs it as
+      `TEST_BUILD_TOKEN`. Pass it from a secret, never a literal, so the runner masks it. Empty
+      leaves the variable empty.
 
 runs:
   using: 'composite'
@@ -142,4 +149,7 @@ runs:
       shell: 'bash'
       env:
         PIPELINES_HOOK: "${{ inputs.build_command }}"
+        # On this step alone: the toolchain install and `dart pub get` above run third-party code
+        # too, and have no use for it.
+        TEST_BUILD_TOKEN: "${{ inputs.build_token }}"
       run: eval "$PIPELINES_HOOK"

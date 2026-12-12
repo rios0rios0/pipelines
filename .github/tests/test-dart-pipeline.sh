@@ -1599,6 +1599,42 @@ for workflow in dart-docker dart-library flutter-artifacts dart-cloudflare; do
        then "yes" else "no" end')"
 done
 
+# `test_build_token` (#834): a credential the caller chooses for
+# `test_build_command`, and for nothing else. Asserted on every link -- the
+# optional secret on `dart.yaml` and each workflow composed on it, the forward
+# into the build action, and the action handing it to the step that runs the
+# command and to no other, since the steps before it run the whole dependency
+# tree. A secret rather than an input, so it stays masked.
+BUILD_ACTION="$SCRIPTS_DIR/github/dart/stages/30-tests/build/action.yaml"
+assert_equals "GitHub: dart.yaml declares test_build_token as an optional secret" \
+  "false" \
+  "$(yaml_query "$WF_DART" '.on.workflow_call.secrets.test_build_token // {} | if has("required") then .required | tostring else "missing" end')"
+assert_equals "GitHub: dart.yaml hands test_build_token to the 30-tests/build action" \
+  "yes" \
+  "$(yaml_query "$WF_DART" \
+    'if .jobs["tests-test_build"].steps[0].with.build_token // "" | tostring | contains("secrets.test_build_token") then "yes" else "no" end')"
+assert_equals "GitHub: dart.yaml hands test_build_token to no other job" \
+  "tests-test_build" \
+  "$(yaml_query "$WF_DART" \
+    '[.jobs | to_entries[] | select(tostring | contains("secrets.test_build_token")) | .key] | join(" ")')"
+assert_equals "GitHub: the 30-tests/build action exposes build_token as TEST_BUILD_TOKEN to the Build step alone" \
+  "Build" \
+  "$(yaml_query "$BUILD_ACTION" \
+    '[.runs.steps[] | select(tostring | contains("inputs.build_token")) | .name] | join(" ")')"
+assert_equals "GitHub: ...under the name TEST_BUILD_TOKEN" \
+  "yes" \
+  "$(yaml_query "$BUILD_ACTION" \
+    'if [.runs.steps[] | select(.name == "Build") | .env.TEST_BUILD_TOKEN // "" | contains("inputs.build_token")] | any then "yes" else "no" end')"
+for workflow in dart-docker dart-library flutter-artifacts dart-cloudflare; do
+  assert_equals "GitHub: $workflow.yaml forwards test_build_token into dart.yaml" \
+    "yes" \
+    "$(yaml_query "$SCRIPTS_DIR/.github/workflows/$workflow.yaml" \
+      'if (.on.workflow_call.secrets // {} | has("test_build_token"))
+          and ([.jobs[] | select((.uses // "") | contains("/dart.yaml@"))
+                | .secrets.test_build_token // "" | tostring | contains("secrets.test_build_token")] | any)
+       then "yes" else "no" end')"
+done
+
 # The `30-tests/all` action declared `test_args` and `coverage_exclude` long
 # before the reusable workflow exposed them, which made them unreachable: the
 # workflow is the only entry point a GitHub consumer has. Assert the whole chain

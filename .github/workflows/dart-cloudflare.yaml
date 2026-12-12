@@ -290,10 +290,15 @@ on:
 
           `inherit` was never the way in regardless: it only carries secrets within a single
           organization, and this library is a different owner from most consumers.
+      test_build_token:
+        required: false
+        description: 'Forwarded to `dart.yaml`: a read-only credential exposed to `test_build_command` alone, as `TEST_BUILD_TOKEN`.'
 
 jobs:
   dart:
     uses: 'rios0rios0/pipelines/.github/workflows/dart.yaml@main'
+    secrets:
+      test_build_token: ${{ secrets.test_build_token }}
     with:
       flutter_version: ${{ inputs.flutter_version }}
       dart_sdk_version: ${{ inputs.dart_sdk_version }}

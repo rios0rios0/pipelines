@@ -8,7 +8,7 @@
 # documentation, configuration, template or asset repository --- had no way to reach it
 # short of adopting a language pipeline it has no use for, and so ran with no changelog
 # enforcement at all. Measured on 2026-09-01, that was 44 of the 76 repositories across
-# `rios0rios0`, `medhub-life` and `prefy`, 42 of them chlog users --- which is how a
+# three GitHub owners, 42 of them chlog users --- which is how a
 # scheduled job that hand-edited a generated `CHANGELOG.md` opened 46 pull requests before
 # anything objected. Treat the figures as the dated observation that motivated the file,
 # not as a count anyone maintains.

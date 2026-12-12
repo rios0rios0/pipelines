@@ -9,7 +9,7 @@
 # Every deployment workflow here deploys `production` from a tag run, and a tag run starts
 # whenever a tag is pushed. A weekly job re-pushed the tags of superseded bumps (backend
 # `2.1.0`/`2.1.1` after `2.1.2`, frontend `0.4.0` after `0.4.1`), and each push started a
-# production deploy of a release weeks old (medhub-life/.github-private#920). The guard refuses a
+# production deploy of a release weeks old (example-org/.github-private#920). The guard refuses a
 # tag older than the newest SemVer tag unless a rollback is asked for, and passes everything it
 # cannot order, so it changes nothing for a caller whose tags are not SemVer.
 #

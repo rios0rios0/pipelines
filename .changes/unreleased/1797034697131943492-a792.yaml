@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'replaced the name of a private downstream consumer with neutral placeholders (`example-org`, `APP_TEST_DATABASE_URL`) in the examples, test comments and documentation of this public repository; published changelog entries are unchanged (#792)'
+time: '2026-12-12T00:18:17.133396729Z'

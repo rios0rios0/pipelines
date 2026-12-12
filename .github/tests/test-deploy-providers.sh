@@ -1665,7 +1665,7 @@ echo "Testing build_env_secrets value masking..."
 # `build_env_secrets` arrives as one multi-line secret, so the runner is taught
 # to redact that blob and its `KEY=VALUE` lines -- never the VALUE alone. Every
 # later step that renders its own `env:` block prints `KEY: VALUE`, which no
-# registered mask matches. medhub-life/frontend-dart runs 34305118198 and
+# registered mask matches. example-org/frontend-dart runs 34305118198 and
 # 34308128013 show `BUILD_ENV_SECRETS: ***` and, in the same env block, a Sentry
 # auth token in full.
 #

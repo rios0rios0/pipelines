@@ -233,6 +233,11 @@ on:
         type: 'string'
         default: ''
         description: 'Forwarded to `dart.yaml`: Node.js version for `test_build_command`, empty installing none.'
+      test_timeout_minutes:
+        required: false
+        type: 'number'
+        default: 60
+        description: 'Forwarded to `dart.yaml`: minutes `tests > test:all` may run before it is cancelled and fails.'
       # A caller makes a rollback possible with a dispatch input of its own, passed through so that
       # nothing but a dispatch can set it. The example lives in this comment because GitHub
       # EVALUATES an expression written in an input's description, where no context exists, and
@@ -303,6 +308,7 @@ jobs:
       test_build_args: ${{ inputs.test_build_args }}
       test_build_command: ${{ inputs.test_build_command }}
       test_build_node_version: ${{ inputs.test_build_node_version }}
+      test_timeout_minutes: ${{ inputs.test_timeout_minutes }}
 
   # fourth stage
   delivery-release:
@@ -412,7 +418,7 @@ jobs:
       # `env:` block prints `KEY: VALUE`, which no registered mask matches, and the credential
       # lands in cleartext in a log retained for the repository's retention period.
       #
-      # Measured, not inferred: medhub-life/frontend-dart runs 34305118198 and 34308128013 print
+      # Measured, not inferred: example-org/frontend-dart runs 34305118198 and 34308128013 print
       # `BUILD_ENV_SECRETS: ***` and, in the same step's env block, a full Sentry auth token and
       # DSN. The blob was masked; both values it expands to were not.
       #

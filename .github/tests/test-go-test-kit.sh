@@ -10,7 +10,9 @@
 # passed every pipeline.
 #
 # The cases drive the real run.sh against fixture modules and assert on what is
-# observable: the unit phase's exit status, the tests the junit report holds,
+# observable: the unit phase's exit status, the tests the merged junit.xml
+# holds (run.sh's exit trap deletes the per-phase junit-unit.xml, and the
+# merged report also shows a test that ran twice),
 # and the coverage profile, which must keep measuring the module's own code
 # rather than the kit.
 set -u
@@ -134,7 +136,7 @@ else
     tail -20 "$SANDBOX/failing.log" >&2
 fi
 check "the unit report names the kit's test" \
-    "$(grep -c 'name="TestKitDouble"' "$FAILING/junit-unit.xml" 2> /dev/null)" "1"
+    "$(grep -c 'name="TestKitDouble"' "$FAILING/junit.xml" 2> /dev/null)" "1"
 
 # ── a passing kit runs, and stays out of the coverage ─────────────────────────
 echo "== a passing kit runs and stays out of the coverage profile ==" >&2
@@ -144,9 +146,9 @@ write_test_kit "$PASSING" pass || exit 1
 status="$(run_in "$PASSING" "$SANDBOX/passing.log")"
 check "the runner passes when every test passes" "$status" "0"
 check "the unit report names the kit's test" \
-    "$(grep -c 'name="TestKitDouble"' "$PASSING/junit-unit.xml" 2> /dev/null)" "1"
+    "$(grep -c 'name="TestKitDouble"' "$PASSING/junit.xml" 2> /dev/null)" "1"
 check "the unit report still names the module's own test" \
-    "$(grep -c 'name="TestName"' "$PASSING/junit-unit.xml" 2> /dev/null)" "1"
+    "$(grep -c 'name="TestName"' "$PASSING/junit.xml" 2> /dev/null)" "1"
 check "the coverage profile measures no file of the kit" \
     "$(grep -c '/test/doubles/' "$PASSING/coverage.txt" 2> /dev/null)" "0"
 check "the coverage profile still measures the module's own code" \
@@ -183,7 +185,7 @@ check "the runner falls back to ./..." \
 check "the runner does not add ./test/... on top of ./..." \
     "$(grep -c 'shared test kit' "$SANDBOX/kitonly.log")" "0"
 check "the kit's test runs once" \
-    "$(grep -c 'name="TestKitDouble"' "$KITONLY/junit-unit.xml" 2> /dev/null)" "1"
+    "$(grep -c 'name="TestKitDouble"' "$KITONLY/junit.xml" 2> /dev/null)" "1"
 
 echo "" >&2
 if [ "$EXIT_CODE" -eq 0 ]; then

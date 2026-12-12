@@ -142,7 +142,7 @@ set --
 # Retried because ONE inconclusive answer was enough to break a release: on
 # 2026-09-14 the probe for `p/dart` saw something other than 404 once, the
 # pack went in, and semgrep's own fetch of the same URL answered 404 twenty
-# seconds later -- exit code 7, a red bump merge on medhub-life/frontend-dart
+# seconds later -- exit code 7, a red bump merge on example-org/frontend-dart
 # and no tag cut from it. Twenty minutes on, the same probe saw the 404 and the
 # scan passed. Every answer is now logged with its status, so the next such run
 # can be read instead of guessed at. Both knobs exist for the test suite; a

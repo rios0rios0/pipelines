@@ -114,7 +114,7 @@ on:
         default: ''
         description: |
           Name of the environment variable the composed connection URL is exported into (e.g.
-          'MEDHUB_TEST_DATABASE_URL'). Required when `database_image` is set. Deliberately named
+          'APP_TEST_DATABASE_URL'). Required when `database_image` is set. Deliberately named
           by the caller: a test harness that truncates tables between tests must never be able
           to read the variable an application uses.
       coverage_threshold:

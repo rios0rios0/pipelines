@@ -418,7 +418,7 @@ jobs:
       # `env:` block prints `KEY: VALUE`, which no registered mask matches, and the credential
       # lands in cleartext in a log retained for the repository's retention period.
       #
-      # Measured, not inferred: medhub-life/frontend-dart runs 34305118198 and 34308128013 print
+      # Measured, not inferred: example-org/frontend-dart runs 34305118198 and 34308128013 print
       # `BUILD_ENV_SECRETS: ***` and, in the same step's env block, a full Sentry auth token and
       # DSN. The blob was masked; both values it expands to were not.
       #

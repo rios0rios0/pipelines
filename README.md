@@ -803,8 +803,9 @@ jobs:
 or automation branches; `reusable-claude-mention.yaml` answers `@claude` mentions in issues, PR
 comments, and reviews — on a fork's pull request only when the caller opts in.
 The `reusable-` prefix marks the definition; the file you add to your own repository is the
-caller below, named without it. Both need the
-`CLAUDE_CODE_OAUTH_TOKEN` secret, set either on the repository or on the organization.
+caller below, named without it. Both read the
+`CLAUDE_CODE_OAUTH_TOKEN` secret, set either on the repository or on the organization; without it,
+neither starts Claude, and the job passes with a warning saying so.
 
 Pass the secret explicitly rather than with `secrets: inherit` — Semgrep's
 `yaml.github-actions.security.secrets-inherit` rule fails `make sast` on the inherited form.
@@ -845,6 +846,19 @@ build step is planned, a denied command is not retried or mentioned, and no veri
 written. The review adds the rule that makes it consistent — a finding that could only be
 established by running something is dropped with its score rather than posted with a disclaimer.
 `make test ONLY=workflow-composition` keeps each prompt in step with the tools its job grants.
+
+**A run that Claude had no room for passes; every other failure fails.** When the account reaches
+a usage or rate limit — the weekly limit, the organization's monthly spend limit, any HTTP 429 —
+or has no credit left, the action fails, though nothing in the change could make it succeed. Both
+workflows read why from the action's execution file: those two reasons, and an empty token, pass
+the job with a warning naming the reason, so the pull request is neither blocked nor reported as
+failing. Every other failure still fails the job, an overloaded API included, since the CLI reports
+it as the same `server_error` as any other 5xx. Of the 125 failed reviews of this repository whose
+logs are still kept, 115 were usage limits; the other 10 were a real defect — a pinned CLI that did
+not support the model — and a run like them still fails. The action's own tracking comment still says
+"Claude encountered an error", linking the run whose warning says why. The rule, and the evidence
+for it, are in [`.docs/claude-review.md`](.docs/claude-review.md) ("A run the account had no room
+for passes"); `make test ONLY=claude-known-failures` holds it.
 
 **The review skips the pull requests automation opens.** A `chore/bump-*` or `bump/*` release
 pull request moves a version number and folds the pending changelog fragments into
@@ -890,7 +904,8 @@ included, so host Node is not the gap. What `anthropics/claude-code-action` shel
 `api.github.com` and `api.anthropic.com`; the mention responder's fork check also needs `gh`. A
 missing one does not fail at job selection — it fails minutes in, inside the action, with an
 error that never names the runner (a missing `gh` instead fails the fork check on every pull
-request).
+request). `jq` is needed only after a failed run, by the step that reads why it failed: without
+it, every failure stays red, a usage limit included.
 
 **Neither workflow runs for a fork's pull request by default.** `reusable-claude-review.yaml`
 runs only for pull requests opened from the repository itself, and `reusable-claude-mention.yaml`

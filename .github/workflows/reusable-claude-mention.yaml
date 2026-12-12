@@ -23,8 +23,10 @@ on:
           the instructions Claude follows. Read the comment above `jobs:` before turning it on.
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
-        required: true
-        description: 'OAuth token used by the Claude Code action'
+        required: false
+        description: |
+          OAuth token used by the Claude Code action. When it is empty or not passed, Claude is
+          not started and the job passes with a warning saying so.
 
 # A bare self-hosted runner selected through `runs_on` must be provisioned before these jobs pass
 # -- and NOT with host Node: the Actions runner ships its own (`externals/node*`) and executes
@@ -37,7 +39,9 @@ on:
 # check below needs `gh`. So: `bash`, `git`, `gh` and `unzip` on `PATH`, a writable `$HOME`, and
 # egress to `github.com`, `registry.npmjs.org`, `api.github.com` and `api.anthropic.com`. A missing
 # one does not fail at job selection -- it fails minutes in, inside the action, with an error that
-# never names the runner (a missing `gh` instead fails the fork check on every pull request).
+# never names the runner (a missing `gh` instead fails the fork check on every pull request). `jq`
+# is needed only after a failed run, by the step that reads why it failed: without it, every
+# failure stays red, whatever its reason.
 #
 # A pull request opened from a FORK is refused unless the caller sets `allow_fork_pull_requests`,
 # for the reason `reusable-claude-review.yaml` carries its same-repository guard. Two independent
@@ -93,6 +97,26 @@ jobs:
       id-token: 'write'
       actions: 'read'
     steps:
+      # A run that fails because Claude had no room to run -- no token, a usage or rate limit,
+      # no credit left -- passes this job with a warning naming the reason, and every other
+      # failure fails it as before: this step, `continue-on-error` on the action's step and the
+      # step after it, the same three pieces as in `reusable-claude-review.yaml`, whose comment
+      # above them says why. `make test ONLY=claude-known-failures` holds both workflows to the
+      # same scripts. An empty token skips the fork check too: nothing would run after it.
+      - name: 'Check the Claude token'
+        id: 'token'
+        shell: 'bash'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo 'present=true' >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo 'present=false' >> "${GITHUB_OUTPUT}"
+          echo '::warning title=Claude did not run::CLAUDE_CODE_OAUTH_TOKEN is empty, so Claude was not started and this job passes. The caller passes no token, or the secret is not set where this repository can read it; set it to turn Claude on.'
+
       # The fork check described above `jobs:`. Only an explicit `false` starts Claude: `true`
       # refuses, and anything else -- an API error, a missing `gh`, a pull request the query
       # cannot see -- fails this step, so the check fails closed AND visibly. The refusal is
@@ -100,6 +124,7 @@ jobs:
       # review event the token is read-only, so there it degrades to a warning.
       - name: 'Refuse pull requests from forks'
         id: 'trust'
+        if: steps.token.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           ALLOW_FORKS: ${{ inputs.allow_fork_pull_requests }}
@@ -140,6 +165,8 @@ jobs:
       - name: 'Run Claude Code'
         if: steps.trust.outputs.answer == 'true'
         id: 'claude'
+        # The next step decides whether a failure here fails the job.
+        continue-on-error: true
         # The provisioning list in the comment above `jobs:` (and README.md's "Claude Review and
         # Claude Mention" section) describes THIS pin's install chain -- `oven-sh/setup-bun`,
         # `@actions/tool-cache` resolving `unzip`, `$HOME/.bun/bin`, `bun install --production`.
@@ -212,3 +239,45 @@ jobs:
           # `model: options.model || modelFromClaudeArgs`, where `options.model` is this
           # variable -- so it wins over `--model` and leaves the tool wiring alone.
           ANTHROPIC_MODEL: 'claude-opus-5-5'
+
+      # The verdict on a failed run, the same script as in `reusable-claude-review.yaml`, whose
+      # comment above it says what it reads. No `continue-on-error` here: this step IS the job's
+      # verdict.
+      - name: 'Check why Claude failed'
+        if: steps.claude.outcome == 'failure'
+        shell: 'bash'
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          refuse() {
+            printf '::error title=Claude failed::%s. Only a usage limit or a lack of credit lets a failed run pass, so this job fails; the log of the step before this one says why.\n' "$1"
+            exit 1
+          }
+          command -v jq > /dev/null 2>&1 || refuse 'Reading why Claude failed needs jq on the runner'
+          if [ -z "${EXECUTION_FILE:-}" ] || [ ! -f "${EXECUTION_FILE}" ]; then
+            refuse 'The action stopped before Claude ran, and wrote no execution file'
+          fi
+          # The kind of API error the run ended on, or why there is none.
+          kind="$(jq -r '
+            def last_of(match): [.[] | select(match)] | last;
+            if type != "array" then "unreadable" else
+              last_of(.type? == "result") as $result
+              | if $result == null then "no_result"
+                elif $result.is_error != true then "not_an_api_error"
+                else (last_of(.type? == "assistant" and .parent_tool_use_id == null) | .error)
+                  // "not_an_api_error" | tostring
+                end
+            end' "${EXECUTION_FILE}" 2> /dev/null)" || kind='unreadable'
+          case "${kind}" in '' | *[!a-z_]*) kind='unrecognised' ;; esac
+          case "${kind}" in
+            rate_limit) reason='The Claude account reached a usage or rate limit' ;;
+            billing_error) reason='The Claude account has no credit left' ;;
+            *) refuse "Claude stopped on ${kind}" ;;
+          esac
+          # The CLI's own words, such as "You've hit your weekly limit · resets ...".
+          detail="$(jq -r '[.[] | select(.type? == "result")] | last | .result
+            | if type == "string" then .[0:200] else "" end
+            | split("%") | join("%25") | split("\r") | join("%0D") | split("\n") | join("%0A")' "${EXECUTION_FILE}")"
+          printf '::warning title=Claude did not finish::%s%s. That is a state of the account, not of the change, so this job passes; re-run it once the account can run Claude again.\n' \
+            "${reason}" "${detail:+ (${detail})}"

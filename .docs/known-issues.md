@@ -25,6 +25,7 @@ privately and fix them.
 | [KI-07](#ki-07--the-go-sbom-generator-finds-no-main-package-outside-a-maingo) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator finds no `main` package outside a `main.go` | Fixed in #829 |
 | [KI-08](#ki-08--the-go-sbom-generator-needs-a-module-at-the-repository-root) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator needs a module at the repository root | Fixed in #831 |
 | [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Fixed in #847 |
+| [KI-10](#ki-10--a-claude-run-that-reached-a-usage-limit-fails-its-pull-request) | `.github/workflows/reusable-claude-review.yaml`, `claude-review`; `.github/workflows/reusable-claude-mention.yaml`, `claude` | A Claude run that reached a usage limit fails its pull request | Fixed: a usage or rate limit, a lack of credit or an empty token passes with a warning |
 
 ## KI-01 — The Dart test job has no timeout
 
@@ -423,3 +424,35 @@ privately and fix them.
     format again can repeat this. A consumer avoids it by locking with the pinned PDM, or by naming
     the packages its jobs need in a dependency group, where neither format puts a marker on them.
 - **Status:** Fixed in #847. GitLab CI follows once its image digest is re-pinned.
+
+## KI-10 — A Claude run that reached a usage limit fails its pull request
+
+- **Where:** the `Run Claude Code Review` step of `.github/workflows/reusable-claude-review.yaml`,
+  job `claude-review` (the check `claude-review / claude-review`), and the `Run Claude Code` step of
+  `.github/workflows/reusable-claude-mention.yaml`, job `claude`.
+- **What happens:**
+  - When the Claude account has reached a usage limit, the action's first request is refused with
+    HTTP 429, the run ends at once on a result marked `is_error`, and the action fails the step:
+    `Claude result reported subtype success with is_error:true`.
+  - The check goes red on a pull request nothing is wrong with. It blocks the merge wherever every
+    check must pass, and GitHub mails whoever pushed about the failed run.
+  - In this repository, 115 of the 125 failed reviews whose logs GitHub still served were that,
+    between 2026-09-25 and 2026-12-12: 78 the weekly limit, 37 the organization's monthly spend
+    limit. In the other repositories that call the workflow, all 75 failures since 2026-11-12 were.
+  - An empty `CLAUDE_CODE_OAUTH_TOKEN` failed the same way, after the action had posted its tracking
+    comment, and a caller that did not pass the secret could not start the workflow at all, since it
+    was `required: true`.
+- **The fix:**
+  - A step before the action skips it, with a warning, when the token is empty, and the secret is
+    `required: false`.
+  - The action's step carries `continue-on-error`, and the step after it, `Check why Claude failed`,
+    decides the job from the execution file the action writes. A run whose last top-level assistant
+    message carries the `error` kind `rate_limit` (every HTTP 429) or `billing_error` (no credit)
+    passes with a warning naming the reason; every other failure fails the job as before, the 10
+    of this repository's failures that were a real defect among them (a pinned CLI that did not
+    support the model, HTTP 400). `.docs/claude-review.md` has the rule and why.
+- **How it is proven:** `make test ONLY=claude-known-failures` runs both steps, extracted from each
+  workflow, against the execution file a run of this repository wrote on 2026-12-12 when the weekly
+  limit was reached, and against variations of it, one per kind of error the Agent SDK declares.
+- **Status:** Fixed: a usage or rate limit, a lack of credit or an empty token passes with a
+  warning.

@@ -80,6 +80,10 @@ on:
         type: 'number'
         default: 60
         description: 'Forwarded to `dart.yaml`: minutes `tests > test:all` may run before it is cancelled and fails.'
+    secrets:
+      test_build_token:
+        required: false
+        description: 'Forwarded to `dart.yaml`: a read-only credential exposed to `test_build_command` alone, as `TEST_BUILD_TOKEN`.'
 
 # `ubuntu-latest` carries the tools the Dart scripts need (see the same note in dart.yaml) AND
 # the Android SDK and a JDK; a bare self-hosted runner selected through `runs_on` carries none of
@@ -91,6 +95,8 @@ on:
 jobs:
   dart:
     uses: 'rios0rios0/pipelines/.github/workflows/dart.yaml@main'
+    secrets:
+      test_build_token: ${{ secrets.test_build_token }}
     with:
       flutter_version: ${{ inputs.flutter_version }}
       toolchain: 'flutter'

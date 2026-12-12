@@ -84,7 +84,7 @@ runs:
     # `github.sha`, the bump merge -- and not at wherever `main` is by the time this job runs.
     # `action-gh-release` alone creates the tag through the Releases API, which defaults the
     # target to the default branch's CURRENT head, and the release job runs after the whole
-    # quality gate. Measured on medhub-life/frontend on 2026-09-14: a second pull request merged
+    # quality gate. Measured on example-org/frontend on 2026-09-14: a second pull request merged
     # during the 36 minutes the gate took, the 0.3.0 tag landed on it, the promotion dispatched
     # on that commit, and `require-checks` refused it because its own `main` run had not even
     # started -- nothing shipped, and the tag labelled an unreleased change.

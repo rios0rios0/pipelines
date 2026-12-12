@@ -16,7 +16,7 @@ set -e
 #
 # and deleting artifacts does not bring it back -- the allowance is accrued
 # GB-hours, so it returns only when the next billing month starts. On
-# medhub-life, from 2026-09-17, that turned `quality:knip`, `sast:semgrep`,
+# example-org, from 2026-09-17, that turned `quality:knip`, `sast:semgrep`,
 # `sast:gitleaks`, `sast:hadolint` and `sca:govulncheck` red on every run with
 # nothing found, and because every later stage `needs` them, `test:all`,
 # `test:build` and every deployment job were SKIPPED in four repositories for a
@@ -37,7 +37,7 @@ set -e
 #
 # And one about how long an upload is kept. `actions/upload-artifact` cuts a
 # `retention-days` longer than the repository's own artifact retention down to
-# it, and says so in a warning annotation. Every medhub-life repository keeps
+# it, and says so in a warning annotation. Every example-org repository keeps
 # artifacts for 2 days, so each stage asking for 10 (30 for a coverage report)
 # printed "Retention days cannot be greater than the maximum allowed retention
 # set within the repository. Using 2 instead." on every job that uploads, on

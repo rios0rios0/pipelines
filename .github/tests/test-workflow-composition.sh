@@ -491,7 +491,7 @@ echo "Test 15: a job gated on a status function does not start on a cancelled ru
 # delivery and deployment job carried, because it lets delivery run past a `delivery-release`
 # skipped on a non-bump commit and past a base pipeline that skips every job on a tag -- is
 # still TRUE when `cancel-in-progress` supersedes the run. Its lint, tests and SAST are
-# cancelled and delivery starts anyway. medhub-life/backend run 36349435394 did exactly that:
+# cancelled and delivery starts anyway. example-org/backend run 36349435394 did exactly that:
 # every check was cancelled at 21:20:24Z, `delivery > docker` started seven seconds later,
 # and it published an image of a commit nothing had verified while keeping a runner slot
 # busy for ~23 minutes. Its `deployment > flyio` then started too.

@@ -58,6 +58,16 @@ on:
           tagged `@pending` -- runs green locally with `--exclude-tags pending` and permanently
           red here, because the shared workflow ran the suite bare and had no way to be told
           otherwise.
+      test_timeout_minutes:
+        required: false
+        type: 'number'
+        default: 60
+        description: |
+          Minutes `tests > test:all` may run before GitHub cancels it, which fails the job. A suite
+          that stops progressing otherwise holds its runner until the platform's six-hour cap, and
+          `flutter test --machine` prints nothing until it ends, so a stuck run looks like a slow
+          one. 60 leaves headroom over the slowest healthy runs (10 to 30 minutes on a self-hosted
+          runner under load); a consumer with a larger suite widens it here.
       coverage_minimum:
         required: false
         type: 'string'
@@ -220,6 +230,9 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    # Bounded, like `default.yaml`'s CodeQL (30) and the Java dependency checks (45): see the
+    # `test_timeout_minutes` input. A timed-out job fails red, with the cancellation as its cause.
+    timeout-minutes: ${{ inputs.test_timeout_minutes }}
     steps:
       - id: 'tests'
         uses: 'rios0rios0/pipelines/github/dart/stages/30-tests/all@main'

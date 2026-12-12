@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'bounded the Dart workflow''s `tests > test:all` job with `timeout-minutes`, set by the new `test_timeout_minutes` input (60 by default) that every workflow composed on `dart.yaml` forwards, so a suite that stops progressing no longer holds a self-hosted runner for six hours (#726)'
+time: '2026-12-12T00:11:20.120052907Z'

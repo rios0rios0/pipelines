@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the optional `test_build_token` secret to the Dart workflow and every workflow composed on it, exposed as `TEST_BUILD_TOKEN` to the step that runs `test_build_command` and to no other, so a build-time check can read a second private repository with a masked, read-only credential (#834)'
+time: '2026-12-12T00:15:01.976587908Z'

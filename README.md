@@ -1155,6 +1155,15 @@ a generated file written beside the bundle, an artifact assertion that runs agai
 built. Set `test_build_node_version` when that command needs Node.js. The `40-delivery` stage goes
 on building the real release artifact; this is a check.
 
+**A credential for `test_build_command`.** A check that has to read something the job's
+`GITHUB_TOKEN` cannot reach, such as another private repository, takes the optional secret
+`test_build_token`, named explicitly in the caller's `secrets:` block (`inherit` does not cross
+organizations). It reaches the step that runs `test_build_command` alone, as `TEST_BUILD_TOKEN`,
+masked by the runner like any secret; the job keeps `permissions: contents: read`, and a caller
+that passes nothing gets an empty variable. Every workflow composed on `dart.yaml` forwards it.
+GitLab CI and Azure DevOps need no equivalent: a masked CI/CD or pipeline variable already reaches
+`DART_TEST_BUILD_COMMAND`.
+
 **Coverage on a pull request.** `tests > test:all` posts one sticky comment per pull request --
 the totals table, the floor it was judged against and the coverage of every source file the change
 touches -- updated in place on every push, and writes the same table to the job summary of every

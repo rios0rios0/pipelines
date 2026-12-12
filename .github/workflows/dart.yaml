@@ -118,6 +118,17 @@ on:
         default: ''
         description: |
           Install Node.js before `test_build_command` when it needs one. Empty installs nothing.
+    secrets:
+      test_build_token:
+        required: false
+        description: |
+          A credential for `test_build_command`, exposed to that one step as the environment
+          variable `TEST_BUILD_TOKEN` and to no other step or job. For a build-time check that has
+          to read something this job's `GITHUB_TOKEN` cannot reach, such as another private
+          repository; grant it read access to that and nothing else. A secret, not an input,
+          because only a secret stays masked in the log, and `secrets: inherit` does not carry
+          one across organizations. Empty, as for every caller that passes none, the step runs
+          exactly as before, and the command should treat an empty value as its cue to skip.
 # `ubuntu-latest` carries `curl`, `unzip`, `xz-utils`, `git` and `jq`; a bare self-hosted
 # runner selected through `runs_on` carries none of them and must be provisioned before these
 # jobs will pass. The SDK itself is not among them -- the Dart scripts download it from
@@ -369,6 +380,7 @@ jobs:
           build_args: ${{ inputs.test_build_args }}
           build_command: ${{ inputs.test_build_command }}
           node_version: ${{ inputs.test_build_node_version }}
+          build_token: ${{ secrets.test_build_token }}
     needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
     if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"
 

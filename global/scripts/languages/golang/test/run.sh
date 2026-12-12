@@ -141,6 +141,20 @@ fi
 directories=$(echo $directories | sed 's/^ *//;s/ *$//')
 echo "Testing code in the following directories: $directories"
 
+# A module may keep its shared test kit -- builders, in-memory doubles,
+# fixtures -- under a top-level test/ directory, with unit tests that pin the
+# kit itself (a double that must write what the real store writes). `go test
+# ./...` runs them locally; the list above never named ./test/..., so CI did
+# not, and a broken double passed every pipeline. The unit phase now tests it
+# too. It stays out of `directories`, and so out of `-coverpkg`: the kit is not
+# the code the coverage gate measures, and the integration phase keeps its own
+# selection. Under the ./... fall-back it is already included.
+test_kit=""
+if [ -d "$(pwd)/test" ] && [ "$directories" != "./..." ]; then
+  test_kit="./test/..."
+  echo "Testing the shared test kit in the unit phase too: $test_kit"
+fi
+
 # GO_TEST_SELECTION=affected narrows both phases to the packages a change can
 # reach; `all`, the default, runs everything. selection.sh holds the rules, and
 # when it falls back to everything, why. It is read from the environment like
@@ -152,7 +166,7 @@ echo "Testing code in the following directories: $directories"
 . "$SCRIPTS_DIR/global/scripts/languages/golang/test/selection.sh"
 rm -f go-test-selection.txt
 go_test_selection_prepare || exit 1
-unit_targets="$directories"
+unit_targets="$directories${test_kit:+ $test_kit}"
 if [ "$GO_TEST_SELECTION_EFFECTIVE" = "affected" ]; then
   echo "affected" > go-test-selection.txt
   if [ -n "$GO_TEST_SELECTION_CHANGED" ]; then
@@ -162,7 +176,7 @@ if [ "$GO_TEST_SELECTION_EFFECTIVE" = "affected" ]; then
     echo "Test selection: affected packages only. The change touches no Go package."
   fi
   # shellcheck disable=SC2086
-  unit_targets="$(go_test_selection_affected test,unit $directories | tr '\n' ' ' | sed 's/ *$//')"
+  unit_targets="$(go_test_selection_affected test,unit $directories $test_kit | tr '\n' ' ' | sed 's/ *$//')"
   # shellcheck disable=SC2086
   echo "Test selection: $(echo $unit_targets | wc -w | tr -d ' ') package(s) affected in the unit phase"
 else

@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'made the Go test runner''s unit phase also test a module''s top-level `test/` directory, where a shared test kit keeps the unit tests that pin its doubles, without counting the kit in the coverage, so those tests run in CI as they do under `go test ./...` (#803)'
+time: '2026-12-12T00:17:27.785254863Z'

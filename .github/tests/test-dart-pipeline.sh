@@ -1575,6 +1575,30 @@ for workflow in dart-docker dart-library flutter-artifacts; do
       'if .jobs.dart.with // {} | has("runs_on") then "yes" else "no" end')"
 done
 
+# KI-01: `tests > test:all` had no `timeout-minutes`, so a suite that stopped
+# progressing held a self-hosted runner for GitHub's six hours while
+# `flutter test --machine` printed nothing. It is bounded by an input with a
+# default, so the bound cannot be dropped by a consumer that sets nothing, and
+# every workflow composed on `dart.yaml` forwards the input, so a consumer of
+# those can still widen it.
+assert_equals "GitHub: dart.yaml declares test_timeout_minutes as a number defaulting to 60" \
+  "number 60" \
+  "$(yaml_query "$WF_DART" \
+    '.on.workflow_call.inputs.test_timeout_minutes // {} | "\(.type) \(.default)"')"
+assert_equals "GitHub: dart.yaml bounds tests > test:all by test_timeout_minutes" \
+  "yes" \
+  "$(yaml_query "$WF_DART" \
+    'if .jobs["tests-test_all"]["timeout-minutes"] // "" | tostring | contains("inputs.test_timeout_minutes") then "yes" else "no" end')"
+for workflow in dart-docker dart-library flutter-artifacts dart-cloudflare; do
+  assert_equals "GitHub: $workflow.yaml forwards test_timeout_minutes into dart.yaml" \
+    "yes" \
+    "$(yaml_query "$SCRIPTS_DIR/.github/workflows/$workflow.yaml" \
+      'if (.on.workflow_call.inputs | has("test_timeout_minutes"))
+          and ([.jobs[] | select((.uses // "") | contains("/dart.yaml@"))
+                | .with.test_timeout_minutes // "" | tostring | contains("inputs.test_timeout_minutes")] | any)
+       then "yes" else "no" end')"
+done
+
 # `test_build_token` (#834): a credential the caller chooses for
 # `test_build_command`, and for nothing else. Asserted on every link -- the
 # optional secret on `dart.yaml` and each workflow composed on it, the forward

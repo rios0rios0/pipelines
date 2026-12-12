@@ -75,6 +75,11 @@ on:
         type: 'string'
         default: ''
         description: 'Forwarded to `dart.yaml`: Node.js version for `test_build_command`, empty installing none.'
+      test_timeout_minutes:
+        required: false
+        type: 'number'
+        default: 60
+        description: 'Forwarded to `dart.yaml`: minutes `tests > test:all` may run before it is cancelled and fails.'
     secrets:
       test_build_token:
         required: false
@@ -101,6 +106,7 @@ jobs:
       test_build_args: ${{ inputs.test_build_args }}
       test_build_command: ${{ inputs.test_build_command }}
       test_build_node_version: ${{ inputs.test_build_node_version }}
+      test_timeout_minutes: ${{ inputs.test_timeout_minutes }}
 
   # fourth stage
   delivery-release:

@@ -16,7 +16,7 @@ privately and fix them.
 
 | ID | Workflow and job | Issue | Status |
 |---|---|---|---|
-| [KI-01](#ki-01--the-dart-test-job-has-no-timeout) | `.github/workflows/dart.yaml`, `tests > test:all` | The Dart test job has no timeout | Open |
+| [KI-01](#ki-01--the-dart-test-job-has-no-timeout) | `.github/workflows/dart.yaml`, `tests > test:all` | The Dart test job has no timeout | Fixed: `test_timeout_minutes`, 60 by default |
 | [KI-02](#ki-02--gitlab-ci-cannot-start-codeql-in-the-default-image) | `gitlab/global/stages/20-security/codeql.yaml`, `sast:codeql` | GitLab CI cannot start CodeQL in the default image | Fixed in #775 |
 | [KI-03](#ki-03--the-go-autobuild-runs-the-default-goal-of-a-consumer-makefile) | `global/scripts/tools/codeql/run.sh` and the `20-security/codeql` action, Go | The Go autobuild runs the default goal of a consumer Makefile | Fixed in #829 (the default goal is unchanged) |
 | [KI-04](#ki-04--gitlab-cis-debian-11-images-can-no-longer-install-packages) | `gitlab/javascript/abstracts/npm.yaml`, `gitlab/javascript/abstracts/yarn.yaml`, `gitlab/java/abstracts/maven.yaml` | GitLab CI's Debian 11 images can no longer install packages | Fixed in #775 |
@@ -54,7 +54,7 @@ privately and fix them.
 - **How to prove it:** a structural test in `.github/tests/` that asserts every long-running job of
   the language workflows sets `timeout-minutes`, the way `test-workflow-composition.sh` asserts the
   workflows' shape.
-- **Status:** Open.
+- **Status:** Fixed. `tests > test:all` sets `timeout-minutes` from the new `test_timeout_minutes` input, 60 by default and forwarded by every workflow composed on `dart.yaml`; `.github/tests/test-dart-pipeline.sh` asserts both. `tests > test:build` stays unbounded until a slow healthy run of it is measured.
 
 ## KI-02 — GitLab CI cannot start CodeQL in the default image
 

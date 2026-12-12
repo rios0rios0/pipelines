@@ -472,7 +472,7 @@ jobs gate on `!failure()` instead of the implicit `success()` so that an upstrea
 design — `delivery-release` on a non-bump commit, every base job on a tag — does not skip them too.
 But a cancelled job is not a failed one, and an `if:` that calls any status function gets no
 implicit `success()`, so `!failure() && (…)` is still true when `cancel-in-progress` supersedes the
-run: the checks are cancelled and delivery starts anyway. medhub-life/backend run 36349435394
+run: the checks are cancelled and delivery starts anyway. example-org/backend run 36349435394
 published an image of a commit whose lint, tests and SAST had all been cancelled, keeping a runner
 slot busy for ~23 minutes. Write `!cancelled() && !failure() && (…)`, with any input guard such as
 `inputs.build_web &&` in front, and give every `||` clause a `!cancelled()` or `success()` of its
@@ -1045,12 +1045,12 @@ Covered by `.github/tests/test-deploy-providers.sh` (345 assertions): the cross-
 before changing how a deployment workflow decides to deploy, or how a tag reaches one.
 
 Every deployment workflow deploys `production` from a tag run, and a tag run starts whenever a tag is
-pushed, by anyone, for any version. A weekly reconciliation job (the `medhub-life` leg of
+pushed, by anyone, for any version. A weekly reconciliation job (the `example-org` leg of
 `rios0rios0/config-automation`'s `Release Reconcile`) re-pushed the tags of bumps that had failed
-their gate and been superseded -- medhub-life/backend `2.1.0`/`2.1.1` after `2.1.2`, frontend `0.4.0`
+their gate and been superseded -- example-org/backend `2.1.0`/`2.1.1` after `2.1.2`, frontend `0.4.0`
 after `0.4.1` -- and every push started a production deploy of a release weeks old. They all failed
 for unrelated reasons; one that had succeeded would have rolled production back with every check
-green (medhub-life/.github-private#920). The job was fixed on its own side; the guard is the second
+green (example-org/.github-private#920). The job was fixed on its own side; the guard is the second
 line of defence, and holds whatever pushes the tag.
 
 `deployment > release-guard` runs `50-deployment/release-guard`, whose script
@@ -1359,7 +1359,7 @@ requires — and two cases keep the upload from weakening a gate:
 
 **An upload never asks to be kept longer than the repository keeps artifacts.** `actions/upload-artifact`
 cuts a `retention-days` above the repository's own retention down to it and adds a warning
-annotation saying so. Every `medhub-life` repository keeps artifacts for 2 days, so the stages'
+annotation saying so. Every `example-org` repository keeps artifacts for 2 days, so the stages'
 plain `10` (and `30` for the coverage reports) put "Retention days cannot be greater than the
 maximum allowed retention set within the repository. Using 2 instead." on every job that uploads,
 on every run. Each `retention-days` is therefore the shorter of the stage's own number and the

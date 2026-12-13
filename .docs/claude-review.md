@@ -221,6 +221,78 @@ what tag mode grants — `git add`, `git commit`, `git rm`, the push wrapper, `R
 and `git log` are absent, so the model reads the pre-fetched `<changed_files>` list and the files
 themselves instead of discovering the gap by denial.
 
+## A run the account had no room for passes
+
+Of the 137 runs of `claude-review / claude-review` that failed in this repository between
+2026-08-27 and 2026-12-12, GitHub still served the logs of 125. **115 of them were a usage
+limit**: 78 *"You've hit your weekly limit"* and 37 *"You've hit your org's monthly spend limit"*,
+on 65 branches between 2026-09-25 and 2026-12-12, every one an HTTP 429. The other 10 were a real
+defect: on 2026-10-20 and 21 the pinned action's CLI, 2.1.250, did not support the model (*"version
+2.1.280 or newer is required"*, HTTP 400), fixed by re-pinning the action. In the other repositories
+that call this workflow, all 75 failures since 2026-11-12 were usage limits too: 49 the monthly
+spend limit, 26 the weekly one.
+
+The action fails on every result marked `is_error` (`base-action/src/run-claude-sdk.ts`). That is
+right for the 10 and wrong for the 115: nothing in a change can make a run succeed once the
+account is spent, so each red check blocked a merge for nothing, mailed the owner, and taught
+readers to ignore the check that caught the 10. So a run that fails for a reason known to say
+nothing about the change now passes its job, with a warning naming the reason, and every other
+failure fails it as before:
+
+| Reason | What the run left | Job |
+|--------|-------------------|-----|
+| `CLAUDE_CODE_OAUTH_TOKEN` empty or not passed | nothing: Claude is not started | passes, with a warning |
+| A usage or rate limit | a last top-level assistant message whose `error` is `rate_limit` | passes, with a warning in the CLI's words (*"You've hit your weekly limit · resets …"*) |
+| No credit left | a last top-level assistant message whose `error` is `billing_error` | passes, with a warning |
+| Any other `error`: `authentication_failed`, `server_error`, `overloaded`, `unknown` (the 10 above), … | | fails |
+| A failure that is not an API error, a run with no result, no execution file | | fails |
+| Any failure, on a runner without `jq` | | fails |
+
+Three pieces do it, in both Claude workflows:
+
+- **`Check the Claude token`**, the first step, skips every step after it when the token is empty.
+  Without it the action posts its tracking comment, then fails in `validateEnvironmentVariables`
+  on the missing credential. The secret is `required: false` for the same reason: GitHub refuses
+  to start a called workflow whose required secret it was not given.
+- **`continue-on-error: true` on the action's step**, and on no other step. Not on the job: a
+  job-level flag concludes the run as passed whatever the job did, the advisory check that
+  `make test ONLY=workflow-composition` (Test 16) exists to forbid.
+- **`Check why Claude failed`**, which runs only when the action's step failed, and is the job's
+  verdict. It reads the action's `execution_file` output. The action writes every message of the
+  session there even when the run fails and sets the output in its `catch` (`src/entrypoints/run.ts`),
+  and the runner evaluates a composite action's outputs once its steps have run, whether one failed
+  or not (`CompositeActionHandler`). The run's last top-level assistant message carries the kind of
+  API error it ended on, the field the Agent SDK types as `SDKAssistantMessageError`; the decision
+  rests on that field alone. Not on `api_error` (`usage_limit_reached`), which the SDK does not
+  declare and which 49 of the 115 runs, written by an older CLI, did not carry at all; and not on
+  the message text, which is written for people.
+
+Why exactly these two kinds, read in the pinned CLI (2.1.299) rather than guessed from their names:
+every HTTP 429 becomes `rate_limit` — the weekly and monthly limits, the subscription's other usage
+limits (`model_requires_usage_credits`), and the API's own rate limits — and `billing_error` is
+*"Credit balance is too low"*, which the CLI itself describes as *"usage limit reached — check
+plan"*. An overloaded API is not on the list because it cannot be told apart: the CLI reports
+repeated 529s as `server_error`, the kind of every other 5xx, and a 5xx that never goes away must
+keep failing where someone sees it. A revoked or expired token (`authentication_failed`) is a fault
+someone has to fix; an empty one is a setting.
+
+The verdict fails closed. A file it cannot read, a kind it does not know, and a CLI that stops
+setting the field all fail the job, as every failure did before. What the run wrote reaches the log
+escaped (`%`, CR and LF become `%25`, `%0D` and `%0A`, cut at 200 characters), so no text in it can
+end the warning's line and start a workflow command of its own. A self-hosted runner needs `jq` on
+`PATH` for it: without one, every failure stays red.
+
+Two things this does not change, both the action's own doing. Its tracking comment still says
+*"Claude encountered an error"*, linking the run, whose warning names the reason. And under
+`use_sticky_comment` the action overwrites the previous review's comment with *"Claude Code is
+working…"* (`create-initial.ts`) before Claude's first request is refused, so on a pull request
+reviewed before, the earlier review survives only in that comment's edit history.
+
+`make test ONLY=claude-known-failures` holds it: the wiring in both workflows, byte-identical
+scripts, and the verdict run against the execution file the 2026-12-12 run wrote
+(`.github/tests/fixtures/claude-usage-limit.json`) and variations of it, one per kind the SDK
+declares.
+
 ## Operational facts worth not relearning
 
 - `--allowedTools` only ever *selects*; in headless CI it is the entire Bash surface. Granting

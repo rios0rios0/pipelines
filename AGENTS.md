@@ -34,6 +34,7 @@ there is no target to add and no list to keep in step.
 | `build-env-vars` | The step that resolves `build_env_vars` in the three Cloudflare deployment workflows (one identical step, what it writes, no Python) |
 | `build-version` | The version build argument (shared helper, GitHub image delivery, Fly.io deploy, Go workflow wiring) and the delivered image's way to the Fly.io deploy |
 | `checkov` | The Checkov IaC scanner tier (verified install, report verdict, advisory default, wiring on every platform) |
+| `claude-known-failures` | What keeps a Claude run that had no room to run from failing its pull request, in both Claude workflows: an empty or missing `CLAUDE_CODE_OAUTH_TOKEN` skips Claude with a warning and nothing runs without it; the action's step alone may fail; the step after it passes the job only when the run ended on `rate_limit` (a usage or rate limit, every HTTP 429) or `billing_error` (no credit), read from the execution file a real weekly-limit run wrote and variations of it, and fails on every other kind the Agent SDK declares, on a run with no result or no execution file, and on a runner without `jq`; what the run wrote reaches the log escaped onto one line; both workflows run byte-identical scripts |
 | `codeql-extraction` | That a CodeQL scan never builds Go inside a `go.work` from outside the source root (the repository's own `go.work` kept, `GOWORK=off` without one, a nested `go.work` it leaves unread named), in `run.sh` and in the composite's step, and fails before the gate when its report says the database holds no line of the language's code -- in `run.sh` also when it says nothing, while the GitHub composite only warns then |
 | `codeql-autobuild-setup` | What a Go scan's build does to the pipelines checkout (KI-03): the autobuilder's bare `make` in a consumer that includes `common.mk` first runs `setup`, which leaves `PIPELINES_HOME` alone because `codeql/run.sh` sets `PIPELINES_SETUP_SKIP` for `database create` alone; outside a scan a bare `make` still fast-forwards it |
 | `codeql-gate` | That CodeQL fails on findings `.codeql-false-positives` does not list, on every platform, and that the GitHub upload cannot fail the job, |
@@ -185,7 +186,12 @@ the reason spelled out there. The `reusable-` prefix marks a definition: every
 caller, this repository's own included, drops it and is named
 `claude-review.yaml` / `claude-mention.yaml`. Consumers pass `CLAUDE_CODE_OAUTH_TOKEN`
 explicitly; `secrets: inherit` fails Semgrep's
-`yaml.github-actions.security.secrets-inherit` rule.
+`yaml.github-actions.security.secrets-inherit` rule. The token is optional: without it, neither
+workflow starts Claude. A run that fails because the account had no room for it -- a usage or rate
+limit (`rate_limit`), no credit (`billing_error`) -- passes its job with a warning, read from the
+action's execution file by a step of its own, and every other failure fails the job; do not
+"simplify" that into a job-level `continue-on-error`, which would pass every failure
+(`make test ONLY=claude-known-failures`; `.docs/claude-review.md` has the evidence).
 
 ### Supply-Chain Pinning
 

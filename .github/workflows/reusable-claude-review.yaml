@@ -21,8 +21,10 @@ on:
           both. An empty string reviews them like any other pull request.
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
-        required: true
-        description: 'OAuth token used by the Claude Code action'
+        required: false
+        description: |
+          OAuth token used by the Claude Code action. When it is empty or not passed, Claude is
+          not started and the job passes with a warning saying so.
 
 # ONE review job covering three dimensions -- correctness, security, and software design --
 # in one prompt, posting ONE comment per pull request that later runs update in place. The
@@ -63,7 +65,9 @@ on:
 # dependencies from the npm registry; and the checkout needs `git`. So: `bash`, `git` and
 # `unzip` on `PATH`, a writable `$HOME`, and egress to `github.com`, `registry.npmjs.org`,
 # `api.github.com` and `api.anthropic.com`. A missing one does not fail at job selection --
-# it fails minutes in, inside the action, with an error that never names the runner.
+# it fails minutes in, inside the action, with an error that never names the runner. `jq` is
+# needed only after a failed run, by the step that reads why it failed: without it, every
+# failure stays red, whatever its reason.
 jobs:
   claude-review:
     # A pull request opened by automation is not reviewed, because there is nothing here
@@ -107,13 +111,44 @@ jobs:
       issues: 'write'
       id-token: 'write'
     steps:
+      # A run that fails because Claude had no room to run -- no token, a usage or rate limit,
+      # no credit left -- passes this job with a warning naming the reason, and every other
+      # failure fails it as before. Such a run says nothing about the change, while a red check
+      # here blocks the merge and mails whoever pushed. Three pieces make that true, and
+      # `make test ONLY=claude-known-failures` holds them in both Claude workflows:
+      #   1. this step, which skips every step after it when the token is empty -- the action
+      #      would otherwise post a tracking comment first and then fail on the missing
+      #      credential;
+      #   2. `continue-on-error` on the action's step, the only step here allowed to fail;
+      #   3. the step after it, which runs only when the action failed and decides the job from
+      #      the kind of API error the run ended on.
+      # `.docs/claude-review.md` ("A run the account had no room for passes") has the runs that
+      # showed why, and what stays red.
+      - name: 'Check the Claude token'
+        id: 'token'
+        shell: 'bash'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo 'present=true' >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo 'present=false' >> "${GITHUB_OUTPUT}"
+          echo '::warning title=Claude did not run::CLAUDE_CODE_OAUTH_TOKEN is empty, so Claude was not started and this job passes. The caller passes no token, or the secret is not set where this repository can read it; set it to turn Claude on.'
+
       - name: 'Checkout repository'
+        if: steps.token.outputs.present == 'true'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
         with:
           fetch-depth: 1
 
       - name: 'Run Claude Code Review'
         id: 'claude-review'
+        if: steps.token.outputs.present == 'true'
+        # The next step decides whether a failure here fails the job.
+        continue-on-error: true
         # The provisioning list in the comment above `jobs:` (and README.md's "Claude Review
         # and Claude Mention" section) describes THIS pin's install chain. `dependency-updates.yaml`
         # exists to make this SHA move; re-read both when it does.
@@ -279,3 +314,51 @@ jobs:
           # `model: options.model || modelFromClaudeArgs`, so this wins and the allowlist
           # stays purely about tools. Without it the CLI default resolves to Sonnet in CI.
           ANTHROPIC_MODEL: 'claude-opus-5-5'
+
+      # The verdict on a failed run. The action writes every message of the session to its
+      # `execution_file` output even when it fails, and the run's last top-level assistant
+      # message carries the kind of API error it ended on (`SDKAssistantMessageError` in the
+      # Agent SDK). Two kinds mean the account is spent rather than anything broken: `rate_limit`,
+      # every HTTP 429, the subscription's usage limits among them, and `billing_error`, "Credit
+      # balance is too low". Anything else -- another kind, no execution file, a run that did not
+      # end on an API error, a runner without `jq` -- fails the job. No `continue-on-error` here:
+      # this step IS the job's verdict. What the run wrote reaches the log escaped, so none of it
+      # can start a workflow command of its own.
+      - name: 'Check why Claude failed'
+        if: steps.claude-review.outcome == 'failure'
+        shell: 'bash'
+        env:
+          EXECUTION_FILE: ${{ steps.claude-review.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          refuse() {
+            printf '::error title=Claude failed::%s. Only a usage limit or a lack of credit lets a failed run pass, so this job fails; the log of the step before this one says why.\n' "$1"
+            exit 1
+          }
+          command -v jq > /dev/null 2>&1 || refuse 'Reading why Claude failed needs jq on the runner'
+          if [ -z "${EXECUTION_FILE:-}" ] || [ ! -f "${EXECUTION_FILE}" ]; then
+            refuse 'The action stopped before Claude ran, and wrote no execution file'
+          fi
+          # The kind of API error the run ended on, or why there is none.
+          kind="$(jq -r '
+            def last_of(match): [.[] | select(match)] | last;
+            if type != "array" then "unreadable" else
+              last_of(.type? == "result") as $result
+              | if $result == null then "no_result"
+                elif $result.is_error != true then "not_an_api_error"
+                else (last_of(.type? == "assistant" and .parent_tool_use_id == null) | .error)
+                  // "not_an_api_error" | tostring
+                end
+            end' "${EXECUTION_FILE}" 2> /dev/null)" || kind='unreadable'
+          case "${kind}" in '' | *[!a-z_]*) kind='unrecognised' ;; esac
+          case "${kind}" in
+            rate_limit) reason='The Claude account reached a usage or rate limit' ;;
+            billing_error) reason='The Claude account has no credit left' ;;
+            *) refuse "Claude stopped on ${kind}" ;;
+          esac
+          # The CLI's own words, such as "You've hit your weekly limit · resets ...".
+          detail="$(jq -r '[.[] | select(.type? == "result")] | last | .result
+            | if type == "string" then .[0:200] else "" end
+            | split("%") | join("%25") | split("\r") | join("%0D") | split("\n") | join("%0A")' "${EXECUTION_FILE}")"
+          printf '::warning title=Claude did not finish::%s%s. That is a state of the account, not of the change, so this job passes; re-run it once the account can run Claude again.\n' \
+            "${reason}" "${detail:+ (${detail})}"

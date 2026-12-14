@@ -64,7 +64,7 @@ stages:
             # instead of failing the job.
             retryCountOnTaskFailure: 3
             inputs:
-              version: '1.27.4'
+              version: '1.27.5'
 
           - script: $(Scripts.Directory)/global/scripts/languages/terraform/order-check/run.sh
             displayName: 'Check file ordering (deps/variables/providers/outputs)'

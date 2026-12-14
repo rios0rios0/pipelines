@@ -39,7 +39,7 @@ jobs:
         displayName: 'Use Go (the test-pyramid checker is a Go helper)'
         retryCountOnTaskFailure: 3
         inputs:
-          version: '1.27.4'
+          version: '1.27.5'
 
       - script: $(Scripts.Directory)/global/scripts/tools/test-pyramid/run.sh
         displayName: 'Check the test pyramid'

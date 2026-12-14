@@ -118,7 +118,7 @@ stages:
             # instead of failing the job.
             retryCountOnTaskFailure: 3
             inputs:
-              version: '1.27.4'
+              version: '1.27.5'
 
           # Delegate to the shared unified runner so `make test` and the CI
           # flow exercise identical logic: run terra-test, run terratest if
@@ -295,7 +295,7 @@ stages:
             # instead of failing the job.
             retryCountOnTaskFailure: 3
             inputs:
-              version: '1.27.4'
+              version: '1.27.5'
 
           - script: $(Scripts.Directory)/global/scripts/languages/terraform/structural/run.sh
             displayName: 'Run repo-convention structural tests'

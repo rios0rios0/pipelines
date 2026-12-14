@@ -12,12 +12,12 @@
 # The folder name IS the published tag, codename included: `detect-changed-folders.sh`
 # splits it into the image name and the tag for the container delivery of
 # .github/workflows/default.yaml.
-FROM python:3.15-slim-trixie@sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381
+FROM python:3.15-slim-trixie@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 # Pinned and binary-only, matching global/scripts/shared/pinned-versions.sh.
 # An unversioned install bakes whatever PyPI served on build day into the
 # image, and an sdist runs its `setup.py` during the build. `--no-cache-dir`
 # keeps pip's wheel cache out of the layer (hadolint DL3042).
-RUN pip install --no-cache-dir --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.0.0"
+RUN pip install --no-cache-dir --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.1.0"
 RUN groupadd --system -g 1001 app_user \
   && useradd --system --create-home -g 1001 --no-user-group -u 1001 app_user

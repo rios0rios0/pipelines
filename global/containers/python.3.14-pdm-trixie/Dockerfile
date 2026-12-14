@@ -17,11 +17,11 @@
 # needs them. A project that compiles a C extension with no wheel, or renders with
 # Pango, extends this image with what it needs. The unprivileged user is the 3.13
 # image's `app_user`, which images built on this one switch to.
-FROM python:3.14-slim-trixie@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58
+FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 
 # Pinned and binary-only, matching global/scripts/shared/pinned-versions.sh.
 # An unversioned install bakes whatever PyPI served on build day into the
 # image, and an sdist runs its `setup.py` during the build.
-RUN pip install --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.0.0"
+RUN pip install --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.1.0"
 RUN groupadd --system -g 1001 app_user \
   && useradd --system --create-home -g 1001 --no-user-group -u 1001 app_user

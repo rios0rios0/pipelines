@@ -246,7 +246,7 @@ CHECKOV_SHA256="8d3f647d24efd27552aed22084067afef080e767be91dc7c4c24d5f77fb021cc
 # named after it, so moving to a new line renames that image too.
 # upstream: go-toolchain golang.org/toolchain track=1.27
 # osv: Go stdlib toolchain
-GO_PINNED_VERSION="1.27.4"
+GO_PINNED_VERSION="1.27.5"
 
 # upstream: github-release golangci/golangci-lint
 # osv: Go github.com/golangci/golangci-lint/v2
@@ -326,12 +326,12 @@ TFLINT_SHA256_ARM64="1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c468600
 # upstream: github-release gruntwork-io/terragrunt
 # osv: Go github.com/gruntwork-io/terragrunt
 # checksums: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/SHA256SUMS
-TERRAGRUNT_PINNED_VERSION="1.2.3"
+TERRAGRUNT_PINNED_VERSION="1.2.4"
 TERRAGRUNT_VERSION="${TERRAGRUNT_VERSION:-${TERRAGRUNT_PINNED_VERSION}}"
 # asset: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/terragrunt_linux_amd64
-TERRAGRUNT_SHA256_AMD64="f55f5943f7a5976b1a3675bbbe540cf81bbba3e415c18e980203f0fd664dae6b"
+TERRAGRUNT_SHA256_AMD64="333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7"
 # asset: https://github.com/gruntwork-io/terragrunt/releases/download/v{version}/terragrunt_linux_arm64
-TERRAGRUNT_SHA256_ARM64="ac27de1383e298a91a4268b5f300852a9ef96bf2b07b4603b5784fd790b9dc05"
+TERRAGRUNT_SHA256_ARM64="4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a43567d5539"
 
 # `rios0rios0/terra` is first-party, which changes nothing about the download:
 # the templates fetched `install.sh` from the `main` BRANCH and piped it into a
@@ -411,12 +411,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.25"
+FLYCTL_PINNED_VERSION="0.5.27"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="33b4124b1bf092aed7e1e58bd7d32b77a66119ccb25db297c1da7fd6f83ff960"
+FLYCTL_SHA256_X86_64="62dd00a7672342d264cf60cedd6fd1082497cf9ba4164d01964308121674e1d5"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="6ed8345cdd1b24763efeea73e5cc1fba1bfb7301fa9c7d750255445f3c74f134"
+FLYCTL_SHA256_ARM64="ede85c31fbc139eebec3a004270a622a793779eae3da98d3f389408d06de1e03"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -476,7 +476,7 @@ YQ_SHA256_DARWIN_ARM64="a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080
 # upstream: npm wrangler
 WRANGLER_CLI_SPEC="${WRANGLER_CLI_SPEC:-wrangler@4}"
 # upstream: npm vercel
-VERCEL_CLI_SPEC="${VERCEL_CLI_SPEC:-vercel@68}"
+VERCEL_CLI_SPEC="${VERCEL_CLI_SPEC:-vercel@69}"
 # upstream: npm netlify-cli
 NETLIFY_CLI_SPEC="${NETLIFY_CLI_SPEC:-netlify-cli@27}"
 
@@ -596,7 +596,7 @@ UNEARTH_SPEC="${UNEARTH_SPEC:-unearth==0.19.0}"
 # installed beside PDM in the same `pip install`. Drop this pin when PDM moves to
 # 2.29.6 or later (which requires `hishel>=2.0`, past the cooldown on 2026-11-12).
 # upstream: pypi hishel
-HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.0.0}"
+HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.1.0}"
 # upstream: pypi vulture
 VULTURE_SPEC="${VULTURE_SPEC:-vulture==2.16}"
 # upstream: pypi semgrep
@@ -606,4 +606,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.50.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.53.0}"

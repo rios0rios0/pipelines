@@ -1,5 +1,5 @@
 .framework:
-  image: 'mcr.microsoft.com/dotnet/framework/sdk:4.8@sha256:45f3d79210d41db36aaada1261204c8a20f65e809927670405b6183f69b76394' # GitLab Runner SaaS doesn't support Windows containers yet
+  image: 'mcr.microsoft.com/dotnet/framework/sdk:4.8@sha256:d9e0be2d914f89fee8622ebfa407e2710cd1b9e31e01d00da13e529effd5b4d7' # GitLab Runner SaaS doesn't support Windows containers yet
   cache: # relative to the project directory ($CI_PROJECT_DIR)
     key: "$CI_JOB_NAME_SLUG"
     paths:

@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'fixed known vulnerabilities in pinned dependencies by bumping `GO` to `1.27.5` (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052)'
+time: '2026-12-13T03:39:14.000000000Z'

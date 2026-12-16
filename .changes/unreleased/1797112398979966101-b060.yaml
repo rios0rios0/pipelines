@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed the Claude review and the `@claude` responder failing their pull request when Claude could not run for a reason that says nothing about the change: a run that ends on a usage or rate limit of the Claude account (every HTTP `429`, such as the weekly limit or the organization''s monthly spend limit) or on a lack of credit now passes its job with a warning naming the reason, read from the action''s execution file, and an empty or missing `CLAUDE_CODE_OAUTH_TOKEN`, now optional, skips Claude with a warning; every other failure still fails the job'
-time: '2026-12-12T21:53:18.979818281Z'

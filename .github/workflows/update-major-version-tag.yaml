@@ -1,9 +1,15 @@
 name: 'Update Major Version Tag'
 
 on:
-  release:
-    types:
-      - 'published'
+  # The `release` trigger is switched off, not removed. It fired only in this repository, on a
+  # release that a person or a token other than the job's own published (a release the job's
+  # `GITHUB_TOKEN` publishes starts no workflow), and moved this repository's floating `vN` tag,
+  # which `default.yaml` no longer moves (`update_major_tag: false`) so that its releases can be
+  # made immutable. Uncomment the three lines below, and set that input back to `true`, to turn
+  # it back on. `workflow_call` and `workflow_dispatch` are unchanged.
+  # release:
+  #   types:
+  #     - 'published'
   workflow_call:
     inputs:
       tag_name:

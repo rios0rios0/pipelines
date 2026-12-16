@@ -1,0 +1,638 @@
+#!/usr/bin/env bash
+# Regression test for the draft-first Go binary release, its build provenance attestation, and the
+# refusal to cut an immutable release again:
+#
+#   global/scripts/shared/release-state.sh       reads the tag's published release; an immutable
+#                                                one fails the job with the one fix that exists
+#   global/scripts/shared/attestation-gate.sh    decides whether the job can attest, and says why
+#                                                not in a notice
+#   global/scripts/shared/release-publish.sh     publishes the tag's draft once it is complete
+#   global/scripts/languages/golang/goreleaser/draft-config.sh         GoReleaser's draft config
+#   global/scripts/languages/golang/goreleaser/attestation-subjects.sh the checksums to attest
+#
+# and their wiring in the release action, the Go binary action and `go-binary.yaml`.
+#
+# GitHub's immutable releases lock a release the moment it is published, assets included. The
+# Go binary delivery used to publish first and upload afterwards, which that lock refuses, so it
+# now creates a draft, uploads into it, attests the archives, and publishes last. Three classes of
+# assertion pin that:
+#
+#   1. FUNCTIONAL -- each script runs against a stub `curl` on PATH that answers a scripted
+#      sequence of statuses and bodies and records every request, so what is asserted is what the
+#      API is told and what the step decides from what it is answered: which release is
+#      published, which answers mean "immutable", "cannot attest", "already published".
+#
+#   2. SECURITY -- the token never reaches curl's argv (it travels in a config on stdin), and
+#      every request is pinned to HTTPS.
+#
+#   3. STRUCTURAL -- the actions run the steps in the one order that works (read the release,
+#      upload, attest, publish), the attestation is never `continue-on-error`, the shared
+#      workflows never ask for `id-token` or `attestations` themselves (a called workflow that
+#      asks for a permission its caller did not grant fails the whole run at startup), and only
+#      `go-binary.yaml` asks the release step for a draft.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+STATE="$REPO_ROOT/global/scripts/shared/release-state.sh"
+PUBLISH="$REPO_ROOT/global/scripts/shared/release-publish.sh"
+GATE="$REPO_ROOT/global/scripts/shared/attestation-gate.sh"
+DRAFT_CONFIG="$REPO_ROOT/global/scripts/languages/golang/goreleaser/draft-config.sh"
+SUBJECTS="$REPO_ROOT/global/scripts/languages/golang/goreleaser/attestation-subjects.sh"
+TEMPLATE="$REPO_ROOT/global/scripts/languages/golang/goreleaser/.goreleaser.yaml"
+RELEASE_ACTION="$REPO_ROOT/github/global/stages/40-delivery/release/action.yaml"
+BINARY_ACTION="$REPO_ROOT/github/golang/stages/40-delivery/binary/action.yaml"
+WORKFLOWS="$REPO_ROOT/.github/workflows"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[0;33m'
+NC='\033[0m'
+
+TESTS_PASSED=0
+TESTS_FAILED=0
+
+assert_true() {
+  local description="$1" condition="$2"
+  if eval "$condition"; then
+    echo -e "${GREEN}  PASS: $description${NC}"
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+  else
+    echo -e "${RED}  FAIL: $description${NC}"
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+  fi
+}
+
+assert_equals() {
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    echo -e "${GREEN}  PASS: $description${NC}"
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+  else
+    echo -e "${RED}  FAIL: $description (expected='$expected', actual='$actual')${NC}"
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+  fi
+}
+
+WORK="$(mktemp -d)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+# ---------------------------------------------------------------------------------------------
+# The stub. `curl` on PATH ahead of the real one: each request takes the next line of the
+# answers file, `<status> <body file>` (`-` for no body); writes the body where `--output` says,
+# prints the status as `--write-out '%{http_code}'` would, and exits 7 with a `000` for a
+# scripted transport failure. It records argv, the config it read on stdin, and one
+# `<method> <url> <data>` line per request, so a test can count requests as well as read them.
+# ---------------------------------------------------------------------------------------------
+STUB_BIN="$WORK/bin"
+mkdir -p "$STUB_BIN" "$WORK/bodies"
+cat > "$STUB_BIN/curl" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$STUB_LOG.argv"
+config='' url='' data='' method='GET' output='' prev=''
+for arg in "$@"; do
+  case "$prev" in
+    --config) [[ "$arg" == '-' ]] && config="$(cat)" ;;
+    --data) data="$arg" ;;
+    --request) method="$arg" ;;
+    --output) output="$arg" ;;
+  esac
+  case "$arg" in
+    http://*|https://*) url="$arg" ;;
+  esac
+  prev="$arg"
+done
+printf '%s\n' "$config" >> "$STUB_LOG.config"
+printf '%s %s %s\n' "$method" "$url" "$data" >> "$STUB_LOG.calls"
+answer="$(head -n 1 "$STUB_LOG.answers")"
+tail -n +2 "$STUB_LOG.answers" > "$STUB_LOG.answers.next"
+mv "$STUB_LOG.answers.next" "$STUB_LOG.answers"
+if [[ -z "$answer" ]]; then
+  echo 'stub curl: no answer scripted for this request' >&2
+  printf '000'
+  exit 7
+fi
+status="${answer%% *}"
+body="${answer#* }"
+if [[ "$status" == '000' ]]; then
+  echo 'curl: (7) Failed to connect to api.example.test port 443' >&2
+  printf '000'
+  exit 7
+fi
+if [[ -n "$output" && "$body" != '-' ]]; then
+  cat "$body" > "$output"
+fi
+printf '%s' "$status"
+STUB
+chmod +x "$STUB_BIN/curl"
+
+# answers '<status> <body>' ... -- what the stub answers, one line per request, in order.
+answers() {
+  STUB_LOG="$WORK/stub-$RANDOM$RANDOM"
+  : > "$STUB_LOG.answers"
+  local line
+  for line in "$@"; do
+    printf '%s\n' "$line" >> "$STUB_LOG.answers"
+  done
+  : > "$STUB_LOG.calls"
+  : > "$STUB_LOG.argv"
+  : > "$STUB_LOG.config"
+}
+
+# body <name> <json> -- a response body file, by name.
+body() {
+  printf '%s\n' "$2" > "$WORK/bodies/$1"
+  printf '%s' "$WORK/bodies/$1"
+}
+
+# run_script <script> [NAME=value ...] -- runs a script under the stub in a scrubbed environment
+# (a CI host has GITHUB_* set, and those are what the scripts read) that any argument may
+# override. Leaves the exit code in RUN_EXIT, the combined output in $STUB_LOG.out, the requests
+# in $STUB_LOG.calls and what the step wrote for later steps in $WORK/github-output.
+run_script() {
+  local script="$1"
+  shift
+  : > "$WORK/github-output"
+  set +e
+  env -i PATH="$STUB_BIN:$PATH" HOME="$WORK" ${LD_PRELOAD:+LD_PRELOAD="$LD_PRELOAD"} \
+    GH_TOKEN='sentinel-token-7c2e' \
+    GITHUB_REPOSITORY='acme/widgets' \
+    GITHUB_API_URL='https://api.example.test' \
+    GITHUB_API_RETRY_DELAY='0' \
+    GITHUB_OUTPUT="$WORK/github-output" \
+    RUNNER_TEMP="$WORK/runner-temp" \
+    SCRIPTS_DIR="$REPO_ROOT" \
+    STUB_LOG="$STUB_LOG" \
+    "$@" \
+    sh "$script" > "$STUB_LOG.out" 2>&1
+  RUN_EXIT=$?
+  set -e
+}
+
+calls() { wc -l < "$STUB_LOG.calls" | tr -d ' '; }
+call() { sed -n "${1}p" "$STUB_LOG.calls"; }
+said() { grep -q -- "$1" "$STUB_LOG.out"; }
+wrote() { grep -qx -- "$1" "$WORK/github-output"; }
+
+mkdir -p "$WORK/runner-temp"
+
+RELEASE_IMMUTABLE="$(body release-immutable '{"id":7,"tag_name":"1.2.3","draft":false,"immutable":true,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3"}')"
+RELEASE_MUTABLE="$(body release-mutable '{"id":7,"tag_name":"1.2.3","draft":false,"immutable":false,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3"}')"
+RELEASE_NO_FIELD="$(body release-no-field '{"id":7,"tag_name":"1.2.3","draft":false,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3"}')"
+NOT_FOUND="$(body not-found '{"message":"Not Found","status":"404"}')"
+NOT_A_RELEASE="$(body not-a-release '[]')"
+
+echo "=== Release state: what the tag's release is, and an immutable one refused ==="
+
+answers "404 $NOT_FOUND"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "a tag with no published release exits 0" '0' "$RUN_EXIT"
+assert_true "...and reports state=none, immutable=false" "wrote 'state=none' && wrote 'immutable=false'"
+assert_equals "...after exactly one request" '1' "$(calls)"
+assert_equals "...for the tag's release, at the API the runner names" \
+  'GET https://api.example.test/repos/acme/widgets/releases/tags/1.2.3 ' "$(call 1)"
+assert_true "the token travels in the config on stdin" "grep -q 'Authorization: Bearer sentinel-token-7c2e' '$STUB_LOG.config'"
+assert_true "the token never reaches argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
+assert_true "the token is not echoed in the output" "! said 'sentinel-token-7c2e'"
+assert_true "the transport is pinned to HTTPS, redirects included: the token is on the request" \
+  "grep -q -- '--proto =https --proto-redir =https' '$STUB_LOG.argv'"
+
+answers "200 $RELEASE_IMMUTABLE"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "an immutable release fails the step" '1' "$RUN_EXIT"
+assert_true "...as an error annotation" "said '::error::'"
+assert_true "...saying it is immutable because immutable releases are enabled on this repository" \
+  "said \"release '1.2.3' is immutable because immutable releases are enabled on acme/widgets\""
+assert_true "...saying its tag and assets can no longer change" "said 'its tag and its assets can no longer change'"
+assert_true "...saying the fix is to release a new version" "said 'The fix is to release a new version'"
+assert_true "...never advising to delete the tag and re-run" "! said 'delete the tag (and its release'"
+assert_true "...and reports state=published, immutable=true" "wrote 'state=published' && wrote 'immutable=true'"
+
+answers "200 $RELEASE_MUTABLE"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "a published release that is not immutable exits 0: today's flow, unchanged" '0' "$RUN_EXIT"
+assert_true "...and reports state=published, immutable=false" "wrote 'state=published' && wrote 'immutable=false'"
+
+answers "200 $RELEASE_NO_FIELD"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "a release object without the field (a server with no immutable releases) is mutable" '0' "$RUN_EXIT"
+
+answers "200 $NOT_A_RELEASE"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "an answer that is not a release fails the step: immutability is unknown" '1' "$RUN_EXIT"
+
+answers "500 -" "000 -" "404 $NOT_FOUND"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "a 5xx, then a transport failure, then a 404 is a tag with no release" '0' "$RUN_EXIT"
+assert_equals "...after three requests" '3' "$(calls)"
+
+answers "502 -" "503 -" "504 -"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "three 5xx in a row fail the step" '1' "$RUN_EXIT"
+assert_equals "...after exactly GITHUB_API_ATTEMPTS requests" '3' "$(calls)"
+
+answers "403 -"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "403 fails the step" '1' "$RUN_EXIT"
+assert_true "...naming the permission" "said 'contents: read'"
+assert_equals "...and is not retried" '1' "$(calls)"
+
+answers "301 -"
+run_script "$STATE" RELEASE_TAG='1.2.3'
+assert_equals "a redirect fails the step rather than being followed" '1' "$RUN_EXIT"
+assert_true "...naming the rename that causes it" "said 'RENAMED'"
+
+answers "404 $NOT_FOUND"
+run_script "$STATE" RELEASE_TAG='app/1.2.3'
+assert_equals "a prefixed tag holding a slash is one path segment" \
+  'GET https://api.example.test/repos/acme/widgets/releases/tags/app%2F1.2.3 ' "$(call 1)"
+
+answers "404 $NOT_FOUND"
+run_script "$STATE" RELEASE_TAG=''
+assert_true "an empty tag is refused before any request" "[[ $RUN_EXIT -ne 0 ]] && [[ $(calls) -eq 0 ]]"
+run_script "$STATE" RELEASE_TAG='1.2.3' GH_TOKEN=''
+assert_true "a missing token is refused before any request" "[[ $RUN_EXIT -ne 0 ]] && [[ $(calls) -eq 0 ]]"
+
+# A runner without jq: the common path (no release yet) never needs it, and the path that does
+# fails by name rather than reading an immutable release as an open one.
+NOJQ_BIN="$WORK/nojq-bin"
+mkdir -p "$NOJQ_BIN"
+for tool in bash sh sed mktemp rm cat head tail tr sleep dirname realpath grep cut wc mv env; do
+  if path="$(command -v "$tool")"; then
+    ln -sf "$path" "$NOJQ_BIN/$tool"
+  fi
+done
+answers "404 $NOT_FOUND"
+run_script "$STATE" RELEASE_TAG='1.2.3' PATH="$STUB_BIN:$NOJQ_BIN"
+assert_equals "without jq, a tag with no release still exits 0" '0' "$RUN_EXIT"
+answers "200 $RELEASE_MUTABLE"
+run_script "$STATE" RELEASE_TAG='1.2.3' PATH="$STUB_BIN:$NOJQ_BIN"
+assert_equals "without jq, an existing release fails the step" '1' "$RUN_EXIT"
+assert_true "...naming jq" "said \"'jq' is required\""
+
+echo ""
+echo "=== Release publish: the draft, published last ==="
+
+LIST_ONE_DRAFT="$(body list-one-draft '[{"id":11,"tag_name":"1.2.3","name":"1.2.3","draft":true,"assets":[{},{},{},{},{},{},{}]},{"id":10,"tag_name":"1.2.2","name":"1.2.2","draft":false,"assets":[{}]}]')"
+LIST_TWO_DRAFTS="$(body list-two-drafts '[{"id":12,"tag_name":"1.2.3","name":"1.2.3","draft":true,"assets":[]},{"id":11,"tag_name":"1.2.3","name":"1.2.3","draft":true,"assets":[{},{}]}]')"
+LIST_OTHER_DRAFT="$(body list-other-draft '[{"id":13,"tag_name":"1.2.4","name":"1.2.4","draft":true,"assets":[]},{"id":10,"tag_name":"1.2.2","name":"1.2.2","draft":false,"assets":[{}]}]')"
+PUBLISHED="$(body published '{"id":11,"tag_name":"1.2.3","draft":false,"immutable":false,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3"}')"
+PUBLISHED_IMMUTABLE="$(body published-immutable '{"id":11,"tag_name":"1.2.3","draft":false,"immutable":true,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3"}')"
+STILL_DRAFT="$(body still-draft '{"id":11,"tag_name":"1.2.3","draft":true,"immutable":false}')"
+UNPROCESSABLE="$(body unprocessable '{"message":"Validation Failed"}')"
+
+answers "200 $LIST_ONE_DRAFT" "200 $PUBLISHED"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "the tag's one draft is published" '0' "$RUN_EXIT"
+assert_equals "...after listing the releases" \
+  'GET https://api.example.test/repos/acme/widgets/releases?per_page=100&page=1 ' "$(call 1)"
+assert_equals "...by setting draft=false on that release, and nothing else" \
+  'PATCH https://api.example.test/repos/acme/widgets/releases/11 {"draft":false}' "$(call 2)"
+assert_true "...saying how many assets it published with" "said \"Published release '1.2.3' with 7 assets\""
+assert_true "...and reports its URL and that it is not immutable" \
+  "wrote 'url=https://github.example.test/acme/widgets/releases/tag/1.2.3' && wrote 'immutable=false'"
+assert_true "the token never reaches argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
+
+answers "200 $LIST_ONE_DRAFT" "200 $PUBLISHED_IMMUTABLE"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "a release that is immutable once published is a success" '0' "$RUN_EXIT"
+assert_true "...reported as immutable, with the command that verifies it" \
+  "wrote 'immutable=true' && said 'gh release verify 1.2.3 --repo acme/widgets'"
+
+answers "200 $LIST_OTHER_DRAFT" "200 $PUBLISHED"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "no draft, and the release already published (a re-run), exits 0" '0' "$RUN_EXIT"
+assert_true "...saying so" "said 'already published'"
+assert_equals "...and publishes nothing" '0' "$(grep -c '^PATCH ' "$STUB_LOG.calls" || true)"
+
+answers "200 $LIST_OTHER_DRAFT" "404 $NOT_FOUND"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "no draft and no release fails the step: publishing nothing is no success" '1' "$RUN_EXIT"
+assert_true "...and a draft of another tag is never taken for it" "! grep -q '/releases/13' '$STUB_LOG.calls'"
+
+answers "200 $LIST_TWO_DRAFTS"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "two drafts of the tag fail the step: which one is never guessed" '1' "$RUN_EXIT"
+assert_true "...listing both" "said '12' && said '11'"
+assert_equals "...and publishing neither" '0' "$(grep -c '^PATCH ' "$STUB_LOG.calls" || true)"
+
+answers "200 $LIST_ONE_DRAFT" "422 $UNPROCESSABLE"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "a refused publication fails the step" '1' "$RUN_EXIT"
+assert_true "...saying the draft and its assets are left as they are" "said 'are left as they are'"
+
+answers "200 $LIST_ONE_DRAFT" "200 $STILL_DRAFT"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "a 200 that returns a release still drafted fails the step" '1' "$RUN_EXIT"
+
+# A repository with more than a page of releases: the draft is on page 2.
+jq -n '[range(100) | {id: (1000 + .), tag_name: "0.0.\(.)", name: "0.0.\(.)", draft: false, assets: []}]' > "$WORK/bodies/page-full"
+answers "200 $WORK/bodies/page-full" "200 $LIST_ONE_DRAFT" "200 $PUBLISHED"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "a draft on the second page of releases is found" '0' "$RUN_EXIT"
+assert_equals "...on page 2" 'GET https://api.example.test/repos/acme/widgets/releases?per_page=100&page=2 ' "$(call 2)"
+
+answers "500 -" "500 -" "500 -"
+run_script "$PUBLISH" RELEASE_TAG='1.2.3'
+assert_equals "releases that cannot be listed fail the step" '1' "$RUN_EXIT"
+
+echo ""
+echo "=== Attestation gate: whether this job can attest, and why not ==="
+
+PROBE_FORBIDDEN="$(body probe-forbidden '{"message":"Resource not accessible by integration","status":"403"}')"
+PROBE_INVALID="$(body probe-invalid '{"message":"Invalid request.","status":"422"}')"
+REPOSITORY_PUBLIC="$(body repository-public '{"full_name":"acme/widgets","private":false,"visibility":"public"}')"
+REPOSITORY_PRIVATE="$(body repository-private '{"full_name":"acme/widgets","private":true,"visibility":"private"}')"
+OIDC='https://token.actions.example.test/id?api-version=2.0'
+
+answers
+run_script "$GATE" REPOSITORY_VISIBILITY='private' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_equals "a private repository does not attest" '0' "$RUN_EXIT"
+assert_true "...decided as attest=false" "wrote 'attest=false'"
+assert_true "...in a notice naming the reason" "said '::notice::' && said 'is private' && said 'GitHub Enterprise Cloud'"
+assert_equals "...without a request" '0' "$(calls)"
+
+answers
+run_script "$GATE" REPOSITORY_VISIBILITY='internal' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "an internal repository does not attest" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=false'"
+
+answers
+run_script "$GATE" REPOSITORY_VISIBILITY='public'
+assert_equals "a job without an OIDC token does not attest, and does not fail" '0' "$RUN_EXIT"
+assert_true "...decided as attest=false" "wrote 'attest=false'"
+assert_true "...in a notice naming both grants a caller adds" \
+  "said '::notice::' && said \"'id-token: write'\" && said \"'attestations: write'\""
+assert_equals "...without a request" '0' "$(calls)"
+
+answers "403 $PROBE_FORBIDDEN"
+run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_equals "an OIDC token without leave to store attestations does not attest, and does not fail" '0' "$RUN_EXIT"
+assert_true "...decided as attest=false" "wrote 'attest=false'"
+assert_true "...in a notice naming the HTTP 403" "said '::notice::' && said 'HTTP 403'"
+assert_equals "...asked with an empty body the API cannot store" \
+  'POST https://api.example.test/repos/acme/widgets/attestations {}' "$(call 1)"
+assert_true "...the token kept off argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
+
+answers "422 $PROBE_INVALID"
+run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "a public repository whose job holds both grants attests" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true'"
+
+answers "400 -"
+run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "a 400 to the probe is leave too: the body was refused, not the token" "wrote 'attest=true'"
+
+answers "500 -" "500 -" "500 -"
+run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "a probe that says neither yes nor no attests, so a failure is the attestation step's" \
+  "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true' && said 'neither yes nor no'"
+
+answers "200 $REPOSITORY_PUBLIC" "422 $PROBE_INVALID"
+run_script "$GATE" REPOSITORY_VISIBILITY='' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "a visibility missing from the event is read from the API" \
+  "wrote 'attest=true' && [[ \"\$(call 1)\" == 'GET https://api.example.test/repos/acme/widgets ' ]]"
+
+answers "200 $REPOSITORY_PRIVATE"
+run_script "$GATE" REPOSITORY_VISIBILITY='' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "...and a private one read there does not attest" "wrote 'attest=false'"
+
+answers "404 $NOT_FOUND" "422 $PROBE_INVALID"
+run_script "$GATE" REPOSITORY_VISIBILITY='' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+assert_true "a visibility that cannot be read attests: skipping would ship a release without one" \
+  "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true'"
+
+echo ""
+echo "=== Attestation subjects: GoReleaser's checksums file ==="
+
+SUBJECTS_DIR="$WORK/subjects"
+mkdir -p "$SUBJECTS_DIR/dist"
+printf '%s  %s\n' \
+  "$(printf 'a%.0s' $(seq 64))" 'tool-1.2.3-linux-amd64.tar.gz' \
+  "$(printf 'b%.0s' $(seq 64))" 'tool-1.2.3-windows-amd64.zip' > "$SUBJECTS_DIR/dist/checksums.txt"
+# The second file deliberately lacks its final newline: joined naively, its line would run into
+# the next file's first line.
+printf '%s  %s' "$(printf 'c%.0s' $(seq 64))" 'tool_1.2.3_manifest.json' > "$SUBJECTS_DIR/dist/extra.sha256sums"
+ARTIFACTS_ONE='[{"name":"tool-1.2.3-linux-amd64.tar.gz","path":"dist/tool-1.2.3-linux-amd64.tar.gz","type":"Archive"},{"name":"checksums.txt","path":"dist/checksums.txt","type":"Checksum"}]'
+ARTIFACTS_TWO='[{"name":"checksums.txt","path":"dist/checksums.txt","type":"Checksum"},{"name":"extra.sha256sums","path":"dist/extra.sha256sums","type":"Checksum"}]'
+
+run_subjects() {
+  answers
+  : > "$WORK/github-output"
+  set +e
+  (
+    cd "$SUBJECTS_DIR" || exit 1
+    env -i PATH="$PATH" HOME="$WORK" RUNNER_TEMP="$WORK/runner-temp" GITHUB_OUTPUT="$WORK/github-output" "$@" \
+      sh "$SUBJECTS"
+  ) > "$STUB_LOG.out" 2>&1
+  RUN_EXIT=$?
+  set -e
+}
+
+run_subjects GORELEASER_ARTIFACTS="$ARTIFACTS_ONE"
+assert_equals "one checksums file is the attestation's subjects" '0' "$RUN_EXIT"
+assert_true "...handed over as it is" "wrote 'checksums=dist/checksums.txt'"
+assert_true "...and listed in the log" "said 'tool-1.2.3-windows-amd64.zip'"
+
+run_subjects GORELEASER_ARTIFACTS="$ARTIFACTS_TWO"
+assert_equals "several checksums files are joined" '0' "$RUN_EXIT"
+assert_true "...into one file outside the checkout" "wrote 'checksums=$WORK/runner-temp/attestation-subjects.txt'"
+assert_equals "...one line per artifact, the last line of each file ended" '3' \
+  "$(grep -c '^[0-9a-f]\{64\}  [^ ]*$' "$WORK/runner-temp/attestation-subjects.txt" || true)"
+
+run_subjects GORELEASER_ARTIFACTS='[{"name":"tool.tar.gz","path":"dist/tool.tar.gz","type":"Archive"}]'
+assert_equals "no checksums file fails the step: an attestation was decided and cannot be made" '1' "$RUN_EXIT"
+assert_true "...saying what to change" "said 'checksum: disable: true'"
+
+run_subjects GORELEASER_ARTIFACTS='[{"name":"gone.txt","path":"dist/gone.txt","type":"Checksum"}]'
+assert_equals "a checksums file GoReleaser lists but did not write fails the step" '1' "$RUN_EXIT"
+
+run_subjects GORELEASER_ARTIFACTS='{"not":"a list"}'
+assert_equals "an artifact list that is not a list fails the step" '1' "$RUN_EXIT"
+
+printf '%s' "$ARTIFACTS_ONE" > "$SUBJECTS_DIR/dist/artifacts.json"
+run_subjects GORELEASER_ARTIFACTS=''
+assert_true "without the action's output, dist/artifacts.json is read" \
+  "[[ $RUN_EXIT -eq 0 ]] && wrote 'checksums=dist/checksums.txt'"
+
+echo ""
+echo "=== Draft config: GoReleaser uploads into the release step's draft ==="
+
+# mikefarah/yq, the one the script resolves: on PATH, or the pinned release. Offline on a
+# developer's machine the section is skipped; under CI it must run.
+YQ=''
+# shellcheck source=/dev/null
+. "$REPO_ROOT/global/scripts/shared/pinned-versions.sh"
+# shellcheck source=/dev/null
+. "$REPO_ROOT/global/scripts/shared/verify-download.sh"
+# shellcheck source=/dev/null
+. "$REPO_ROOT/global/scripts/shared/resolve-yq.sh"
+if resolve_yq "$WORK/yq-bin" > /dev/null 2>&1; then
+  YQ_DIR="$(dirname "$YQ")"
+
+  # new_project <name> <config file> <content> -- a git checkout holding one GoReleaser config,
+  # committed, so a run that dirties the tree shows in `git status`. The commit runs no hook: a
+  # developer's global core.hooksPath (a secret scanner, say) is not part of the fixture.
+  mkdir -p "$WORK/no-hooks"
+  new_project() {
+    local dir="$WORK/projects/$1"
+    mkdir -p "$dir/$(dirname "$2")"
+    printf '%s\n' "$3" > "$dir/$2"
+    git -C "$dir" init --quiet
+    git -C "$dir" add -A
+    git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.test' -c commit.gpgSign=false \
+      -c core.hooksPath="$WORK/no-hooks" commit --quiet -m 'fixture'
+    printf '%s' "$dir"
+  }
+
+  run_draft_config() {
+    local dir="$1"
+    shift
+    answers
+    : > "$WORK/github-output"
+    rm -rf "$WORK/runner-temp" && mkdir -p "$WORK/runner-temp"
+    set +e
+    (
+      cd "$dir" || exit 1
+      env -i PATH="$YQ_DIR:$PATH" HOME="$WORK" RUNNER_TEMP="$WORK/runner-temp" GITHUB_OUTPUT="$WORK/github-output" \
+        SCRIPTS_DIR="$REPO_ROOT" "$@" sh "$DRAFT_CONFIG"
+    ) > "$STUB_LOG.out" 2>&1
+    RUN_EXIT=$?
+    set -e
+  }
+
+  OUT="$WORK/runner-temp/goreleaser-draft.yaml"
+  release_key() { "$YQ" eval ".release.$1" "$OUT"; }
+  # The configuration with the five keys this flow sets removed: equal on both sides means
+  # nothing else was touched.
+  without_draft_keys() {
+    "$YQ" eval -o=json 'del(.release.draft) | del(.release.use_existing_draft) | del(.release.name_template)
+      | del(.release.replace_existing_artifacts) | del(.release.replace_existing_draft)
+      | (select(.release == {}) | del(.release)) // .' "$1"
+  }
+
+  project="$(new_project template .goreleaser.yaml "$(sed -e 's|__BINARY_NAME__|tool|g' -e 's|__BINARY_PATH__|./cmd/tool|g' "$TEMPLATE")")"
+  run_draft_config "$project"
+  assert_equals "the shared template's configuration is turned into a draft one" '0' "$RUN_EXIT"
+  assert_equals "...that leaves the release a draft" 'true' "$(release_key draft)"
+  assert_equals "...uploads into the release step's draft" 'true' "$(release_key use_existing_draft)"
+  assert_equals "...finds it by the name the release step gives it, its tag" '{{ .Tag }}' "$(release_key name_template)"
+  assert_equals "...replaces what a failed attempt uploaded" 'true' "$(release_key replace_existing_artifacts)"
+  assert_equals "...never deletes the release step's draft" 'false' "$(release_key replace_existing_draft)"
+  assert_equals "...keeps the release notes the release step wrote" 'keep-existing' "$(release_key mode)"
+  assert_equals "...and changes nothing else" "$(without_draft_keys "$project/.goreleaser.yaml")" "$(without_draft_keys "$OUT")"
+  assert_true "...hands GoReleaser the file through --config" "wrote 'args=--config \"$OUT\"' && wrote 'config=$OUT'"
+  assert_equals "...and leaves the checkout clean: GoReleaser refuses a dirty tree" '' "$(git -C "$project" status --porcelain)"
+  assert_true "...without a warning" "! said '::warning::'"
+
+  project="$(new_project own .goreleaser.yml "version: 2
+project_name: 'provider'
+checksum:
+  name_template: '{{ .ProjectName }}_{{ .Version }}_SHA256SUMS'
+release:
+  name_template: 'v{{ .Version }}'
+  replace_existing_draft: true
+  extra_files:
+    - glob: 'terraform-registry-manifest.json'
+      name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'")"
+  run_draft_config "$project"
+  assert_equals "a project's own configuration is turned into a draft one" '0' "$RUN_EXIT"
+  assert_equals "...whose release name is the tag, as the draft is named" '{{ .Tag }}' "$(release_key name_template)"
+  assert_true "...saying the project's own release name is not applied" "said '::warning::' && said 'v{{ .Version }}'"
+  assert_equals "...whose replace_existing_draft is turned off, so the draft survives" 'false' "$(release_key replace_existing_draft)"
+  assert_true "...saying so" "said 'replace_existing_draft'"
+  assert_equals "...and whose extra files are kept" 'terraform-registry-manifest.json' "$(release_key 'extra_files[0].glob')"
+  assert_equals "...like its checksums name" '{{ .ProjectName }}_{{ .Version }}_SHA256SUMS' \
+    "$("$YQ" eval '.checksum.name_template' "$OUT")"
+
+  project="$(new_project order .config/goreleaser.yaml "version: 2
+project_name: 'chosen'")"
+  printf '%s\n' "version: 2
+project_name: 'ignored'" > "$project/.goreleaser.yaml"
+  run_draft_config "$project"
+  assert_equals "the file GoReleaser itself would read is the one turned into a draft config" 'chosen' \
+    "$("$YQ" eval '.project_name' "$OUT")"
+
+  empty="$WORK/projects/empty"
+  mkdir -p "$empty"
+  run_draft_config "$empty"
+  assert_equals "a checkout with no GoReleaser configuration fails the step" '1' "$RUN_EXIT"
+else
+  if [[ -n "${CI:-}" ]]; then
+    echo -e "${RED}  FAIL: mikefarah/yq could not be resolved, so the draft config was not tested${NC}"
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+  else
+    echo -e "${YELLOW}  SKIP: mikefarah/yq is not on PATH and could not be downloaded; the draft config is tested under CI${NC}"
+  fi
+fi
+
+echo ""
+echo "=== The actions run the steps in the one order that works ==="
+
+# line <file> <text> -- the line number of the first line holding <text>, or 0.
+line() { grep -n -F -- "$2" "$1" | head -n 1 | cut -d: -f1 || true; }
+before() { [[ -n "$(line "$1" "$2")" && -n "$(line "$1" "$3")" && "$(line "$1" "$2")" -lt "$(line "$1" "$3")" ]]; }
+
+for script in "$STATE" "$PUBLISH" "$GATE" "$DRAFT_CONFIG" "$SUBJECTS"; do
+  assert_true "${script#"$REPO_ROOT"/} is executable" "[[ -x '$script' ]]"
+done
+assert_true "the sourced API helper is not" "[[ ! -x '$REPO_ROOT/global/scripts/shared/github-api.sh' ]]"
+
+assert_true "the binary action reads the release before GoReleaser runs" \
+  "before '$BINARY_ACTION' \"name: 'Read the release'\" \"name: 'Run GoReleaser'\""
+assert_true "...with the release-state script and the tag it delivers" \
+  "grep -q 'shared/release-state.sh' '$BINARY_ACTION' && grep -q 'RELEASE_TAG: \"\${{ inputs.tag_name }}\"' '$BINARY_ACTION'"
+assert_true "the draft config is prepared after the project's, and only for a release not yet published" \
+  "before '$BINARY_ACTION' \"name: 'Prepare GoReleaser config'\" \"name: 'Prepare the draft release config'\" && grep -q \"if: \\\"steps.release.outputs.state == 'none'\\\"\" '$BINARY_ACTION'"
+assert_true "GoReleaser is handed the draft config's arguments" \
+  "grep -q 'args: \"release --clean \${{ steps.draft.outputs.args }}\"' '$BINARY_ACTION'"
+assert_true "the archives are attested after GoReleaser uploads them" \
+  "before '$BINARY_ACTION' \"name: 'Run GoReleaser'\" \"name: 'Attest build provenance'\""
+assert_true "...and before the release is published" \
+  "before '$BINARY_ACTION' \"name: 'Attest build provenance'\" \"name: 'Publish the release'\""
+assert_true "the attestation is actions/attest, pinned to a commit with its version" \
+  "grep -Eq \"uses: 'actions/attest@[0-9a-f]{40}' # v[0-9]+\\.[0-9]+\\.[0-9]+\" '$BINARY_ACTION'"
+assert_true "...taking its subjects from GoReleaser's checksums" \
+  "grep -q 'subject-checksums: \"\${{ steps.subjects.outputs.checksums }}\"' '$BINARY_ACTION'"
+assert_equals "...and runs, like the subjects step, only where the gate decided the job can attest" '2' \
+  "$(grep -c "if: \"steps.attestation.outputs.attest == 'true'\"" "$BINARY_ACTION")"
+assert_true "the gate is handed the repository's visibility from the event" \
+  "grep -q 'REPOSITORY_VISIBILITY: \"\${{ github.event.repository.visibility }}\"' '$BINARY_ACTION'"
+assert_true "no step of the binary action is continue-on-error: an attestation failure is a failure" \
+  "! grep -Eq '^[[:space:]]*continue-on-error:' '$BINARY_ACTION'"
+assert_equals "the release is published only when it was not published already" '2' \
+  "$(grep -c "if: \"steps.release.outputs.state == 'none'\"" "$BINARY_ACTION")"
+
+section_of() {
+  awk -v ind="$2" -v key="$3" '
+    { match($0, /^ */); depth = RLENGTH }
+    !p && depth == ind && $0 == sprintf("%" ind "s", "") key ":" { p = 1; print; next }
+    p && depth <= ind && $0 ~ /^ *[A-Za-z_-]+:$/ { exit }
+    p { print }
+  ' "$1"
+}
+section_of "$RELEASE_ACTION" 2 draft > "$WORK/draft-input"
+assert_true "the release action declares a 'draft' input" "[[ -s '$WORK/draft-input' ]]"
+assert_true "...that defaults to 'false': every other caller still publishes here" "grep -q \"default: 'false'\" '$WORK/draft-input'"
+assert_true "...and hands it to the release it creates" "grep -q \"draft: \\\"\\\${{ inputs.draft == 'true' }}\\\"\" '$RELEASE_ACTION'"
+assert_true "the release action checks the release before it creates the tag" \
+  "before '$RELEASE_ACTION' \"name: 'Check Release'\" \"name: 'Create Tag'\""
+assert_true "...with the scripts fetched first" "before '$RELEASE_ACTION' \"name: 'Get Scripts'\" \"name: 'Check Release'\""
+assert_true "...on branch and tag refs alike: a dispatch on an immutable release's tag is refused too" \
+  "awk \"/name: 'Check Release'/,/^      if:/\" '$RELEASE_ACTION' | grep -q \"if: \\\"steps.extract.outputs.skip_release != 'true'\\\"\$\""
+assert_true "...for the tag it would cut, prefix included" \
+  "awk \"/name: 'Check Release'/,/^      if:/\" '$RELEASE_ACTION' | grep -q 'RELEASE_TAG: \"\${{ inputs.tag_prefix }}\${{ steps.extract.outputs.tag_name }}\"'"
+
+assert_true "go-binary.yaml asks the release step for a draft" \
+  "awk '/^  delivery-release:/,/^  delivery-binary:/' '$WORKFLOWS/go-binary.yaml' | grep -q \"draft: 'true'\""
+others="$(grep -l -E "^[[:space:]]+draft: " "$WORKFLOWS"/*.yaml | grep -v '/go-binary.yaml$' || true)"
+assert_equals "...and no other workflow does: they attach nothing to their release" '' "$others"
+for workflow in go-binary.yaml go.yaml; do
+  assert_true "$workflow asks for neither id-token nor attestations: its caller grants them" \
+    "! grep -Eq '^[[:space:]]+(id-token|attestations):' '$WORKFLOWS/$workflow'"
+done
+assert_true "go-binary.yaml documents both grants for its callers" \
+  "grep -q \"#     id-token: 'write' # delivery-binary\" '$WORKFLOWS/go-binary.yaml' && grep -q \"#     attestations: 'write' # delivery-binary\" '$WORKFLOWS/go-binary.yaml'"
+
+echo ""
+echo "Passed: $TESTS_PASSED"
+echo "Failed: $TESTS_FAILED"
+[[ $TESTS_FAILED -eq 0 ]]

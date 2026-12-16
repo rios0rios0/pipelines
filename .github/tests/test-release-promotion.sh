@@ -248,8 +248,10 @@ assert_true "...that defaults to 'false'" "grep -q \"default: 'false'\" '$WORK/a
 assert_true "the action runs the script from the checked-out scripts tree" "grep -q 'run: \$SCRIPTS_DIR/global/scripts/shared/promote-release.sh' '$ACTION'"
 assert_true "the action hands the script the tag it created, prefix included" "grep -q \"PROMOTE_TAG: \\\"\\\${{ inputs.tag_prefix }}\\\${{ steps.extract.outputs.tag_name }}\\\"\" '$ACTION'"
 assert_true "the action hands the script the job token" "grep -q \"GH_TOKEN: \\\"\\\${{ github.token }}\\\"\" '$ACTION'"
-assert_equals "both promotion steps are guarded on the input, on a release having been cut, and on a branch ref" '2' \
+assert_equals "the promotion step is guarded on the input, on a release having been cut, and on a branch ref" '1' \
   "$(grep -c "if: \"inputs.promote == 'true' && steps.extract.outputs.skip_release != 'true' && startsWith(github.ref, 'refs/heads/')\"" "$ACTION")"
+assert_true "...and runs from the scripts fetched for every release cut, before it" \
+  "[[ \$(grep -n \"name: 'Get Scripts'\" '$ACTION' | cut -d: -f1) -lt \$(grep -n \"name: 'Promote Release'\" '$ACTION' | cut -d: -f1) ]] && awk \"/name: 'Get Scripts'/,/if:/\" '$ACTION' | grep -q \"if: \\\"steps.extract.outputs.skip_release != 'true'\\\"\""
 assert_true "the promotion runs after the release exists" \
   "[[ \$(grep -n \"name: 'Create Release'\" '$ACTION' | cut -d: -f1) -lt \$(grep -n \"name: 'Promote Release'\" '$ACTION' | cut -d: -f1) ]]"
 

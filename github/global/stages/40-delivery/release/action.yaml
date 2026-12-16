@@ -15,6 +15,16 @@ inputs:
       as a pushed tag's would. Needs `on: workflow_dispatch:` in the calling workflow and
       `actions: write` on the calling job. Never dispatches from a tag ref: that run IS the
       promotion. See `global/scripts/shared/promote-release.sh`.
+  draft:
+    required: false
+    default: 'false'
+    description: |
+      `true` creates the release as a DRAFT and leaves it one: the caller uploads its assets into
+      it and publishes it afterwards (`global/scripts/shared/release-publish.sh`). That is the one
+      order that works with GitHub's immutable releases, which lock a release the moment it is
+      published, assets included. `false` publishes the release here, which is right for every
+      caller that attaches nothing to it. A release that already exists keeps its state either
+      way: a published one is never turned back into a draft.
 
 outputs:
   tag_name:
@@ -80,6 +90,29 @@ runs:
           echo "skip_release=true" >> $GITHUB_OUTPUT
         fi
 
+    # Fetched whenever a release is cut: the immutability check below runs from it, and so does
+    # the promotion when the caller asked for one.
+    - name: 'Get Scripts'
+      uses: 'rios0rios0/pipelines/github/global/abstracts/scripts-repo@main'
+      if: "steps.extract.outputs.skip_release != 'true'"
+
+    # AN IMMUTABLE RELEASE IS NEVER CUT AGAIN. With GitHub's immutable releases enabled, a release
+    # is locked once published: its tag can be neither moved nor deleted while it exists, and its
+    # assets can no longer change. Re-running the release of such a version, or a bump that names
+    # a version whose tag already exists, would otherwise end in `Create Tag`'s advice to delete
+    # the tag and re-run -- advice this lock forbids, since even a deleted immutable release
+    # leaves its tag name unusable. So the release is read first, on branch and tag refs alike,
+    # and an immutable one fails here with the only fix: release a new version. Read from the
+    # release itself (`immutable`), not from the repository setting; a release that is not
+    # immutable goes on exactly as before. See `global/scripts/shared/release-state.sh`.
+    - name: 'Check Release'
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/shared/release-state.sh"'
+      env:
+        RELEASE_TAG: "${{ inputs.tag_prefix }}${{ steps.extract.outputs.tag_name }}"
+        GH_TOKEN: "${{ github.token }}"
+      if: "steps.extract.outputs.skip_release != 'true'"
+
     # The tag is pushed from THIS checkout, so it points at the commit this run verified --
     # `github.sha`, the bump merge -- and not at wherever `main` is by the time this job runs.
     # `action-gh-release` alone creates the tag through the Releases API, which defaults the
@@ -101,6 +134,8 @@ runs:
     # name: that is the incident's own residue, and a re-run must not release it again while a
     # green step explains nothing. Any other refusal fails here too, rather than falling through
     # to a tag on the wrong commit. Only from a branch ref: on a tag ref the tag is the trigger.
+    # An IMMUTABLE release never reaches this step: `Check Release` has already refused it, and
+    # the advice below -- delete the tag and re-run -- is exactly what such a release forbids.
     #
     # This brings GitHub level with the other two platforms rather than adding a third shape:
     # the GitLab template already tags `$CI_COMMIT_SHA` and the Azure DevOps one
@@ -128,22 +163,20 @@ runs:
         RELEASE_TAG: "${{ inputs.tag_prefix }}${{ steps.extract.outputs.tag_name }}"
       if: "steps.extract.outputs.skip_release != 'true' && startsWith(github.ref, 'refs/heads/')"
 
+    # With `draft: 'true'` the release is created as a draft and left one, for the caller to fill
+    # and publish; an existing release keeps its state (`action-gh-release` updates it with its own
+    # `draft` value), so a published release is never drafted again.
     - name: 'Create Release'
       uses: 'softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60' # v3.0.5
       with:
-        draft: false
+        draft: "${{ inputs.draft == 'true' }}"
         prerelease: false
         tag_name: "${{ inputs.tag_prefix }}${{ steps.extract.outputs.tag_name }}"
         generate_release_notes: true
       if: "steps.extract.outputs.skip_release != 'true'"
 
-    # Both steps run only when the caller opted in, and only from a branch ref: on a tag ref this
-    # run IS the promotion (the recovery path above), and dispatching it again would loop. The
-    # scripts checkout is deferred to here so a caller that does not promote pays nothing for it.
-    - name: 'Get Scripts'
-      uses: 'rios0rios0/pipelines/github/global/abstracts/scripts-repo@main'
-      if: "inputs.promote == 'true' && steps.extract.outputs.skip_release != 'true' && startsWith(github.ref, 'refs/heads/')"
-
+    # Only when the caller opted in, and only from a branch ref: on a tag ref this run IS the
+    # promotion (the recovery path above), and dispatching it again would loop.
     - name: 'Promote Release'
       shell: 'bash'
       run: $SCRIPTS_DIR/global/scripts/shared/promote-release.sh

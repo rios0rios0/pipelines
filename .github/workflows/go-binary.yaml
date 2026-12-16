@@ -134,8 +134,12 @@ jobs:
     outputs:
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      # A DRAFT, published by `delivery > binary` once its archives are uploaded and attested:
+      # GitHub's immutable releases refuse every upload into a release that is already published.
       - id: 'release'
         uses: 'rios0rios0/pipelines/github/global/stages/40-delivery/release@main'
+        with:
+          draft: 'true'
     needs: [ 'go' ]
     if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(github.event.head_commit.message, 'chore/bump-') || contains(github.event.head_commit.message, 'chore(bump)'))"
 
@@ -186,5 +190,15 @@ jobs:
 #     actions: 'read' # security-sast_codeql (required only on a private repository)
 #     contents: 'write' # delivery-release
 #     packages: 'write' # delivery-docker (only when deliver_docker: true, to push to ghcr.io)
+#     id-token: 'write' # delivery-binary (build provenance attestation, public repositories only)
+#     attestations: 'write' # delivery-binary (build provenance attestation, public repositories only)
+#
+#   The last two are optional, and only the caller can grant them: a called workflow whose job
+#   asks for a permission its caller did not grant fails the whole run at startup, so nothing in
+#   this file asks. `delivery > binary` reads at run time whether it holds both (and whether the
+#   repository is public) and attests the release archives only then; without them the release
+#   ships unattested, with a notice saying why. Like every grant above, they reach every job of
+#   this workflow -- the `go` pipeline's checks included, since no job here narrows its own --
+#   whether the caller grants them on the workflow or on its calling job.
 #
 # workflow_dispatch inputs can only be defined in the workflow that is directly triggered

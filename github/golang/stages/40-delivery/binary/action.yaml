@@ -65,6 +65,41 @@ runs:
 
     - uses: 'rios0rios0/pipelines/github/global/abstracts/scripts-repo@main'
 
+    # THE RELEASE IS PUBLISHED LAST. The release step creates it as a draft, GoReleaser uploads
+    # the archives and checksums into that draft, the archives' build provenance is attested, and
+    # only then is the release published. GitHub's immutable releases lock a release the moment
+    # it is published, assets included, so the order it replaces -- publish, then upload -- has
+    # every upload refused once a repository turns the setting on. The flow is the same with the
+    # setting off, so nothing here reads the setting.
+    #
+    # This step reads the tag's PUBLISHED release, which decides the rest:
+    #
+    #   none        no published release (the draft is invisible to this endpoint): GoReleaser
+    #               uploads into the draft, or creates one on a tag run that had no release step,
+    #               and `Publish the release` publishes it
+    #   published   a release published by hand, or by this pipeline before it published last, and
+    #               not immutable: GoReleaser uploads into it as it always did, nothing publishes
+    #   immutable   the step fails here, saying that the only fix is a new version
+    - name: 'Read the release'
+      id: 'release'
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/shared/release-state.sh"'
+      env:
+        RELEASE_TAG: "${{ inputs.tag_name }}"
+        GH_TOKEN: "${{ github.token }}"
+
+    # Whether this job can attest: a public repository, and the `id-token: write` and
+    # `attestations: write` the CALLER granted -- a called workflow cannot ask for either itself
+    # without failing the whole run at startup. Every reason not to is a notice, never a failure:
+    # without the grants a release ships as it did before. See the script for how it decides.
+    - name: 'Check build provenance'
+      id: 'attestation'
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/shared/attestation-gate.sh"'
+      env:
+        GH_TOKEN: "${{ github.token }}"
+        REPOSITORY_VISIBILITY: "${{ github.event.repository.visibility }}"
+
     - name: 'Prepare GoReleaser config'
       run: |
         "$SCRIPTS_DIR/global/scripts/languages/golang/goreleaser/prepare.sh" \
@@ -74,6 +109,16 @@ runs:
       env:
         BINARY_NAME: "${{ inputs.binary_name }}"
         BINARY_PATH: "${{ inputs.binary_path }}"
+
+    # The configuration above with `release.draft`, `use_existing_draft` and three companions set,
+    # written outside the checkout and handed to GoReleaser with `--config`. Not for a release
+    # that is already published: GoReleaser uploads into that one with the project's own
+    # configuration, as it always did.
+    - name: 'Prepare the draft release config'
+      id: 'draft'
+      if: "steps.release.outputs.state == 'none'"
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/languages/golang/goreleaser/draft-config.sh"'
 
     - name: 'Validate GPG inputs'
       if: "inputs.gpg_sign == 'true'"
@@ -100,12 +145,42 @@ runs:
         passphrase: "${{ inputs.gpg_passphrase }}"
 
     - name: 'Run GoReleaser'
+      id: 'goreleaser'
       uses: 'goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de' # v7.3.0
       with:
         distribution: 'goreleaser'
         version: '~> v2'
-        args: 'release --clean'
+        args: "release --clean ${{ steps.draft.outputs.args }}"
       env:
         GITHUB_TOKEN: "${{ github.token }}"
         GORELEASER_CURRENT_TAG: "${{ inputs.tag_name }}"
         GPG_FINGERPRINT: "${{ steps.import_gpg.outputs.fingerprint }}"
+
+    # The subjects are GoReleaser's checksums file, read from its own record of what it built: the
+    # digests a consumer already checks with `sha256sum --check`, so the attestation covers every
+    # archive the release lists and nothing else.
+    - name: 'List the attestation subjects'
+      id: 'subjects'
+      if: "steps.attestation.outputs.attest == 'true'"
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/languages/golang/goreleaser/attestation-subjects.sh"'
+      env:
+        GORELEASER_ARTIFACTS: "${{ steps.goreleaser.outputs.artifacts }}"
+
+    # Before the release is published, so the release never exists without its provenance. No
+    # `continue-on-error`: whether the job CAN attest was decided above, and an attestation that
+    # then fails is a real failure -- a consumer verifying attestations would refuse the release.
+    # The draft stays unpublished, and a re-run uploads, attests and publishes it.
+    - name: 'Attest build provenance'
+      if: "steps.attestation.outputs.attest == 'true'"
+      uses: 'actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6' # v4.2.2
+      with:
+        subject-checksums: "${{ steps.subjects.outputs.checksums }}"
+
+    - name: 'Publish the release'
+      if: "steps.release.outputs.state == 'none'"
+      shell: 'bash'
+      run: '"$SCRIPTS_DIR/global/scripts/shared/release-publish.sh"'
+      env:
+        RELEASE_TAG: "${{ inputs.tag_name }}"
+        GH_TOKEN: "${{ github.token }}"

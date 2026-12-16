@@ -3483,6 +3483,71 @@ jobs:
 
 A refused dispatch fails the release job with the fix spelled out -- `actions: write` not granted, no `workflow_dispatch:` at the tag, the file not found at the tag -- and leaves the release in place; `gh workflow run <file> --ref <tag>` starts the same run by hand. A tag ref is never dispatched again: that run is the promotion.
 
+## Build Provenance and Immutable Releases
+
+`go-binary.yaml` publishes a release LAST. `delivery > release` creates it as a draft, with its generated notes; `delivery > binary` has GoReleaser build the archives and upload them and `checksums.txt` into that draft, attests the archives' build provenance, and publishes the release only then. Until it was published last, the release job published the release first and GoReleaser uploaded into it afterwards. That order cannot work with GitHub's [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases), which lock a release, its assets included, the moment it is published. It was not right without them either: while GoReleaser ran, the published release lacked its archives, and a failed build left a published release with nothing in it. A failed build now leaves a draft, which nobody else sees, and a re-run of `delivery > binary` uploads into it (replacing what the failed attempt uploaded), attests it and publishes it. Nothing reads the repository setting: the flow is the same with immutable releases on or off. The release's tag, title, notes, `tag_name` output and Latest flag are what they were.
+
+`delivery > binary` reads the tag's release before it builds:
+
+| Release of the tag | What happens |
+|--------------------|--------------|
+| none published (a draft, or nothing on a tag run) | GoReleaser uploads into the draft (`release.draft`, `use_existing_draft`, `replace_existing_artifacts` set on a copy of the project's configuration, outside the checkout), the archives are attested, `Publish the release` publishes it |
+| published, not immutable (by hand, or before this flow) | GoReleaser uploads into it as before; nothing publishes |
+| published and immutable | the job fails with the error below |
+
+Every other workflow that runs `delivery > release` publishes its release there and never touches it again, so it needs no change to work with immutable releases. `.github/workflows/update-major-version-tag.yaml` (`update_major_tag: true` on `release.yaml`, which this repository uses) is the exception: it force-moves the `vN` tag and deletes and recreates the `vN` release on every release, which an immutable `vN` release forbids. A repository that runs it must keep immutable releases off.
+
+### Attesting the Release Archives
+
+With two permissions granted by the caller, `delivery > binary` attests every archive the release lists. It runs [`actions/attest`](https://github.com/actions/attest) with `subject-checksums` set to GoReleaser's checksums file, before the release is published, so the release never exists without its provenance:
+
+```yaml
+permissions:
+  checks: 'write'
+  security-events: 'write'
+  contents: 'write'
+  id-token: 'write'      # signs the attestation (Sigstore, against the job's OIDC token)
+  attestations: 'write'  # stores it with the repository
+```
+
+Only the caller can grant them. A job in a called workflow that asks for a permission its caller did not grant fails the whole run at startup, so `go-binary.yaml` asks for neither. `delivery > binary` reads what the job holds at run time and attests only when the repository is public, the job has an OIDC token (`id-token: write`), and its token may store attestations (`attestations: write`, probed with an empty request the API refuses either way). Each reason not to attest is a `::notice::` naming it, never a failure, so a caller without the grants releases exactly as before. A private repository is never attested: attestations there need GitHub Enterprise Cloud, which a job cannot detect. Once the job can attest, a failed attestation fails the job, and the draft stays unpublished until a re-run. Like every permission a caller grants, the two reach every job of the called workflow, the `go` pipeline's checks included, whether they are granted on the workflow or on the calling job.
+
+Verify a downloaded archive with the GitHub CLI:
+
+```bash
+gh attestation verify tool-1.2.3-linux-amd64.tar.gz \
+  --repo 'owner/tool' \
+  --signer-workflow 'rios0rios0/pipelines/.github/workflows/go-binary.yaml'
+```
+
+`--repo` is the repository the release belongs to. `--signer-workflow` is the reusable workflow that built it, because the attestation is signed by `go-binary.yaml`, not by the caller's workflow. A consumer that verifies fails closed: grant the permissions, and wait until an attested release is the latest one before adding the check.
+
+### Turning Immutable Releases On
+
+Immutable releases are a repository setting, not a pipeline flag. An administrator turns them on in Settings > General > Releases, or with:
+
+```bash
+gh api -X PUT 'repos/<owner>/<repo>/immutable-releases'
+gh api 'repos/<owner>/<repo>/immutable-releases'   # {"enabled":true,...}
+```
+
+The setting applies only to releases published after it is switched on. Turn it on only in a repository whose releases already run this flow, and not in one that runs `update-major-version-tag.yaml`. Start with one repository, verify its next release end to end, then do the rest:
+
+```bash
+gh release verify 1.2.3 --repo 'owner/tool'                       # the release attestation GitHub makes on publishing
+gh release verify-asset 1.2.3 tool-1.2.3-linux-amd64.tar.gz --repo 'owner/tool'
+gh attestation verify tool-1.2.3-linux-amd64.tar.gz --repo 'owner/tool' \
+  --signer-workflow 'rios0rios0/pipelines/.github/workflows/go-binary.yaml'
+```
+
+Once a release is immutable, it is never cut again. Re-running the release of that version (re-running `delivery > release` or `delivery > binary`, or dispatching the workflow on its tag), or merging a bump that names a version whose release is immutable, fails before the tag is touched:
+
+```
+::error::release '1.2.3' is immutable because immutable releases are enabled on owner/tool: its tag and its assets can no longer change, so this run cannot cut or complete it again, and deleting the tag or the release would not free the version -- a deleted immutable release's tag can never be used again. The fix is to release a new version: merge a bump to the next one.
+```
+
+It replaces the advice `delivery > release` gives for a tag on another commit, which is to delete the tag and re-run, because that is exactly what an immutable release forbids. The check reads the release itself (`immutable` on the REST release object), not the repository setting. A release published before the setting was turned on stays open, and `delivery > release` keeps its usual behaviour for it. The check runs in `delivery > release` for every workflow that uses it, and in `delivery > binary`.
+
 ## Release Reconciliation
 
 Releases are cut by the `delivery-release` job, which runs only on a push to `main` whose commit message is a bump (`chore(bump)` / `chore/bump-`) **and** depends on the quality gate (`go` / `composer` / `maven` / `yarn` / `npm` / `dart`). When a bump PR merges but that `main` run fails the gate, the tag and GitHub Release are never created — yet the PR already committed `[X.Y.Z]` to `CHANGELOG.md`. The changelog then runs ahead of the tags: **bumped, but never released.**

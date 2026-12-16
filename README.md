@@ -2187,9 +2187,12 @@ variables:
   PIPELINES_REF: '4.23.0'   # pins the shared scripts too
 ```
 
-`@vN` (e.g. `@v4`) tracks the major and keeps receiving patches automatically --
-weaker than a tag, far better than a branch. Every example under
-`.docs/examples/` is pinned and shows the shape for its platform.
+This repository no longer moves a floating `vN` tag (see
+[Build Provenance and Immutable Releases](#build-provenance-and-immutable-releases)):
+`@v10` stays at the release it last moved to and receives nothing after it, like
+every earlier `@vN`. Pin a release tag or a commit SHA, and move the pin to take
+an update. Every example under `.docs/examples/` is pinned and shows the shape
+for its platform.
 
 ## Available Tools & Scripts
 
@@ -3495,7 +3498,7 @@ A refused dispatch fails the release job with the fix spelled out -- `actions: w
 | published, not immutable (by hand, or before this flow) | GoReleaser uploads into it as before; nothing publishes |
 | published and immutable | the job fails with the error below |
 
-Every other workflow that runs `delivery > release` publishes its release there and never touches it again, so it needs no change to work with immutable releases. `.github/workflows/update-major-version-tag.yaml` (`update_major_tag: true` on `release.yaml`, which this repository uses) is the exception: it force-moves the `vN` tag and deletes and recreates the `vN` release on every release, which an immutable `vN` release forbids. A repository that runs it must keep immutable releases off.
+Every other workflow that runs `delivery > release` publishes its release there and never touches it again, so it needs no change to work with immutable releases. `.github/workflows/update-major-version-tag.yaml` (`update_major_tag: true` on `release.yaml`) is the exception: it force-moves the `vN` tag and deletes and recreates the `vN` release on every release, which an immutable `vN` release forbids. A repository that runs it must keep immutable releases off. This repository ran it until it switched its floating tag off, so that its own releases can be made immutable: `@v10` stays at the release it last moved to, and the input and the workflow remain for any repository that wants a floating tag.
 
 ### Attesting the Release Archives
 

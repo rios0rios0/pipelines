@@ -258,12 +258,17 @@ jobs:
 
   # fourth stage
   #
-  # The tag and GitHub Release a bump merge cuts, plus the floating `vN` tag that consumers pinning a
-  # major version follow -- which is why this repository, unlike its consumers, turns that one on.
+  # The tag and GitHub Release a bump merge cuts. The floating `vN` tag is switched off, not
+  # removed: `update-major-version-tag.yaml` force-moves `vN` and deletes and re-creates the `vN`
+  # release on every release, which an immutable `vN` release forbids, so a repository that runs it
+  # must keep GitHub's immutable releases off. `v10` stays at the release it last moved to, and
+  # `release.yaml` keeps `update_major_tag` for any repository that wants a floating tag. Turning
+  # it back on here takes `true` below (and, for a release published by hand, the `release`
+  # trigger of `update-major-version-tag.yaml`), with immutable releases kept off here.
   release:
     uses: './.github/workflows/release.yaml'
     with:
-      update_major_tag: true
+      update_major_tag: false
     permissions:
       contents: 'write'
     needs: [ 'tests-test_all' ]

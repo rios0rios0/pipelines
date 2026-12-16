@@ -54,9 +54,10 @@ jobs:
     # consumer pins a branch or an exact SemVer tag, so the tag is dead weight
     # plus a stray GitHub Release on their Releases page. Hence opt-in.
     #
-    # This repository opts in exactly as a consumer would: its `default.yaml`
-    # calls this workflow with the input set, so no repository name is needed
-    # here. (`github.event_name` could not gate it either: inside a called
+    # A repository opts in by calling this workflow with the input set, so no
+    # repository name is needed here. This repository did until its
+    # `default.yaml` set it to `false`, so that its own releases can be made
+    # immutable. (`github.event_name` could not gate it either: inside a called
     # reusable workflow the `github` context belongs to the CALLER, so the event
     # stays `push` -- which is also why `delivery-release` above can gate on it.)
     if: >-

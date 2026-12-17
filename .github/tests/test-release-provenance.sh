@@ -7,6 +7,8 @@
 #   global/scripts/shared/attestation-gate.sh    decides whether the job can attest, and says why
 #                                                not in a notice
 #   global/scripts/shared/release-publish.sh     publishes the tag's draft once it is complete
+#   global/scripts/shared/attestation-asset.sh   attaches the attestation to the release as
+#                                                `attestation.jsonl`, before it is published
 #   global/scripts/languages/golang/goreleaser/draft-config.sh         GoReleaser's draft config
 #   global/scripts/languages/golang/goreleaser/attestation-subjects.sh the checksums to attest
 #
@@ -14,8 +16,8 @@
 #
 # GitHub's immutable releases lock a release the moment it is published, assets included. The
 # Go binary delivery used to publish first and upload afterwards, which that lock refuses, so it
-# now creates a draft, uploads into it, attests the archives, and publishes last. Three classes of
-# assertion pin that:
+# now creates a draft, uploads into it, attests the archives, attaches the attestation, and
+# publishes last. Three classes of assertion pin that:
 #
 #   1. FUNCTIONAL -- each script runs against a stub `curl` on PATH that answers a scripted
 #      sequence of statuses and bodies and records every request, so what is asserted is what the
@@ -26,15 +28,16 @@
 #      every request is pinned to HTTPS.
 #
 #   3. STRUCTURAL -- the actions run the steps in the one order that works (read the release,
-#      upload, attest, publish), the attestation is never `continue-on-error`, the shared
-#      workflows never ask for `id-token` or `attestations` themselves (a called workflow that
-#      asks for a permission its caller did not grant fails the whole run at startup), and only
-#      `go-binary.yaml` asks the release step for a draft.
+#      upload, attest, attach the attestation, publish), the attestation is never
+#      `continue-on-error`, the shared workflows never ask for `id-token` or `attestations`
+#      themselves (a called workflow that asks for a permission its caller did not grant fails
+#      the whole run at startup), and only `go-binary.yaml` asks the release step for a draft.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE="$REPO_ROOT/global/scripts/shared/release-state.sh"
 PUBLISH="$REPO_ROOT/global/scripts/shared/release-publish.sh"
+ASSET="$REPO_ROOT/global/scripts/shared/attestation-asset.sh"
 GATE="$REPO_ROOT/global/scripts/shared/attestation-gate.sh"
 DRAFT_CONFIG="$REPO_ROOT/global/scripts/languages/golang/goreleaser/draft-config.sh"
 SUBJECTS="$REPO_ROOT/global/scripts/languages/golang/goreleaser/attestation-subjects.sh"
@@ -81,7 +84,8 @@ trap 'rm -rf "$WORK"' EXIT
 # answers file, `<status> <body file>` (`-` for no body); writes the body where `--output` says,
 # prints the status as `--write-out '%{http_code}'` would, and exits 7 with a `000` for a
 # scripted transport failure. It records argv, the config it read on stdin, and one
-# `<method> <url> <data>` line per request, so a test can count requests as well as read them.
+# `<method> <url> <data>` line per request (an upload's data is its `--data-binary @<file>`), so a
+# test can count requests as well as read them.
 # ---------------------------------------------------------------------------------------------
 STUB_BIN="$WORK/bin"
 mkdir -p "$STUB_BIN" "$WORK/bodies"
@@ -93,7 +97,7 @@ config='' url='' data='' method='GET' output='' prev=''
 for arg in "$@"; do
   case "$prev" in
     --config) [[ "$arg" == '-' ]] && config="$(cat)" ;;
-    --data) data="$arg" ;;
+    --data | --data-binary) data="$arg" ;;
     --request) method="$arg" ;;
     --output) output="$arg" ;;
   esac
@@ -158,6 +162,7 @@ run_script() {
     GH_TOKEN='sentinel-token-7c2e' \
     GITHUB_REPOSITORY='acme/widgets' \
     GITHUB_API_URL='https://api.example.test' \
+    GITHUB_SERVER_URL='https://github.example.test' \
     GITHUB_API_RETRY_DELAY='0' \
     GITHUB_OUTPUT="$WORK/github-output" \
     RUNNER_TEMP="$WORK/runner-temp" \
@@ -335,6 +340,153 @@ assert_equals "...on page 2" 'GET https://api.example.test/repos/acme/widgets/re
 answers "500 -" "500 -" "500 -"
 run_script "$PUBLISH" RELEASE_TAG='1.2.3'
 assert_equals "releases that cannot be listed fail the step" '1' "$RUN_EXIT"
+
+echo ""
+echo "=== Attestation asset: the bundle attached before the release is published ==="
+
+# The file actions/attest writes: one Sigstore bundle on one line.
+BUNDLE="$WORK/attestation.json"
+printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{"certificate":{}},"dsseEnvelope":{"payload":"e30=","payloadType":"application/vnd.in-toto+json","signatures":[]}}' > "$BUNDLE"
+BUNDLE_SIZE="$(wc -c < "$BUNDLE" | tr -d ' ')"
+UPLOAD_11="POST https://uploads.example.test/repos/acme/widgets/releases/11/assets?name=attestation.jsonl @$BUNDLE"
+
+ASSET_LIST_DRAFT="$(body asset-list-draft '[{"id":11,"tag_name":"1.2.3","name":"1.2.3","draft":true,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/11/assets{?name,label}","assets":[{"id":90,"name":"widgets-1.2.3-linux-amd64.tar.gz"},{"id":91,"name":"checksums.txt"}]},{"id":10,"tag_name":"1.2.2","name":"1.2.2","draft":false,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/10/assets{?name,label}","assets":[{"id":80,"name":"attestation.jsonl"}]}]')"
+ASSET_LIST_DRAFT_BUNDLED="$(body asset-list-draft-bundled '[{"id":11,"tag_name":"1.2.3","name":"1.2.3","draft":true,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/11/assets{?name,label}","assets":[{"id":90,"name":"widgets-1.2.3-linux-amd64.tar.gz"},{"id":99,"name":"attestation.jsonl"}]}]')"
+ASSET_LIST_TWO_DRAFTS="$(body asset-list-two-drafts '[{"id":12,"tag_name":"1.2.3","name":"1.2.3","draft":true,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/12/assets{?name,label}","assets":[]},{"id":11,"tag_name":"1.2.3","name":"1.2.3","draft":true,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/11/assets{?name,label}","assets":[{},{}]}]')"
+ASSET_LIST_OTHER_DRAFT="$(body asset-list-other-draft '[{"id":13,"tag_name":"1.2.4","name":"1.2.4","draft":true,"upload_url":"https://uploads.example.test/repos/acme/widgets/releases/13/assets{?name,label}","assets":[]}]')"
+ASSET_RELEASE_MUTABLE="$(body asset-release-mutable '{"id":7,"tag_name":"1.2.3","draft":false,"immutable":false,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3","upload_url":"https://uploads.example.test/repos/acme/widgets/releases/7/assets{?name,label}","assets":[{"id":70,"name":"widgets-1.2.3-linux-amd64.tar.gz"}]}')"
+ASSET_RELEASE_IMMUTABLE="$(body asset-release-immutable '{"id":7,"tag_name":"1.2.3","draft":false,"immutable":true,"html_url":"https://github.example.test/acme/widgets/releases/tag/1.2.3","upload_url":"https://uploads.example.test/repos/acme/widgets/releases/7/assets{?name,label}","assets":[]}')"
+UPLOADED="$(body uploaded '{"id":100,"name":"attestation.jsonl","state":"uploaded","size":'"$BUNDLE_SIZE"',"browser_download_url":"https://github.example.test/acme/widgets/releases/download/untagged-0a1b2c3d/attestation.jsonl"}')"
+ASSETS_LANDED="$(body assets-landed '[{"id":90,"name":"widgets-1.2.3-linux-amd64.tar.gz","state":"uploaded","size":5},{"id":100,"name":"attestation.jsonl","state":"uploaded","size":'"$BUNDLE_SIZE"',"browser_download_url":"https://github.example.test/acme/widgets/releases/download/untagged-0a1b2c3d/attestation.jsonl"}]')"
+ASSETS_PARTIAL="$(body assets-partial '[{"id":101,"name":"attestation.jsonl","state":"starter","size":0}]')"
+ASSETS_NONE="$(body assets-none '[{"id":90,"name":"widgets-1.2.3-linux-amd64.tar.gz","state":"uploaded","size":5}]')"
+posts() { grep -c '^POST ' "$STUB_LOG.calls" || true; }
+
+answers "200 $ASSET_LIST_DRAFT" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "the bundle is attached to the tag's one draft" '0' "$RUN_EXIT"
+assert_equals "...after listing the releases" \
+  'GET https://api.example.test/repos/acme/widgets/releases?per_page=100&page=1 ' "$(call 1)"
+assert_equals "...uploaded as attestation.jsonl to the draft's upload URL, its URL template dropped" "$UPLOAD_11" "$(call 2)"
+assert_equals "...in two requests: nothing deleted, and another release's bundle left alone" '2' "$(calls)"
+assert_true "...as bytes, not as a JSON request body" "grep -q -- '--header Content-Type: application/octet-stream' '$STUB_LOG.argv'"
+assert_true "...and reports the asset's name and the URL it is downloaded from once the release is published" \
+  "wrote 'name=attestation.jsonl' && wrote 'url=https://github.example.test/acme/widgets/releases/download/1.2.3/attestation.jsonl'"
+assert_true "...never the draft's own untagged URL, which stops working once it is published" "! said 'untagged-0a1b2c3d' && ! grep -q 'untagged-' '$WORK/github-output'"
+assert_true "...saying how to verify an archive with it, with no token" \
+  "said 'gh attestation verify <archive> --bundle attestation.jsonl --repo acme/widgets --signer-workflow rios0rios0/pipelines/.github/workflows/go-binary.yaml'"
+assert_true "the token travels in the config on stdin, the upload's too" \
+  "[[ \"\$(grep -c 'Authorization: Bearer sentinel-token-7c2e' '$STUB_LOG.config')\" == '2' ]]"
+assert_true "the token never reaches argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
+assert_true "every request, the upload's included, is pinned to HTTPS, redirects included" \
+  "[[ \"\$(grep -c -- '--proto =https --proto-redir =https' '$STUB_LOG.argv')\" == '2' ]]"
+
+answers "200 $ASSET_LIST_DRAFT_BUNDLED" "204 -" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "a bundle an earlier attempt attached is replaced" '0' "$RUN_EXIT"
+assert_equals "...by deleting it first: the API refuses a second asset of one name" \
+  'DELETE https://api.example.test/repos/acme/widgets/releases/assets/99 ' "$(call 2)"
+assert_equals "...then uploading this run's" "$UPLOAD_11" "$(call 3)"
+assert_true "...saying so" "said 'Replacing the attestation bundle an earlier attempt attached'"
+
+answers "200 $ASSET_LIST_DRAFT" "000 -" "200 $ASSETS_LANDED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "an upload whose answer was lost, but whose bundle landed whole, is a success" '0' "$RUN_EXIT"
+assert_equals "...read from the release's assets" \
+  'GET https://api.example.test/repos/acme/widgets/releases/11/assets?per_page=100 ' "$(call 3)"
+assert_equals "...and never uploaded twice" '1' "$(posts)"
+assert_true "...reporting the URL the bundle is downloaded from" \
+  "wrote 'url=https://github.example.test/acme/widgets/releases/download/1.2.3/attestation.jsonl'"
+
+answers "200 $ASSET_LIST_DRAFT" "502 -" "200 $ASSETS_NONE" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "a 5xx with nothing stored is uploaded again" '0' "$RUN_EXIT"
+assert_equals "...twice in all" '2' "$(posts)"
+
+answers "200 $ASSET_LIST_DRAFT" "500 -" "200 $ASSETS_PARTIAL" "204 -" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "a bundle left half-stored is deleted before the next upload" '0' "$RUN_EXIT"
+assert_equals "...the partial asset" 'DELETE https://api.example.test/repos/acme/widgets/releases/assets/101 ' "$(call 4)"
+assert_equals "...and the upload made again" "$UPLOAD_11" "$(call 5)"
+assert_true "...the retry naming the upload's answer, not the deletion's" \
+  "said 'HTTP 500 uploading the attestation bundle (attempt 1 of 3)' && ! said 'HTTP 204'"
+
+answers "200 $ASSET_LIST_DRAFT" "502 -" "200 $ASSETS_PARTIAL" "204 -" "502 -" "200 $ASSETS_PARTIAL" "204 -" \
+  "502 -" "200 $ASSETS_PARTIAL" "204 -"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "uploads that each leave a bundle half-stored fail the step" '1' "$RUN_EXIT"
+assert_equals "...each half-stored bundle deleted" '3' "$(grep -c '^DELETE ' "$STUB_LOG.calls" || true)"
+assert_true "...the error naming the last upload's answer, not the deletion's" \
+  "said 'the last of 3 uploads was answered HTTP 502' && ! said 'HTTP 204'"
+
+answers "200 $ASSET_LIST_DRAFT" "500 -" "200 $ASSETS_NONE" "500 -" "200 $ASSETS_NONE" "500 -" "200 $ASSETS_NONE"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "uploads that keep failing fail the step" '1' "$RUN_EXIT"
+assert_equals "...after exactly GITHUB_API_ATTEMPTS uploads" '3' "$(posts)"
+assert_true "...as an error saying the release is left as it is" "said '::error::' && said 'The release is left as it is'"
+
+answers "200 $ASSET_LIST_DRAFT" "422 $UNPROCESSABLE"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "a refused upload fails the step at once" '1' "$RUN_EXIT"
+assert_equals "...without trying again" '1' "$(posts)"
+assert_true "...quoting GitHub's answer" "said 'Validation Failed'"
+
+answers "200 $ASSET_LIST_OTHER_DRAFT" "200 $ASSET_RELEASE_MUTABLE" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "with no draft, the tag's published release that is not immutable takes the bundle" '0' "$RUN_EXIT"
+assert_equals "...read by its tag" 'GET https://api.example.test/repos/acme/widgets/releases/tags/1.2.3 ' "$(call 2)"
+assert_equals "...and uploaded into" \
+  "POST https://uploads.example.test/repos/acme/widgets/releases/7/assets?name=attestation.jsonl @$BUNDLE" "$(call 3)"
+assert_true "...and a draft of another tag is never taken for it" "! grep -q '/releases/13' '$STUB_LOG.calls'"
+
+answers "200 $ASSET_LIST_OTHER_DRAFT" "200 $ASSET_RELEASE_IMMUTABLE"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "a release published and immutable before the bundle was attached fails the step" '1' "$RUN_EXIT"
+assert_true "...saying nothing can be added to it" "said 'it is immutable, so nothing can be added to it'"
+assert_true "...and that its archives still verify through the API" "said \"'gh attestation verify' still verifies\""
+assert_equals "...uploading nothing" '0' "$(posts)"
+
+answers "200 $ASSET_LIST_OTHER_DRAFT" "404 $NOT_FOUND"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "no draft and no release fails the step" '1' "$RUN_EXIT"
+assert_equals "...uploading nothing" '0' "$(posts)"
+
+answers "200 $ASSET_LIST_TWO_DRAFTS"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "two drafts of the tag fail the step: which one is never guessed" '1' "$RUN_EXIT"
+assert_true "...listing both" "said '12' && said '11'"
+assert_equals "...and uploading to neither" '0' "$(posts)"
+
+answers "500 -" "500 -" "500 -"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$BUNDLE"
+assert_equals "releases that cannot be listed fail the step" '1' "$RUN_EXIT"
+assert_equals "...uploading nothing" '0' "$(posts)"
+
+# Two bundles, one a line: what gh reads from a `.jsonl` file.
+{ cat "$BUNDLE"; cat "$BUNDLE"; } > "$WORK/two-bundles.jsonl"
+answers "200 $ASSET_LIST_DRAFT" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$WORK/two-bundles.jsonl"
+assert_equals "a file of two bundles, one a line, is attached" '0' "$RUN_EXIT"
+
+: > "$WORK/empty-bundle.json"
+printf '%s\n' '{"hello":"world"}' > "$WORK/not-a-bundle.json"
+jq . "$BUNDLE" > "$WORK/pretty-bundle.json"
+printf '%s\n' 'not json' > "$WORK/garbage-bundle.json"
+for bad_bundle in "no-such-bundle.json:a missing bundle" "empty-bundle.json:an empty bundle" \
+  "not-a-bundle.json:JSON that is not a Sigstore bundle" \
+  "pretty-bundle.json:a bundle spread over several lines, which gh cannot read as JSON Lines" \
+  "garbage-bundle.json:a file that is not JSON"; do
+  answers "200 $ASSET_LIST_DRAFT" "201 $UPLOADED"
+  run_script "$ASSET" RELEASE_TAG='1.2.3' ATTESTATION_BUNDLE="$WORK/${bad_bundle%%:*}"
+  assert_equals "${bad_bundle#*:} fails the step" '1' "$RUN_EXIT"
+  assert_equals "...before any request" '0' "$(calls)"
+done
+
+answers "200 $ASSET_LIST_DRAFT" "201 $UPLOADED"
+run_script "$ASSET" RELEASE_TAG='1.2.3'
+assert_equals "no ATTESTATION_BUNDLE fails the step" '1' "$RUN_EXIT"
+assert_true "...naming the output it comes from" "said \"'bundle-path' output\""
+assert_equals "...before any request" '0' "$(calls)"
 
 echo ""
 echo "=== Attestation gate: whether this job can attest, and why not ==="
@@ -571,7 +723,7 @@ echo "=== The actions run the steps in the one order that works ==="
 line() { grep -n -F -- "$2" "$1" | head -n 1 | cut -d: -f1 || true; }
 before() { [[ -n "$(line "$1" "$2")" && -n "$(line "$1" "$3")" && "$(line "$1" "$2")" -lt "$(line "$1" "$3")" ]]; }
 
-for script in "$STATE" "$PUBLISH" "$GATE" "$DRAFT_CONFIG" "$SUBJECTS"; do
+for script in "$STATE" "$PUBLISH" "$ASSET" "$GATE" "$DRAFT_CONFIG" "$SUBJECTS"; do
   assert_true "${script#"$REPO_ROOT"/} is executable" "[[ -x '$script' ]]"
 done
 assert_true "the sourced API helper is not" "[[ ! -x '$REPO_ROOT/global/scripts/shared/github-api.sh' ]]"
@@ -588,11 +740,20 @@ assert_true "the archives are attested after GoReleaser uploads them" \
   "before '$BINARY_ACTION' \"name: 'Run GoReleaser'\" \"name: 'Attest build provenance'\""
 assert_true "...and before the release is published" \
   "before '$BINARY_ACTION' \"name: 'Attest build provenance'\" \"name: 'Publish the release'\""
+assert_true "the attestation is attached to the release after it is made" \
+  "before '$BINARY_ACTION' \"name: 'Attest build provenance'\" \"name: 'Attach the attestation bundle'\""
+assert_true "...and before the release is published: an immutable release refuses every upload" \
+  "before '$BINARY_ACTION' \"name: 'Attach the attestation bundle'\" \"name: 'Publish the release'\""
+awk "/name: 'Attach the attestation bundle'/,/GH_TOKEN:/" "$BINARY_ACTION" > "$WORK/attach-step"
+assert_true "...with the attestation-asset script" "grep -q 'shared/attestation-asset.sh' '$WORK/attach-step'"
+assert_true "...handed the bundle actions/attest wrote, read from the attestation step's id" \
+  "grep -q 'ATTESTATION_BUNDLE: \"\${{ steps.attest.outputs.bundle-path }}\"' '$WORK/attach-step' && awk \"/name: 'Attest build provenance'/,/uses:/\" '$BINARY_ACTION' | grep -q \"id: 'attest'\""
+assert_true "...and the tag it delivers" "grep -q 'RELEASE_TAG: \"\${{ inputs.tag_name }}\"' '$WORK/attach-step'"
 assert_true "the attestation is actions/attest, pinned to a commit with its version" \
   "grep -Eq \"uses: 'actions/attest@[0-9a-f]{40}' # v[0-9]+\\.[0-9]+\\.[0-9]+\" '$BINARY_ACTION'"
 assert_true "...taking its subjects from GoReleaser's checksums" \
   "grep -q 'subject-checksums: \"\${{ steps.subjects.outputs.checksums }}\"' '$BINARY_ACTION'"
-assert_equals "...and runs, like the subjects step, only where the gate decided the job can attest" '2' \
+assert_equals "...and runs, like the subjects step and the bundle's attachment, only where the gate decided the job can attest" '3' \
   "$(grep -c "if: \"steps.attestation.outputs.attest == 'true'\"" "$BINARY_ACTION")"
 assert_true "the gate is handed the repository's visibility from the event" \
   "grep -q 'REPOSITORY_VISIBILITY: \"\${{ github.event.repository.visibility }}\"' '$BINARY_ACTION'"

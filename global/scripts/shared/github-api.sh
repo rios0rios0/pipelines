@@ -4,9 +4,9 @@
 # github-api.sh -- one GitHub REST request, with the token kept off every command line.
 # SOURCED, never executed: it carries no executable bit.
 #
-# The release scripts beside it (`release-state.sh`, `release-publish.sh`, `attestation-gate.sh`)
-# each make a handful of calls, and each call has the same three needs, which are easy to get
-# subtly wrong one copy at a time:
+# The release scripts beside it (`release-state.sh`, `release-publish.sh`, `attestation-gate.sh`,
+# `attestation-asset.sh`) each make a handful of calls, and each call has the same three needs,
+# which are easy to get subtly wrong one copy at a time:
 #
 #   - the token travels in a curl config read from stdin. On a self-hosted runner argv is
 #     readable in `ps` by every process on the host, and `printf` is a shell builtin, so the
@@ -73,6 +73,34 @@ github_api() {
     break
   done
   printf '%s' "$_ga_status"
+}
+
+# github_api_upload <url> <file> <response-file>
+#
+# One upload of a release asset: POSTs the bytes of <file> to <url>, a release's `upload_url`
+# with its `{?name,label}` template replaced by `?name=<asset>`. The token, the HTTPS pin and the
+# unfollowed redirects are `github_api`'s. Prints the HTTP status, `000` when no answer arrived,
+# and writes the body and curl's complaint as `github_api` does. Asked ONCE, unlike `github_api`:
+# an upload whose answer was lost may have landed all the same, and the API refuses a second
+# asset of the same name, so the caller looks at the release's assets before it tries again.
+github_api_upload() {
+  _gu_url="$1"
+  _gu_file="$2"
+  _gu_out="$3"
+  : > "${_gu_out}.err"
+  : > "$_gu_out"
+  _gu_status="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN:-}" | curl --silent --show-error \
+    --config - \
+    --proto '=https' --proto-redir '=https' \
+    --output "$_gu_out" \
+    --write-out '%{http_code}' \
+    --request POST \
+    --header 'Accept: application/vnd.github+json' \
+    --header 'Content-Type: application/octet-stream' \
+    --header 'X-GitHub-Api-Version: 2022-11-28' \
+    --data-binary "@${_gu_file}" \
+    "$_gu_url" 2>> "${_gu_out}.err")" || _gu_status='000'
+  printf '%s' "$_gu_status"
 }
 
 # github_api_excerpt <response-file> -- the start of an answer, on one line, for an error message.

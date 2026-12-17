@@ -3488,14 +3488,14 @@ A refused dispatch fails the release job with the fix spelled out -- `actions: w
 
 ## Build Provenance and Immutable Releases
 
-`go-binary.yaml` publishes a release LAST. `delivery > release` creates it as a draft, with its generated notes; `delivery > binary` has GoReleaser build the archives and upload them and `checksums.txt` into that draft, attests the archives' build provenance, and publishes the release only then. Until it was published last, the release job published the release first and GoReleaser uploaded into it afterwards. That order cannot work with GitHub's [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases), which lock a release, its assets included, the moment it is published. It was not right without them either: while GoReleaser ran, the published release lacked its archives, and a failed build left a published release with nothing in it. A failed build now leaves a draft, which nobody else sees, and a re-run of `delivery > binary` uploads into it (replacing what the failed attempt uploaded), attests it and publishes it. Nothing reads the repository setting: the flow is the same with immutable releases on or off. The release's tag, title, notes, `tag_name` output and Latest flag are what they were.
+`go-binary.yaml` publishes a release LAST. `delivery > release` creates it as a draft, with its generated notes; `delivery > binary` has GoReleaser build the archives and upload them and `checksums.txt` into that draft, attests the archives' build provenance and attaches the attestation to the draft as `attestation.jsonl`, and publishes the release only then. Until it was published last, the release job published the release first and GoReleaser uploaded into it afterwards. That order cannot work with GitHub's [immutable releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases), which lock a release, its assets included, the moment it is published. It was not right without them either: while GoReleaser ran, the published release lacked its archives, and a failed build left a published release with nothing in it. A failed build now leaves a draft, which nobody else sees, and a re-run of `delivery > binary` uploads into it (replacing what the failed attempt uploaded), attests it and publishes it. Nothing reads the repository setting: the flow is the same with immutable releases on or off. The release's tag, title, notes, `tag_name` output and Latest flag are what they were.
 
 `delivery > binary` reads the tag's release before it builds:
 
 | Release of the tag | What happens |
 |--------------------|--------------|
-| none published (a draft, or nothing on a tag run) | GoReleaser uploads into the draft (`release.draft`, `use_existing_draft`, `replace_existing_artifacts` set on a copy of the project's configuration, outside the checkout), the archives are attested, `Publish the release` publishes it |
-| published, not immutable (by hand, or before this flow) | GoReleaser uploads into it as before; nothing publishes |
+| none published (a draft, or nothing on a tag run) | GoReleaser uploads into the draft (`release.draft`, `use_existing_draft`, `replace_existing_artifacts` set on a copy of the project's configuration, outside the checkout), the archives are attested and the attestation attached, `Publish the release` publishes it |
+| published, not immutable (by hand, or before this flow) | GoReleaser uploads into it as before, and the attestation is attached to it; nothing publishes |
 | published and immutable | the job fails with the error below |
 
 Every other workflow that runs `delivery > release` publishes its release there and never touches it again, so it needs no change to work with immutable releases. `.github/workflows/update-major-version-tag.yaml` (`update_major_tag: true` on `release.yaml`) is the exception: it force-moves the `vN` tag and deletes and recreates the `vN` release on every release, which an immutable `vN` release forbids. A repository that runs it must keep immutable releases off. This repository ran it until it switched its floating tag off, so that its own releases can be made immutable: `@v10` stays at the release it last moved to, and the input and the workflow remain for any repository that wants a floating tag.
@@ -3524,6 +3524,20 @@ gh attestation verify tool-1.2.3-linux-amd64.tar.gz \
 ```
 
 `--repo` is the repository the release belongs to. `--signer-workflow` is the reusable workflow that built it, because the attestation is signed by `go-binary.yaml`, not by the caller's workflow. A consumer that verifies fails closed: grant the permissions, and wait until an attested release is the latest one before adding the check.
+
+#### Verifying Without a Token
+
+Without more, `gh attestation verify` fetches the attestation from the GitHub API, which answers 60 requests an hour to an address without a token. So every attested release also carries the attestation itself: `Attach the attestation bundle` (`global/scripts/shared/attestation-asset.sh`) attaches the Sigstore bundle `actions/attest` wrote to the draft, before it is published, as the asset `attestation.jsonl`. Given that file, `gh attestation verify` needs no token and sends no request to the API. It fetches only the trust roots of Sigstore and of GitHub's Sigstore instance (TUF metadata), and from 2.51.0 on it skips its login check when given `--bundle`:
+
+```bash
+curl -fsSLO 'https://github.com/owner/tool/releases/download/1.2.3/attestation.jsonl'
+gh attestation verify tool-1.2.3-linux-amd64.tar.gz \
+  --bundle 'attestation.jsonl' \
+  --repo 'owner/tool' \
+  --signer-workflow 'rios0rios0/pipelines/.github/workflows/go-binary.yaml'
+```
+
+The bundle proves the same thing as the copy the API serves: gh checks its signature, its subject digest against the archive, the repository and the signer workflow either way, so a tampered archive or a bundle from another repository fails just the same. The asset's name is fixed, like `checksums.txt`, so a consumer builds its URL from the tag alone. Its `.jsonl` extension tells gh to read it as JSON Lines, one bundle a line; gh reads a `.json` file as a single document. A re-run of `delivery > binary` attests the archives again and replaces the bundle an earlier attempt attached. A bundle that cannot be attached fails the job like a failed attestation, and the draft stays unpublished until a re-run. Releases cut before the bundle was attached carry none: verify those without `--bundle`, through the API.
 
 ### Turning Immutable Releases On
 

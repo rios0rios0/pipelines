@@ -305,6 +305,10 @@ declares.
 - `ANTHROPIC_MODEL` pins the model without touching `claude_args`
   (`parse-sdk-options.ts` resolves `model: options.model || modelFromClaudeArgs`).
 - The model pin matters: without it the CLI default applies, which in CI resolves to Sonnet.
+- `CLAUDE_CODE_EFFORT_LEVEL: 'high'` pins the reasoning effort the same way, in both workflows:
+  Claude Code runs Opus 5.5 at `medium` unless told otherwise, and the variable outranks
+  `--effort` and every settings file. The action passes its environment to the Claude session
+  (`{ ...process.env }` in `parse-sdk-options.ts`), so `claude_args` stays about tools.
 - `id-token: write` is required — the action exchanges a GitHub OIDC token for the App token it
   posts with. Removing it fails every run with `Could not fetch an OIDC token`.
 - Tag mode MERGES its own `--allowedTools` with the one in `claude_args` rather than letting the

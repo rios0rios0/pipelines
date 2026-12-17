@@ -239,6 +239,9 @@ jobs:
           # `model: options.model || modelFromClaudeArgs`, where `options.model` is this
           # variable -- so it wins over `--model` and leaves the tool wiring alone.
           ANTHROPIC_MODEL: 'claude-opus-5-5'
+          # The effort pin, the same as in `reusable-claude-review.yaml`, whose comment says why
+          # a variable rather than `--effort`: Opus 5.5 otherwise runs at `medium`.
+          CLAUDE_CODE_EFFORT_LEVEL: 'high'
 
       # The verdict on a failed run, the same script as in `reusable-claude-review.yaml`, whose
       # comment above it says what it reads. No `continue-on-error` here: this step IS the job's

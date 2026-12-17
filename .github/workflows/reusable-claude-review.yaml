@@ -314,6 +314,11 @@ jobs:
           # `model: options.model || modelFromClaudeArgs`, so this wins and the allowlist
           # stays purely about tools. Without it the CLI default resolves to Sonnet in CI.
           ANTHROPIC_MODEL: 'claude-opus-5-5'
+          # Pins the reasoning effort the same way: Claude Code runs Opus 5.5 at `medium` unless
+          # told otherwise, and this variable outranks `--effort` and every settings file. The
+          # action hands the Claude session its own environment (`{ ...process.env }` in
+          # parse-sdk-options.ts), so the variable reaches the CLI without touching `claude_args`.
+          CLAUDE_CODE_EFFORT_LEVEL: 'high'
 
       # The verdict on a failed run. The action writes every message of the session to its
       # `execution_file` output even when it fails, and the run's last top-level assistant

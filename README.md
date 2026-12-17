@@ -815,7 +815,9 @@ least what the definition declares — `id-token: write` included. The model is 
 `ANTHROPIC_MODEL` environment variable rather than `--model`, because `parse-sdk-options.ts`
 resolves `model: options.model || modelFromClaudeArgs` — the variable wins, and setting it
 leaves `claude_args` free to be only about tools. Without it the CLI default applies, which in
-CI resolves to Claude Sonnet, not Opus.
+CI resolves to Claude Sonnet, not Opus. The reasoning effort is pinned the same way, with
+`CLAUDE_CODE_EFFORT_LEVEL: 'high'` in both workflows: Claude Code otherwise runs Opus 5.5 at
+`medium`, and the variable outranks `--effort` and every settings file.
 
 **The review workflow runs one job covering three dimensions** — correctness, security, and
 software design — in a single prompt, posting **one comment per pull request** that every

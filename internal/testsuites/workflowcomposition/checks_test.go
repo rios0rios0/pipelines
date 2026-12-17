@@ -236,6 +236,27 @@ func TestCheckCancelGate(t *testing.T) {
 		}, found)
 	})
 
+	t.Run("should excuse the gate alone when it runs on always()", func(t *testing.T) {
+		t.Parallel()
+		// given
+		directory := workflows(t, map[string]string{
+			"go.yaml": "jobs:\n  gate:\n    if: ${{ always() }}\n  deliver:\n    if: always()\n" +
+				"  verify:\n    if: \"!cancelled() && !failure()\"\n",
+			"pdm.yaml": "jobs:\n  gate:\n    if: always() && inputs.gate\n",
+		})
+
+		// when
+		found := findings(t, checkCancelGate, directory)
+
+		// then
+		assert.Equal(t, []string{
+			"go.yaml: job deliver still starts on a cancelled run -- `always()` has no `!cancelled()` or " +
+				"`success()` of its own; write `!cancelled() && !failure() && (...)`",
+			"pdm.yaml: job gate still starts on a cancelled run -- `always() && inputs.gate` has no " +
+				"`!cancelled()` or `success()` of its own; write `!cancelled() && !failure() && (...)`",
+		}, found)
+	})
+
 	t.Run("should report a scan that read nothing when no job calls a status function", func(t *testing.T) {
 		t.Parallel()
 		// given

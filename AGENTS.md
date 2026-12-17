@@ -398,7 +398,7 @@ is a large part of why the rule is a test rather than a review habit.
 
 ### Workflow Composition Standard
 
-**Enforced by `.github/tests/test-workflow-composition.sh` (`make test ONLY=workflow-composition`), nineteen
+**Enforced by `.github/tests/test-workflow-composition.sh` (`make test ONLY=workflow-composition`), twenty
 assertions, every one of them proven to fire against a deliberate violation.** Read this section
 before writing anything under `.github/workflows/`, and before writing a pipeline in a repository
 that consumes this one.
@@ -516,6 +516,24 @@ consumer needed; GitLab CI and Azure DevOps need none, since a consumer adds a j
 **Job names are an API, not a label.** `delivery > <target>` and `deployment > <provider>` are the
 strings consumers pass to `require-checks`, because GitHub composes a check's name from the calling
 job and the called workflow's job. Renaming a job renames a check for everyone downstream.
+
+**Every base workflow ends in one required check, `gate`.** It is the last job of each
+`<toolchain>.yaml`, keyed and named `gate`, and it needs every other job of its file and fails when
+any of them failed or was cancelled; a skip by design passes it. A consumer requires that one check
+-- `<caller job> / gate`, or `<caller job> / <job> / gate` through a composed workflow -- because a
+required check matches a whole context and a pipeline's set of jobs moves with its inputs. Its `if:`
+is `always()`, never `!cancelled()`: a skipped required check counts as passing, so it runs on a
+cancelled run to fail it, and Test 15 excuses that one job. Its one step reads `toJSON(needs)` from the
+environment with `jq`; it holds no token (`permissions: {}`) and checks nothing out. `release.yaml`
+has none (consumers call it on a push alone), and neither has a composed workflow, whose base's gate
+reports through it, nor a standalone one. Two measured facts shape it: a failed job with a job-level
+`continue-on-error` reaches `needs` as `success`, so the advisory jobs stay advisory behind the gate;
+and a called workflow whose every job was skipped concludes `skipped`, so the gate turned what a base
+caller concludes on a tag from `skipped` into `success` -- which is what lets `dart-library.yaml`'s
+`delivery > publish:prod`, gated on the implicit `success()`, publish on a tag at last. A composed
+workflow's own jobs are outside its base's gate, and only `dart-library.yaml`'s `delivery >
+publish:validate` among them runs on a pull request. The nineteenth assertion holds the shape, holds
+every gate to one script, and runs that script against the results it must pass and refuse.
 
 **On a branch, `require-checks` trusts `needs`; on a tag, it reads check runs.** Every deployment
 workflow hands the gate `toJSON(needs)`. On a branch run verifying its own commit, the jobs named

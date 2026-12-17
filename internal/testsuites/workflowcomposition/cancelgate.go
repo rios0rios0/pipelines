@@ -80,6 +80,10 @@ func checkCancelGate(directory string, out *printer) error {
 	if examined == 0 {
 		out.line(fmt.Sprintf("no job under %s gates on a status function -- the scan read nothing", directory))
 	}
+	if found := gateExemptionCanary(); found != 1 {
+		out.line(fmt.Sprintf("the gate's exemption from this check leaves %d of the two `always()` jobs of its "+
+			"canary reported, not the delivery job alone", found))
+	}
 	for _, canary := range cancelCanaries() {
 		if (len(unguarded(canary.expression)) == 0) != canary.safe {
 			verdict, truth := "unsafe", "safe"
@@ -93,6 +97,19 @@ func checkCancelGate(directory string, out *printer) error {
 	return nil
 }
 
+// gateExemptionCanary is how many findings the check reports about a workflow holding the gate and a
+// delivery job that both run on `always()`: one, the delivery job's, or the exemption has widened.
+func gateExemptionCanary() int {
+	document, err := parseDocument([]byte("jobs:\n  gate: {if: '${{ always() }}'}\n  deliver: {if: always()}\n"),
+		standardYAML)
+	if err != nil {
+		return 0
+	}
+	found := 0
+	_, _ = cancelGates(document, func(string, string) { found++ })
+	return found
+}
+
 // cancelGates reports every unguarded clause of every job's `if:` and returns how many of the
 // conditions it read call a status function.
 func cancelGates(document *value, report func(job, clause string)) (int, error) {
@@ -100,6 +117,13 @@ func cancelGates(document *value, report func(job, clause string)) (int, error) 
 	err := eachJob(document, func(job string, body *value) error {
 		condition := body.get("if")
 		if condition.is(nullKind) {
+			return nil
+		}
+		// The gate (Test 19) runs on a cancelled run on purpose, to fail it: a required check that is
+		// skipped counts as passing. Only the job keyed `gate` with `always()` and nothing else is
+		// excused, and Test 19 holds that job to needing every other job and doing nothing but read
+		// their results.
+		if job == gateJob && isGateCondition(condition.str()) {
 			return nil
 		}
 		if callsStatus(quotedString.ReplaceAllLiteralString(condition.str(), "''")) {

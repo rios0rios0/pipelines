@@ -488,6 +488,46 @@ no build (see Usage Example (Repository With No Build) below). Claude Review and
 workflows of their own: they need permissions no pipeline job should hold, and the mention responder
 answers comments rather than validating a commit.
 
+#### One Required Check per Pipeline (`gate`)
+
+Every base workflow -- `go.yaml`, `npm.yaml`, `yarn.yaml`, `pdm.yaml`, `maven.yaml`, `gradle.yaml`,
+`composer.yaml`, `bundler.yaml`, `dotnet.yaml`, `dart.yaml`, `terra.yaml` and `checks.yaml` -- ends in a
+job called `gate`. It needs every other job of its workflow and fails when any of them failed or was
+cancelled; a job skipped by design (`basic-checks` on a push, an opt-in check, every job on a tag)
+passes it. Require that one check rather than the pipeline's jobs, whose set changes with the inputs
+a repository passes and with every stage this library adds:
+
+| The caller's job calls | Check to require |
+|------------------------|------------------|
+| a base workflow, from a job named `checks` | `checks / gate` |
+| a composed workflow, from a job named `default` | `default / <job> / gate`, the composed workflow's job that calls the base: `default / go / gate` for `go-library.yaml` or `go-docker.yaml`, `default / checks / gate` for `checks-library.yaml` |
+
+GitHub matches a required check by its whole context, so moving a repository from a base workflow to
+a composed one, or renaming the caller's job, renames the check: change the requirement with it.
+
+- **It runs on `always()`, never `!cancelled()`.** A required check that is skipped counts as passing,
+  so a gate that skipped itself on a cancelled run would let the pull request merge. It runs to fail
+  instead.
+- **It covers its own workflow.** A job a consumer declares beside the call, and a composed workflow's
+  own delivery and deployment jobs, are outside it. Those run off pull requests, except
+  `dart-library.yaml`'s `delivery > publish:validate`, which a repository requires by name if it is to
+  block.
+- **An advisory job stays advisory.** A failed job with a job-level `continue-on-error` reaches
+  `needs` as `success` -- measured, not assumed -- so `management > report:sonarqube` and the other
+  advisory jobs do not block through the gate.
+- **A call whose every check is skipped now concludes `success`.** On a tag every base job skips, and
+  a called workflow whose every job was skipped concludes `skipped`; the gate runs on every event, so
+  the job calling the base workflow concludes `success` there instead. A job that needs it with the
+  implicit `success()` therefore runs on a tag now: `dart-library.yaml`'s `delivery > publish:prod`
+  publishes on a tag, as this README has always said, where it was skipped. A job gated on
+  `!cancelled() && !failure()` sees no difference.
+
+The gate holds no token (`permissions: {}`), checks nothing out, and reads `toJSON(needs)` from the
+environment with `jq`, which GitHub-hosted runners carry. On a workflow that takes `runs_on` it runs
+on the pipeline's runner, so a self-hosted runner needs `jq` too. `make test
+ONLY=workflow-composition` (Test 19) holds its shape in every base workflow, holds every gate to one
+script, and runs that script against the results it must pass and refuse.
+
 #### Generated Code in the Coverage Report (`coverage_ignore_generated`)
 
 A Go test job reports every package it covers, generated code included. `coverage_ignore_generated: true`

@@ -610,12 +610,13 @@ echo ""
 echo "Test 19: every base workflow ends in one required check, the gate"
 
 # Branch protection names a required check by its full context, and a pipeline is a dozen checks
-# whose set moves with its inputs and with every stage added to it: a consumer that listed them by
-# hand required `tests > test:all` until a stage was added beside it, and one that listed none merged
-# whatever an approval reached first. So every base workflow -- every `<toolchain>.yaml` a consumer
-# runs on its pull requests -- ends in `gate`, a job that needs every other job of the file and fails
-# when any of them failed or was cancelled. It is the one check to require: `<caller job> / gate`, or
-# `<caller job> / <job> / gate` through a composed workflow.
+# whose set moves with its inputs and with every stage added to it: a list written by hand misses
+# every check added after it, a list holding a check that is skipped passes on the skip, and a
+# repository that requires nothing merges whatever an approval reaches first. So every base
+# workflow -- every `<toolchain>.yaml` a consumer runs on its pull requests -- ends in `gate`, a job
+# that needs every other job of the file and fails when any of them failed or was cancelled. It is
+# the one check to require: `<caller job> / gate`, or `<caller job> / <job> / gate` through a
+# composed workflow.
 #
 # Every part of its shape is a way it could pass a pull request that should not merge, so each is a
 # finding:

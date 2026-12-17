@@ -37,10 +37,11 @@ jobs:
     needs: [ 'checks' ]
     # Cut on a main-branch bump merge, OR on a version-tag push so a bump that was never
     # released is recovered by (re-)pushing its tag -- the push the weekly release reconcile
-    # makes. Unlike the toolchain `-library` wrappers, the main path cannot use `success()`:
-    # the only job before it, `quality:basic-checks`, runs on pull requests alone, so on a
-    # push the `checks` need concludes "skipped", and `success()` would skip the release
-    # with it. `!failure()` still never releases past a check that failed.
+    # makes. Unlike the toolchain `-library` wrappers, the main path does not use `success()`:
+    # the only check before it, `quality:basic-checks`, runs on pull requests alone, so on a
+    # push the `checks` need ran nothing but its `gate`. It concluded "skipped" before that
+    # job existed, which made `success()` skip the release, and `!failure()` keeps the release
+    # off whatever a skip makes of it. It still never releases past a check that failed.
     if: "!cancelled() && !failure() && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(github.event.head_commit.message, 'chore/bump-') || contains(github.event.head_commit.message, 'chore(bump)'))) || startsWith(github.ref, 'refs/tags/'))"
 
 

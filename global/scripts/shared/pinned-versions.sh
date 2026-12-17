@@ -186,12 +186,12 @@ SHELLCHECK_SHA256_ARMV6HF="ebefe1e1ec65f38e6679d8158e3f67bb5554415e8b2ff1e8252e5
 # upstream: github-release hadolint/hadolint
 # osv: Hackage hadolint
 # checksums: https://github.com/hadolint/hadolint/releases/download/v{version}/checksums.sha256
-HADOLINT_PINNED_VERSION="2.15.1"
+HADOLINT_PINNED_VERSION="2.16.1"
 HADOLINT_VERSION="${HADOLINT_VERSION:-${HADOLINT_PINNED_VERSION}}"
 # asset: https://github.com/hadolint/hadolint/releases/download/v{version}/hadolint-linux-x86_64
-HADOLINT_SHA256_X86_64="c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507"
+HADOLINT_SHA256_X86_64="a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244"
 # asset: https://github.com/hadolint/hadolint/releases/download/v{version}/hadolint-linux-arm64
-HADOLINT_SHA256_ARM64="f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d"
+HADOLINT_SHA256_ARM64="1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
 
 # The CodeQL CLI ships as one ~1 GB bundle. `releases/latest/download/...` was a
 # double moving target: a new bundle every few weeks AND no way to state which
@@ -251,12 +251,12 @@ GO_PINNED_VERSION="1.27.5"
 # upstream: github-release golangci/golangci-lint
 # osv: Go github.com/golangci/golangci-lint/v2
 # checksums: https://github.com/golangci/golangci-lint/releases/download/v{version}/golangci-lint-{version}-checksums.txt
-GOLANGCI_LINT_PINNED_VERSION="2.15.0"
+GOLANGCI_LINT_PINNED_VERSION="2.16.0"
 GOLANGCI_LINT_VERSION="${GOLANGCI_LINT_VERSION:-${GOLANGCI_LINT_PINNED_VERSION}}"
 # asset: https://github.com/golangci/golangci-lint/releases/download/v{version}/golangci-lint-{version}-linux-amd64.tar.gz
-GOLANGCI_LINT_SHA256_AMD64="9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"
+GOLANGCI_LINT_SHA256_AMD64="9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758"
 # asset: https://github.com/golangci/golangci-lint/releases/download/v{version}/golangci-lint-{version}-linux-arm64.tar.gz
-GOLANGCI_LINT_SHA256_ARM64="b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"
+GOLANGCI_LINT_SHA256_ARM64="528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066"
 
 # The shared golangci-lint configuration is Marat Reimers' "golden config" with
 # this repository's adjustments on top. It is vendored, not fetched at run time,
@@ -342,12 +342,12 @@ TERRAGRUNT_SHA256_ARM64="4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a4
 # upstream: github-release rios0rios0/terra
 # osv: none
 # checksums: https://github.com/rios0rios0/terra/releases/download/{version}/checksums.txt
-TERRA_PINNED_VERSION="1.18.21"
+TERRA_PINNED_VERSION="1.18.22"
 TERRA_VERSION="${TERRA_VERSION:-${TERRA_PINNED_VERSION}}"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-amd64.tar.gz
-TERRA_SHA256_AMD64="4d90a9d6ac2cbf3c0d38b8c4ed8ea30d0253b7e543db45917de454ae0decc4f0"
+TERRA_SHA256_AMD64="62e8aec16b34940ae53ace4d851f009f5120fd87db46170f044de4c75b5ca8c9"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-arm64.tar.gz
-TERRA_SHA256_ARM64="a8b4e93e86bdf3a4358eac8ccd573b457745944a514ba096993d05f5487e82d3"
+TERRA_SHA256_ARM64="3624d8e9b356d21abc363eeb8dab2927420b04b38163da0c00c8ab6ccb7ae436"
 
 # --- Helm charts and Argo CD tooling -----------------------------------------
 
@@ -411,12 +411,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.27"
+FLYCTL_PINNED_VERSION="0.5.30"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="62dd00a7672342d264cf60cedd6fd1082497cf9ba4164d01964308121674e1d5"
+FLYCTL_SHA256_X86_64="211252882eb20d7bb3b171450329be0ba8727cff825151f27fe9c64b3dc4de69"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="ede85c31fbc139eebec3a004270a622a793779eae3da98d3f389408d06de1e03"
+FLYCTL_SHA256_ARM64="00d09f2debf50a77e2aff0835f8cb51f18e6fc9ded372eddff0d7a6d51e1a61b"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -518,7 +518,7 @@ SONAR_SCANNER_CLI_PINNED_VERSION="12.5.0.4351_8.5.0"
 # upstream: github-release nodejs/node track=24
 # osv: Bitnami node
 # image: node
-NODE_PINNED_VERSION="24.23.0"
+NODE_PINNED_VERSION="24.24.0"
 
 # --- Miscellaneous -----------------------------------------------------------
 
@@ -600,10 +600,10 @@ HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.1.0}"
 # upstream: pypi vulture
 VULTURE_SPEC="${VULTURE_SPEC:-vulture==2.16}"
 # upstream: pypi semgrep
-SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.188.0}"
+SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.189.0}"
 # upstream: rubygems bundler-audit
 BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.53.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.55.0}"

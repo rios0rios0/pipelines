@@ -39,7 +39,7 @@ set -e
 # document. A workflow written in flow style would slip past them; none is, and
 # one would fail review long before this.
 #
-# Tests 10 to 18 are the exceptions and read the PARSED document. Test 10
+# Tests 10 to 19 are the exceptions and read the PARSED document. Test 10
 # asserts on an input declared three mappings under `on:` -- a key a YAML 1.1
 # reader does not even spell `on`, since it resolves it to the boolean `true` --
 # where no indentation rule can tell which mapping a line belongs to, and
@@ -52,10 +52,11 @@ set -e
 # lines just as Test 11's does, and Test 16 tells a job-level
 # `continue-on-error` from a step-level one, which only nesting distinguishes --
 # and follows the GitLab and Azure DevOps twins through their includes and
-# templates -- and Test 17 reads a job's `permissions:` beside the `with:` of its
-# steps.
+# templates -- Test 17 reads a job's `permissions:` beside the `with:` of its
+# steps, Test 18 walks every job's `needs:`, and Test 19 compares every gate's
+# steps and runs the script they hold.
 #
-# The fact table and those eight checks are one Go command,
+# The fact table and those ten checks are one Go command,
 # `internal/testsuites/workflowcomposition`, built below from this checkout. It
 # reads YAML 1.2, as GitHub Actions does, so the suite needs a Go toolchain and
 # nothing else -- no Python, no PyYAML. A build that fails stops the suite by
@@ -604,6 +605,40 @@ echo "Test 18: the stages run one after another"
 # and so does not wait for the opt-in test shards.
 BAD_STAGE_BARRIER="$(composition_check stage-barrier "$WORKFLOWS_DIR")"
 assert_empty "every stage waits for the whole stage before it, and survives a skipped check" "$BAD_STAGE_BARRIER"
+echo ""
+
+echo "Test 19: every base workflow ends in one required check, the gate"
+
+# Branch protection names a required check by its full context, and a pipeline is a dozen checks
+# whose set moves with its inputs and with every stage added to it: a consumer that listed them by
+# hand required `tests > test:all` until a stage was added beside it, and one that listed none merged
+# whatever an approval reached first. So every base workflow -- every `<toolchain>.yaml` a consumer
+# runs on its pull requests -- ends in `gate`, a job that needs every other job of the file and fails
+# when any of them failed or was cancelled. It is the one check to require: `<caller job> / gate`, or
+# `<caller job> / <job> / gate` through a composed workflow.
+#
+# Every part of its shape is a way it could pass a pull request that should not merge, so each is a
+# finding:
+#
+#   - its `if:` is `always()`. A required check that is SKIPPED counts as passing, so a gate on
+#     `!cancelled()` -- the condition Test 15 asks of every other job -- would skip itself on a
+#     cancelled run and let it merge; it runs to fail instead, and Test 15 excuses this job alone.
+#   - it needs every other job, so it cannot conclude before one of them has.
+#   - it holds no token (`permissions: {}`), checks nothing out and runs no action: it reads the
+#     `needs` context, which reaches its script through the environment and never as `${{ }}`, since
+#     the context also carries every job's outputs.
+#   - every gate runs the same steps, and that script is RUN here against the results it must pass
+#     (success, a skip by design, everything skipped as on a tag) and refuse (a failure, a
+#     cancellation, a result GitHub does not define, a context it cannot read, no `jq`): the verdict is
+#     the whole job, and "only `failure` fails" is the shape a tidy-up would leave it in.
+#
+# `release.yaml` carries none (consumers call it on a push alone), and neither does a composed
+# workflow, whose base's gate already reports through it, nor a standalone one. A failed job with a
+# job-level `continue-on-error` reaches `needs` as `success`, so an advisory job (Test 16) stays
+# advisory behind the gate. Canaries run first, so a parser that stops reading gates fails here.
+BAD_GATE="$(composition_check gate "$WORKFLOWS_DIR")"
+assert_empty "every base workflow ends in a gate that needs every job and fails on a failed or cancelled one" \
+  "$BAD_GATE"
 echo ""
 
 echo "================================"

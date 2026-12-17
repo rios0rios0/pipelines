@@ -490,6 +490,53 @@ jobs:
           SONAR_TOKEN: ${{ secrets.sonar_token }}
 
 
+  # The pipeline's one required check. It needs every other job of this file, so it concludes last,
+  # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
+  # off a pull request, an opt-in check, every job on a tag) passes. `always()`, never
+  # `!cancelled()`: a required check that is SKIPPED counts as passing, so a gate that skipped itself
+  # on a cancelled run would let the pull request merge. A consumer requires `<caller job> / gate`,
+  # or `<caller job> / <job> / gate` through a composed workflow: README.md, "One Required Check per
+  # Pipeline (`gate`)". `make test ONLY=workflow-composition` (Test 19) holds it in every base workflow.
+  gate:
+    name: 'gate'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions: {}
+    needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_govulncheck', 'tests-test_all', 'tests-test_extra', 'tests-test_pyramid', 'management-report_sonarqube' ]
+    if: ${{ always() }}
+    steps:
+      # The results come through the environment: the context also carries the outputs of every
+      # job it names, which must never reach the script as `${{ }}`.
+      - name: 'Verify that every job passed or was skipped'
+        run: |
+          # One `<job> <result>` line per needed job. Only `success` and `skipped` pass: `failure`,
+          # `cancelled`, any other result, and a context that cannot be read all fail the gate.
+          if ! command -v jq > /dev/null 2>&1; then
+            echo '::error::jq is required to read the results of the jobs this gate needs'
+            exit 1
+          fi
+          if ! results="$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')" \
+            || [ -z "$results" ]; then
+            echo '::error::the needs context holds no job results'
+            exit 1
+          fi
+          failed=0
+          while read -r job result; do
+            case "$result" in
+              'success' | 'skipped')
+                echo "$job: $result"
+                ;;
+              *)
+                echo "::error::$job concluded $result"
+                failed=1
+                ;;
+            esac
+          done <<< "$results"
+          exit "$failed"
+        shell: 'bash'
+        env:
+          NEEDS: "${{ toJSON(needs) }}"
+
+
 # 1 - this file MUST be inside ".github/workflows" because of GitHub Actions limitations
 # 2 - the recommended events to trigger this workflow and permissions are:
 # on:

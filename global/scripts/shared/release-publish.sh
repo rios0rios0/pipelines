@@ -3,9 +3,10 @@
 # release-publish.sh -- publish the draft release of a tag, once everything is attached to it.
 #
 # The Go binary delivery cuts its release as a DRAFT (the release step), uploads the archives and
-# their checksums into it (GoReleaser), attests their build provenance, and publishes it only
-# then, with this script. A draft is not a release yet: no one without push access sees it, it is
-# not the repository's latest release, and nothing about it is locked.
+# their checksums into it (GoReleaser), attests their build provenance and attaches the
+# attestation (`attestation-asset.sh`), and publishes it only then, with this script. A draft is
+# not a release yet: no one without push access sees it, it is not the repository's latest
+# release, and nothing about it is locked.
 #
 # Publishing last is what makes the flow work with GitHub's immutable releases, which lock a
 # release the moment it is published, its assets included: a release published first and filled

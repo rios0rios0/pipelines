@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `.github/CODEOWNERS` naming `@rios0rios0` the code owner of every path, so the code-owner review the default branch requires needs the owner''s approval'
+time: '2026-12-18T00:32:18.877338879Z'

@@ -1,0 +1,3 @@
+# The default branch's ruleset requires a code-owner review: with this file, every path
+# needs the owner's approval, whoever opened the pull request.
+* @rios0rios0

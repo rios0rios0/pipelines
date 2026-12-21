@@ -103,13 +103,15 @@ case "$key_dir_path/" in
   "$repository_path"/*)
     die "refusing to write the signing key inside the repository ('$key_dir_path'), where the pull request step would commit it"
     ;;
+  *) ;;
 esac
 
 key="$key_dir_path/signing_key"
 # From here on, a failure takes the key with it: nothing after this step may sign with it.
 fail() {
+  failure="$1"
   rm -f "$key"
-  die "$1"
+  die "$failure"
 }
 
 # An OpenSSH private key must end with a newline, which a pasted secret often lacks, and
@@ -130,15 +132,18 @@ user_id="$(printf '%s' "$owner" | jq -r '.id // empty')"
 name="$(printf '%s' "$owner" | jq -r '.name // empty')"
 case "$login" in
   '' | *[!A-Za-z0-9-]*) fail "the GitHub API named no usable login for the owner of 'dependency_updates_token'" ;;
+  *) ;;
 esac
 case "$user_id" in
   '' | *[!0-9]*) fail "the GitHub API named no numeric id for '$login'" ;;
+  *) ;;
 esac
 # The action parses `Name <email>` and refuses a blank name, so a display name it could misread,
 # or none, gives way to the login. A control character -- a newline above all -- would also split
 # the `$GITHUB_OUTPUT` line it is written on.
 case "$name" in
   *'<'* | *'>'* | *[[:cntrl:]]*) name="$login" ;;
+  *) ;;
 esac
 case "$name" in
   *[![:space:]]*) ;;

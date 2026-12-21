@@ -149,8 +149,8 @@ func lastLine(script string) string {
 // installPrefix is a test step's script without its last line: the install every test step shares.
 func installPrefix(step *yamldoc.Node) string {
 	script := strings.TrimSpace(step.Get("run").Text())
-	if cut := strings.LastIndex(script, "\n"); cut >= 0 {
-		return script[:cut]
+	if before, _, ok := strings.CutLast(script, "\n"); ok {
+		return before
 	}
 	return ""
 }

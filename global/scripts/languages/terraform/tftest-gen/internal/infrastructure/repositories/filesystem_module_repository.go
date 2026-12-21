@@ -43,6 +43,7 @@ func (r *FilesystemModuleRepository) SmokeTest() (string, bool, error) {
 // WriteSmokeTest writes the test, creating `tests/` -- but not the module --
 // when it is missing.
 func (r *FilesystemModuleRepository) WriteSmokeTest(content string) error {
+	// #nosec G301 -- `tests/` is a source directory of the user's module: see text.NewDirMode
 	err := os.Mkdir(paths.Join(r.root, "tests"), text.NewDirMode)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

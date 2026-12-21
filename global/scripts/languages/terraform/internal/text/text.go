@@ -25,11 +25,21 @@ import (
 var ErrInvalidUTF8 = errors.New("is not valid UTF-8")
 
 // NewFileMode and NewDirMode are the permissions a created file or directory
-// asks for before the umask, as any editor or `mkdir` would: generated files
-// are source the user commits, and reports are read by later CI steps.
+// asks for before the umask, as any editor or `mkdir` would: a generated file is
+// source the user commits, and owner-only it would be unreadable wherever the
+// checkout is read as another user -- by a non-root process in an image built
+// from it, for one, since Docker's COPY keeps the mode.
 const (
 	NewFileMode os.FileMode = 0o666
 	NewDirMode  os.FileMode = 0o777
+)
+
+// ReportFileMode and ReportDirMode are the permissions of a report: owner-only,
+// as dependency-updates writes its reports, since a report holds nothing another
+// user needs to read.
+const (
+	ReportFileMode os.FileMode = 0o600
+	ReportDirMode  os.FileMode = 0o750
 )
 
 // Space is [IsSpace] as a regular-expression character class, for the
@@ -209,9 +219,16 @@ func ReadReplacing(path string) (string, error) {
 	return Normalise(strings.ToValidUTF8(string(data), string(utf8.RuneError))), nil
 }
 
-// Write replaces a file's contents, creating it if needed.
+// Write replaces a file's contents, creating it if needed: for a file the user
+// commits. A report is written with WriteReport.
 func Write(path, content string) error {
+	// #nosec G306 -- source the user commits, created as an editor creates one: see NewFileMode
 	return os.WriteFile(path, []byte(content), NewFileMode)
+}
+
+// WriteReport replaces a report's contents, creating it owner-only if needed.
+func WriteReport(path, content string) error {
+	return os.WriteFile(path, []byte(content), ReportFileMode)
 }
 
 // EscapeXML escapes `&`, `<` and `>`. Quotes are NOT escaped: the reports have

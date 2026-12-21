@@ -87,7 +87,7 @@ func Write(results []entities.FileResult, directory, repository string) error {
 		return &OutsideError{Message: fmt.Sprintf(
 			"refusing to use '%s' as the report directory: it resolves outside the repository '%s'", directory, base)}
 	}
-	if err = os.MkdirAll(resolved, text.NewDirMode); err != nil {
+	if err = os.MkdirAll(resolved, text.ReportDirMode); err != nil {
 		return err
 	}
 	file, err := paths.Resolve(paths.Join(resolved, FileName))
@@ -97,5 +97,5 @@ func Write(results []entities.FileResult, directory, repository string) error {
 	if paths.Dir(file) != resolved {
 		return &OutsideError{Message: fmt.Sprintf("refusing to write the JUnit report outside '%s'", resolved)}
 	}
-	return text.Write(file, Render(results))
+	return text.WriteReport(file, Render(results))
 }

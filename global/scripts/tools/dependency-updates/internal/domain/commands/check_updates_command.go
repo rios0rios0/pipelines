@@ -314,7 +314,7 @@ func (c *CheckUpdatesCommand) candidates(task *entities.Task) ([]entities.Candid
 	if isRangePin(task) {
 		// npm resolves the newest release in the range at run time; the pin
 		// only ever moves the range, so the newest release is the candidate.
-		return []entities.Candidate{{Release: entities.Release{Version: task.Latest}}}, nil
+		return []entities.Candidate{{Version: task.Latest}}, nil
 	}
 	releases, err := c.releases.List(task)
 	if err != nil {

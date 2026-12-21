@@ -19,7 +19,7 @@ func daysAgo(days int) time.Time {
 }
 
 func candidate(version string, published time.Time, advisories ...entities.Advisory) entities.Candidate {
-	return entities.Candidate{Release: entities.Release{Version: version, Published: published}, Advisories: advisories}
+	return entities.Candidate{Version: version, Published: published, Advisories: advisories}
 }
 
 func policy() entities.SelectionPolicy {

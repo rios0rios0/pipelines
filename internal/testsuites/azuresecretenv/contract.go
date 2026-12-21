@@ -64,13 +64,16 @@ func secretContract() contract {
 		// `AWS_SECRET_ACCESS_KEY` carries "SECRET" in the middle and ends in the
 		// same `_KEY` that `SONAR_PROJECT_KEY` does, so no suffix rule separates
 		// them; they are named instead of loosening the rule and drowning the
-		// findings in configuration.
+		// findings in configuration. So is every private key, whose name ends in
+		// that `_KEY` too: `DEPENDENCY_UPDATES_SIGNING_KEY` is the SSH key the
+		// dependency-update job signs its pull request's commit with.
 		extra: map[string]bool{
-			"AWS_ACCESS_KEY_ID":     true,
-			"AWS_SECRET_ACCESS_KEY": true,
-			"AWS_SESSION_TOKEN":     true,
-			"GPG_PRIVATE_KEY":       true,
-			"SSH_PRIVATE_KEY":       true,
+			"AWS_ACCESS_KEY_ID":              true,
+			"AWS_SECRET_ACCESS_KEY":          true,
+			"AWS_SESSION_TOKEN":              true,
+			"DEPENDENCY_UPDATES_SIGNING_KEY": true,
+			"GPG_PRIVATE_KEY":                true,
+			"SSH_PRIVATE_KEY":                true,
 		},
 		// Credentials consumed by a tool that reads the environment directly, so
 		// no script in this repository ever names them. Each entry names the step
@@ -119,12 +122,16 @@ func secretContract() contract {
 			"CI_REGISTRY_PASSWORD": gitLabPredefined,
 			// Consumed only by GitHub Actions workflows, where a secret is never
 			// ambient and must always be passed explicitly -- a different contract,
-			// enforced by the workflows themselves.
-			"CLAUDE_CODE_OAUTH_TOKEN": "GitHub Actions only; secrets are never ambient there",
-			"GH_TOKEN":                "GitHub Actions only; no Azure consumer",
-			"GITHUB_TOKEN":            "GitHub Actions only; no Azure consumer",
-			"SSH_PRIVATE_KEY":         "documentation example in a GitLab comment, not a consumed variable",
-			"GPG_PRIVATE_KEY":         "GitHub Actions release signing only; no Azure consumer",
+			// enforced by the workflows themselves. dependency-updates.yaml hands its
+			// token and signing key to global/scripts/tools/dependency-updates/signing.sh
+			// through the step's `env:`, and no Azure template runs that script.
+			"CLAUDE_CODE_OAUTH_TOKEN":        gitHubActionsOnly,
+			"DEPENDENCY_UPDATES_TOKEN":       gitHubActionsOnly,
+			"DEPENDENCY_UPDATES_SIGNING_KEY": gitHubActionsOnly,
+			"GH_TOKEN":                       "GitHub Actions only; no Azure consumer",
+			"GITHUB_TOKEN":                   "GitHub Actions only; no Azure consumer",
+			"SSH_PRIVATE_KEY":                "documentation example in a GitLab comment, not a consumed variable",
+			"GPG_PRIVATE_KEY":                "GitHub Actions release signing only; no Azure consumer",
 			// Passed to Gradle as a `-P` property through a task input. Task inputs
 			// resolve secret variables, so the ambient-environment defect does not
 			// apply to this path.
@@ -136,5 +143,6 @@ func secretContract() contract {
 // The reasons several exempt credentials share.
 const (
 	awsServiceConnection = "service connection injects it; the variables fallback guards on absence"
+	gitHubActionsOnly    = "GitHub Actions only; secrets are never ambient there"
 	gitLabPredefined     = "GitLab predefined; GitLab injects masked variables too"
 )

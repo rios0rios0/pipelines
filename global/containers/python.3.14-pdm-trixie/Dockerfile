@@ -17,7 +17,7 @@
 # needs them. A project that compiles a C extension with no wheel, or renders with
 # Pango, extends this image with what it needs. The unprivileged user is the 3.13
 # image's `app_user`, which images built on this one switch to.
-FROM python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python:3.14-slim-trixie@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76
 
 # Pinned and binary-only, matching global/scripts/shared/pinned-versions.sh.
 # An unversioned install bakes whatever PyPI served on build day into the

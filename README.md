@@ -2024,14 +2024,37 @@ repository permissions set to *Read and write*: **Contents**, **Pull requests** 
 `repo` and `workflow` scopes.
 
 With it, the pull request is opened under your account and its checks run. Two
-things follow from that, and neither is a fault: its commits are not signed
-(GitHub signs these commits only for a bot's token), and you cannot approve a
-pull request your own token opened -- so a ruleset that requires signed commits or
-an approving review needs your bypass, or a second person, to merge it. A token
-from a separate machine account fixes the second. A GitHub App would fix both,
-but an App token expires within the hour, so it cannot simply be stored as the
-secret; the workflow would have to mint one on every run, which it does not do yet.
-Fine-grained tokens also expire (at most a year), so set a reminder to rotate it.
+things follow from that, and neither is a fault: GitHub never signs the commits a
+personal access token makes, and you cannot approve a pull request your own token
+opened -- so a ruleset that requires signed commits or an approving review holds
+the pull request, auto-merge included, until somebody bypasses it. A token from a
+separate machine account fixes the second; a signing key, below, fixes the first.
+A GitHub App would fix both, but an App token expires within the hour, so it
+cannot simply be stored as the secret; the workflow would have to mint one on
+every run, which it does not do yet. Fine-grained tokens also expire (at most a
+year), so set a reminder to rotate it.
+
+**Signing its commits.** Give the workflow the SSH signing key of the account
+that owns the token, and it commits through git instead of GitHub's API, signed
+as that account, so GitHub shows the commit as *Verified*:
+
+1. Create a key without a passphrase:
+   `ssh-keygen -t ed25519 -N '' -C 'dependency updates' -f signing_key`.
+2. Add `signing_key.pub` to the token's account as a **Signing Key** (Settings →
+   SSH and GPG keys → New SSH key, *Key type* set to *Signing Key*). The same key
+   added only as an authentication key does not count: GitHub verifies a
+   signature against the account's signing keys alone.
+3. Store the whole private key file as the `DEPENDENCY_UPDATES_SIGNING_KEY`
+   repository secret, and leave no copy of it on disk.
+
+The run checks the key before it commits anything: a key that is not a
+passphrase-free OpenSSH private key, or that is not one of the token owner's
+signing keys, fails the run by name, since GitHub would hold an unverified commit
+exactly like an unsigned one. The commit names the account at its
+`<id>+<login>@users.noreply.github.com` address, which GitHub always counts as
+one of its verified emails, and the key is written outside the checkout, so it
+can never be committed. Without the secret nothing changes: the commit is
+unsigned, and the run says so.
 
 **From another repository**, it pins and proposes that repository's actions and
 images. The caller has to grant both permissions -- GitHub checks a called
@@ -2053,6 +2076,8 @@ jobs:
     secrets:
       # Required as soon as an update touches .github/workflows/ -- see above.
       dependency_updates_token: '${{ secrets.DEPENDENCY_UPDATES_TOKEN }}'
+      # Optional: signs its commits as the token's owner -- see above.
+      dependency_updates_signing_key: '${{ secrets.DEPENDENCY_UPDATES_SIGNING_KEY }}'
 ```
 
 `report_only: true` reports without opening a pull request or failing, and a run

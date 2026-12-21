@@ -9,9 +9,11 @@ import (
 	"github.com/rios0rios0/pipelines/global/scripts/tools/test-pyramid/internal/domain/entities"
 )
 
+// The reports are owner-only, as dependency-updates writes its reports: they hold nothing
+// another user needs to read.
 const (
-	reportFileMode      = 0o644
-	reportDirectoryMode = 0o755
+	reportFileMode      = 0o600
+	reportDirectoryMode = 0o750
 )
 
 // Classification is a tree's per-file decisions, as tab-separated values: the audit trail that

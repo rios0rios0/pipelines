@@ -106,8 +106,8 @@ var (
 // `knip@6.32.2`, `bundler-audit:0.9.3`).
 func SpecVersion(value string) string {
 	for _, separator := range []string{"==", "@", ":"} {
-		if index := strings.LastIndex(value, separator); index >= 0 {
-			return value[index+len(separator):]
+		if _, after, ok := strings.CutLast(value, separator); ok {
+			return after
 		}
 	}
 	return value

@@ -108,8 +108,8 @@ func Run(arguments []string, stdout, stderr io.Writer) int {
 	for _, warning := range result.Warnings {
 		_, _ = fmt.Fprintln(stderr, warning)
 	}
-	if err = os.MkdirAll(paths.Dir(output), text.NewDirMode); err == nil {
-		err = text.Write(output, entities.Render(result.Coverage))
+	if err = os.MkdirAll(paths.Dir(output), text.ReportDirMode); err == nil {
+		err = text.WriteReport(output, entities.Render(result.Coverage))
 	}
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "ERROR: %s\n", err)

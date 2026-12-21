@@ -106,8 +106,7 @@ func (r *OSVImageScannerRepository) scan(reference string) (entities.ImageScan, 
 	}
 	defer func() { _ = os.RemoveAll(directory) }()
 	if err = r.exporter.Export(reference, filepath.Join(directory, "image.tar")); err != nil {
-		var notScannable *NotScannableError
-		if errors.As(err, &notScannable) {
+		if notScannable, ok := errors.AsType[*NotScannableError](err); ok {
 			return entities.ImageScan{Reference: reference, Skipped: notScannable.Reason}, nil
 		}
 		return entities.ImageScan{}, err
@@ -134,8 +133,7 @@ func (r *OSVImageScannerRepository) run(directory string) ([]byte, error) {
 	command.Stderr = &stderr
 	err := command.Run()
 	exitCode := 0
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		exitCode = exit.ExitCode()
 	}
 	switch {

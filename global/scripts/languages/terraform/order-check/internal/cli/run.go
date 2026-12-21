@@ -87,8 +87,8 @@ func parser() flags.Parser {
 // Run is the whole command, writing to `stdout` and `stderr` and returning
 // the exit status.
 func Run(arguments []string, stdout, stderr io.Writer) int {
-	values, code, ok := parser().Parse(arguments, stdout, stderr)
-	if !ok {
+	values, code, parsed := parser().Parse(arguments, stdout, stderr)
+	if !parsed {
 		return code
 	}
 	root, err := paths.Resolve(values.String("--repo-dir"))
@@ -109,8 +109,7 @@ func Run(arguments []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		err = reports.Write(results, paths.Join(root, values.String("--report")), root)
 	}
-	var outside *reports.OutsideError
-	if errors.As(err, &outside) {
+	if outside, ok := errors.AsType[*reports.OutsideError](err); ok {
 		_, _ = fmt.Fprintln(stderr, outside.Message)
 		return exitFailed
 	}

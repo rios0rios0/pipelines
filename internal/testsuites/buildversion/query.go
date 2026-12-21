@@ -50,8 +50,7 @@ func answer(path, expression string) string {
 			return result.render()
 		}
 	}
-	var failed *queryError
-	if errors.As(err, &failed) {
+	if failed, ok := errors.AsType[*queryError](err); ok {
 		return failed.Error()
 	}
 	return (&queryError{kind: "Error", message: err.Error()}).Error()

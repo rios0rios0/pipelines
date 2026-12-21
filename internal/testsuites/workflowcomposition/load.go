@@ -276,7 +276,7 @@ func (c *converter) entry(keyNode, valueNode *yaml.Node, earlier []keyed) (keyed
 	if err != nil {
 		return keyed{}, err
 	}
-	return keyed{pair: pair{key: key, value: resolved}, line: keyNode.Line}, nil
+	return keyed{key: key, value: resolved, line: keyNode.Line}, nil
 }
 
 // place adds a pair to a mapping being built: a key it already holds keeps its position and takes

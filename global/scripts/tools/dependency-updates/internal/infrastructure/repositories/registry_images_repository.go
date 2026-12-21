@@ -26,8 +26,8 @@ func manifestMediaTypes() string {
 func SplitImage(reference string) (string, string, string) {
 	head, _, _ := strings.Cut(reference, "@")
 	repository, tag := head, "latest"
-	if index := strings.LastIndex(head, ":"); index >= 0 {
-		repository, tag = head[:index], head[index+1:]
+	if before, after, ok := strings.CutLast(head, ":"); ok {
+		repository, tag = before, after
 	}
 	first, rest, nested := strings.Cut(repository, "/")
 	if nested && (strings.ContainsAny(first, ".:") || first == "localhost") {

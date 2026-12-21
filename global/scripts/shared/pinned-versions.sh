@@ -227,10 +227,10 @@ OSV_SCANNER_SHA256_ARM64="983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22
 # digest the way it does for any release binary. The wheel's dependencies are
 # resolved by pip within the ranges the wheel declares, binary-only.
 # upstream: pypi checkov
-CHECKOV_PINNED_VERSION="3.4.14"
+CHECKOV_PINNED_VERSION="3.4.15"
 CHECKOV_VERSION="${CHECKOV_VERSION:-${CHECKOV_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/c/checkov/checkov-{version}-py3-none-any.whl
-CHECKOV_SHA256="8d3f647d24efd27552aed22084067afef080e767be91dc7c4c24d5f77fb021cc"
+CHECKOV_SHA256="a317eefbf599a08d832dfce6bab33d38bcc229f1abdd3a818b6eccc3ffeb06f0"
 
 # --- Language tooling --------------------------------------------------------
 
@@ -272,9 +272,9 @@ GOLANGCI_LINT_SHA256_ARM64="528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc
 # upstream: github-release maratori/golangci-lint-config ceiling=GOLANGCI_LINT
 # vendored: global/scripts/languages/golang/golangci-lint/.golangci.yml
 # osv: none
-GOLANGCI_LINT_CONFIG_PINNED_VERSION="2.15.0"
+GOLANGCI_LINT_CONFIG_PINNED_VERSION="2.16.0"
 # asset: https://raw.githubusercontent.com/maratori/golangci-lint-config/v{version}/.golangci.yml
-GOLANGCI_LINT_CONFIG_SHA256="eea4d8fed758ad1e0c4ca70064f1148f7bd167079a8e1ac12504d18f1a7a866a"
+GOLANGCI_LINT_CONFIG_SHA256="545cbf0088908dcf408eb1b4801eef69953360dfe7a61e726088da31ec5e1a8c"
 
 # Guardsquare publishes no checksum manifest, so this digest rests on the asset
 # alone.
@@ -411,12 +411,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.30"
+FLYCTL_PINNED_VERSION="0.5.33"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="211252882eb20d7bb3b171450329be0ba8727cff825151f27fe9c64b3dc4de69"
+FLYCTL_SHA256_X86_64="56468699d01cdc278ad5b6269e7f5f74bc0ab63863f96c4c1b8f0873881d6a57"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="00d09f2debf50a77e2aff0835f8cb51f18e6fc9ded372eddff0d7a6d51e1a61b"
+FLYCTL_SHA256_ARM64="bdc103ea44b3db4f09321fec49991616a65ad16d2ac22d8e3270eca6463ad036"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -455,16 +455,16 @@ CRANE_SHA256_ARM64="898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab
 # upstream: github-release mikefarah/yq
 # osv: Go github.com/mikefarah/yq/v4
 # checksums: https://github.com/mikefarah/yq/releases/download/v{version}/checksums-bsd
-YQ_PINNED_VERSION="4.54.3"
+YQ_PINNED_VERSION="4.55.1"
 YQ_VERSION="${YQ_VERSION:-${YQ_PINNED_VERSION}}"
 # asset: https://github.com/mikefarah/yq/releases/download/v{version}/yq_linux_amd64
-YQ_SHA256_LINUX_AMD64="129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973"
+YQ_SHA256_LINUX_AMD64="6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9"
 # asset: https://github.com/mikefarah/yq/releases/download/v{version}/yq_linux_arm64
-YQ_SHA256_LINUX_ARM64="89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67"
+YQ_SHA256_LINUX_ARM64="69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9"
 # asset: https://github.com/mikefarah/yq/releases/download/v{version}/yq_darwin_amd64
-YQ_SHA256_DARWIN_AMD64="96d5105ffd693d6845c54fbd825b2d1bbdb8619e0a2ce6af95e5654e841e0984"
+YQ_SHA256_DARWIN_AMD64="112156510d0b78a31ed1a6dc7277bf6c7e7b8914a5792e6df3864614e2947a4d"
 # asset: https://github.com/mikefarah/yq/releases/download/v{version}/yq_darwin_arm64
-YQ_SHA256_DARWIN_ARM64="a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593"
+YQ_SHA256_DARWIN_ARM64="62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13"
 
 # The npm-published deploy clients (`wrangler`, `vercel`, `netlify-cli`) talk to
 # a hosted API the vendor versions on their side, so these are the majors this
@@ -548,7 +548,7 @@ STOML_SHA256_AMD64="8420ad10d39ca568234186be89a60f8a8ece29bc2a91b4c8ad2e00ef73b6
 # ever proved the bytes matched whatever version it chose -- integrity without
 # identity.
 # upstream: goproxy golang.org/x/vuln
-GOVULNCHECK_PINNED_VERSION="v1.10.0"
+GOVULNCHECK_PINNED_VERSION="v1.11.0"
 GOVULNCHECK_VERSION="${GOVULNCHECK_VERSION:-${GOVULNCHECK_PINNED_VERSION}}"
 # upstream: goproxy gotest.tools/gotestsum
 GOTESTSUM_PINNED_VERSION="v1.13.0"
@@ -559,7 +559,7 @@ GOTESTSUM_VERSION="${GOTESTSUM_VERSION:-${GOTESTSUM_PINNED_VERSION}}"
 GOCOVMERGE_PINNED_VERSION="v0.0.0-20160331181800-b5bfa59ec0ad"
 GOCOVMERGE_VERSION="${GOCOVMERGE_VERSION:-${GOCOVMERGE_PINNED_VERSION}}"
 # upstream: goproxy github.com/boumenot/gocover-cobertura
-GOCOVER_COBERTURA_PINNED_VERSION="v1.5.0"
+GOCOVER_COBERTURA_PINNED_VERSION="v1.6.0"
 GOCOVER_COBERTURA_VERSION="${GOCOVER_COBERTURA_VERSION:-${GOCOVER_COBERTURA_PINNED_VERSION}}"
 # upstream: goproxy github.com/jstemmer/go-junit-report/v2
 GO_JUNIT_REPORT_PINNED_VERSION="v2.1.0"
@@ -606,4 +606,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.55.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.56.0}"

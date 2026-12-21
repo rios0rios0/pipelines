@@ -234,6 +234,10 @@ echo "6. The pull request's commit is signed by the token's owner"
 # keys are generated here and never leave this directory.
 SIGNING="$SCRIPTS_DIR/global/scripts/tools/dependency-updates/signing.sh"
 SIGN_WORK="$WORK/signing"
+# The token's stand-in. The stub reads it from its environment, so it can tell
+# where the token arrived without the suite repeating the value.
+FIXTURE_TOKEN='fixture-token-placeholder'
+export FIXTURE_TOKEN
 mkdir -p "$SIGN_WORK/bin"
 ssh-keygen -q -t ed25519 -N '' -C 'fixture owner' -f "$SIGN_WORK/owner_key"
 ssh-keygen -q -t ed25519 -N '' -C 'fixture stranger' -f "$SIGN_WORK/stranger_key"
@@ -241,9 +245,9 @@ ssh-keygen -q -t ed25519 -N 'fixture-passphrase' -f "$SIGN_WORK/locked_key"
 cat > "$SIGN_WORK/bin/gh" << 'STUB'
 #!/usr/bin/env bash
 # The token must arrive in the environment, never on the command line.
-[[ "${GH_TOKEN:-}" == 'fixture-token-placeholder' ]] || { echo "gh stub: GH_TOKEN is not the token" >&2; exit 1; }
+[[ "${GH_TOKEN:-}" == "${FIXTURE_TOKEN:?}" ]] || { echo "gh stub: GH_TOKEN is not the token" >&2; exit 1; }
 for argument in "$@"; do
-  [[ "$argument" == *fixture-token-placeholder* ]] && { echo "gh stub: the token is on the command line" >&2; exit 1; }
+  [[ "$argument" == *"$FIXTURE_TOKEN"* ]] && { echo "gh stub: the token is on the command line" >&2; exit 1; }
 done
 # A gateway error answers with its HTML page on stdout, as `gh api` prints an
 # error's body, and a non-zero exit: once, when FIXTURE_FAIL_ONCE names a file
@@ -286,7 +290,7 @@ assert_contains "under the action's default committer" "$(cat "$SIGN_WORK/job-to
 assert_contains "and author, which it parses even then" "$(cat "$SIGN_WORK/job-token/out")" \
   "author=fixture-actor <7+fixture-actor@users.noreply.github.com>"
 
-run_signing token-without-key 'fixture-token-placeholder' ''
+run_signing token-without-key "$FIXTURE_TOKEN" ''
 assert_eq "a token without a key: the script succeeds" "0" "$STATUS"
 assert_contains "and leaves the commit to the API, as before" "$(cat "$SIGN_WORK/token-without-key/out")" "sign-commits=true"
 assert_contains "saying the commit is unsigned and how to sign it" "$(cat "$SIGN_WORK/token-without-key/err")" \
@@ -298,7 +302,7 @@ assert_contains "with a warning" "$(cat "$SIGN_WORK/key-without-token/err")" "::
 assert_eq "and configures no signing" "" "$(git -C "$SIGN_WORK/key-without-token/repository" config --local --get gpg.format || true)"
 
 # A secret pasted on Windows: carriage returns, and no newline after the last line.
-run_signing owner-key 'fixture-token-placeholder' "$(awk '{ printf "%s\r\n", $0 }' "$SIGN_WORK/owner_key")"
+run_signing owner-key "$FIXTURE_TOKEN" "$(awk '{ printf "%s\r\n", $0 }' "$SIGN_WORK/owner_key")"
 OWNER_OUT="$(cat "$SIGN_WORK/owner-key/out")"
 assert_eq "the owner's key, pasted with CRLF: the script succeeds" "0" "$STATUS"
 assert_contains "the action commits through git" "$OWNER_OUT" "sign-commits=false"
@@ -324,33 +328,33 @@ fi
 assert_eq "and the key is not among the files the action would commit" "" \
   "$(git -C "$SIGN_WORK/owner-key/repository" status --porcelain --untracked-files=all)"
 
-FIXTURE_REGISTERED="$SIGN_WORK/stranger_key.pub" run_signing stranger-key 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+FIXTURE_REGISTERED="$SIGN_WORK/stranger_key.pub" run_signing stranger-key "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/owner_key")"
 assert_eq "a key the owner never registered fails the step" "1" "$STATUS"
 assert_contains "naming the owner it is not a signing key of" "$(cat "$SIGN_WORK/stranger-key/err")" \
   "is not a signing key of 'fixture-bot'"
 assert_eq "and takes the key with it" "" "$(find "$SIGN_WORK/stranger-key/key" -type f 2> /dev/null)"
 assert_eq "and configures no signing" "" "$(git -C "$SIGN_WORK/stranger-key/repository" config --local --get gpg.format || true)"
 
-run_signing not-a-key 'fixture-token-placeholder' 'fixture-key-placeholder'
+run_signing not-a-key "$FIXTURE_TOKEN" 'fixture-key-placeholder'
 assert_eq "a value that is no private key fails the step" "1" "$STATUS"
 assert_contains "saying what to store" "$(cat "$SIGN_WORK/not-a-key/err")" "is not a passphrase-free OpenSSH private key"
 
-run_signing locked-key 'fixture-token-placeholder' "$(cat "$SIGN_WORK/locked_key")"
+run_signing locked-key "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/locked_key")"
 assert_eq "a key behind a passphrase fails rather than prompting" "1" "$STATUS"
 
-KEY_DIR="$SIGN_WORK/key-inside/repository/.signing" run_signing key-inside 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+KEY_DIR="$SIGN_WORK/key-inside/repository/.signing" run_signing key-inside "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/owner_key")"
 assert_eq "a key directory inside the repository is refused" "1" "$STATUS"
 assert_contains "because the action would commit the key" "$(cat "$SIGN_WORK/key-inside/err")" "inside the repository"
 assert_eq "and nothing is written there" "" "$(find "$SIGN_WORK/key-inside/repository/.signing" -type f 2> /dev/null)"
 
-FIXTURE_NAME='"Evil <evil@example.com>"' run_signing odd-name 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+FIXTURE_NAME='"Evil <evil@example.com>"' run_signing odd-name "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/owner_key")"
 assert_contains "a display name the action could misread gives way to the login" "$(cat "$SIGN_WORK/odd-name/out")" \
   "committer=fixture-bot <42+fixture-bot@users.noreply.github.com>"
-FIXTURE_NAME='null' run_signing no-name 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+FIXTURE_NAME='null' run_signing no-name "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/owner_key")"
 assert_contains "and so does no display name at all" "$(cat "$SIGN_WORK/no-name/out")" \
   "committer=fixture-bot <42+fixture-bot@users.noreply.github.com>"
 
-FIXTURE_FAIL_ONCE="$SIGN_WORK/failed-once" run_signing gateway-blip 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+FIXTURE_FAIL_ONCE="$SIGN_WORK/failed-once" run_signing gateway-blip "$FIXTURE_TOKEN" "$(cat "$SIGN_WORK/owner_key")"
 assert_eq "a gateway error the retry outlives does not fail the step" "0" "$STATUS"
 assert_contains "and the answer read is the one that succeeded" "$(cat "$SIGN_WORK/gateway-blip/out")" "committer=$OWNER"
 echo ""

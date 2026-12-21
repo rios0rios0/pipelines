@@ -245,6 +245,15 @@ cat > "$SIGN_WORK/bin/gh" << 'STUB'
 for argument in "$@"; do
   [[ "$argument" == *fixture-token-placeholder* ]] && { echo "gh stub: the token is on the command line" >&2; exit 1; }
 done
+# A gateway error answers with its HTML page on stdout, as `gh api` prints an
+# error's body, and a non-zero exit: once, when FIXTURE_FAIL_ONCE names a file
+# that does not exist yet.
+if [[ -n "${FIXTURE_FAIL_ONCE:-}" && ! -e "$FIXTURE_FAIL_ONCE" ]]; then
+  : > "$FIXTURE_FAIL_ONCE"
+  echo '<html><body><h1>502 Bad Gateway</h1></body></html>'
+  echo "gh: HTTP 502" >&2
+  exit 1
+fi
 case "$*" in
   'api user') printf '{"login":"fixture-bot","id":42,"name":%s}\n' "${FIXTURE_NAME:-\"Fixture Bot\"}" ;;
   'api users/fixture-bot/ssh_signing_keys?per_page=100')
@@ -340,6 +349,10 @@ assert_contains "a display name the action could misread gives way to the login"
 FIXTURE_NAME='null' run_signing no-name 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
 assert_contains "and so does no display name at all" "$(cat "$SIGN_WORK/no-name/out")" \
   "committer=fixture-bot <42+fixture-bot@users.noreply.github.com>"
+
+FIXTURE_FAIL_ONCE="$SIGN_WORK/failed-once" run_signing gateway-blip 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+assert_eq "a gateway error the retry outlives does not fail the step" "0" "$STATUS"
+assert_contains "and the answer read is the one that succeeded" "$(cat "$SIGN_WORK/gateway-blip/out")" "committer=$OWNER"
 echo ""
 
 echo "=========================================="

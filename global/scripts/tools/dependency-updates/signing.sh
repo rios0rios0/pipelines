@@ -47,12 +47,14 @@ die() {
 }
 
 # `gh api <path>` with the token in the environment, never on the command line, asked three times
-# so a gateway blip is not a failed run. SIGNING_RETRY_DELAY (seconds, default 2) is multiplied by
-# the attempt number.
+# so a gateway blip is not a failed run. Only the answer that succeeded is printed: `gh api` writes
+# an error's body to stdout too, and a failed attempt's body before the good one would not parse.
+# SIGNING_RETRY_DELAY (seconds, default 2) is multiplied by the attempt number.
 api_get() {
   attempt=1
   while :; do
-    if GH_TOKEN="$DEPENDENCY_UPDATES_TOKEN" gh api "$1"; then
+    if response="$(GH_TOKEN="$DEPENDENCY_UPDATES_TOKEN" gh api "$1")"; then
+      printf '%s\n' "$response"
       return 0
     fi
     [ "$attempt" -ge 3 ] && return 1

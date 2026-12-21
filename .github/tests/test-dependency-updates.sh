@@ -173,7 +173,28 @@ assert_contains "it provisions Go to build the tool" "$SCHEDULED" "actions/setup
 assert_contains "the job may push the update branch" "$SCHEDULED" "contents: 'write'"
 assert_contains "and open the pull request" "$SCHEDULED" "pull-requests: 'write'"
 assert_contains "through a SHA-pinned create-pull-request" "$SCHEDULED" "peter-evans/create-pull-request@"
-assert_contains "with verified commits" "$SCHEDULED" "sign-commits: true"
+assert_contains "the optional signing key is a declared secret" "$SCHEDULED" "dependency_updates_signing_key:"
+assert_contains "which reaches the signing step through the environment" "$SCHEDULED" \
+  'DEPENDENCY_UPDATES_SIGNING_KEY: "${{ secrets.dependency_updates_signing_key }}"'
+assert_contains "signing.sh decides how the commit is signed" "$SCHEDULED" \
+  '"$GITHUB_WORKSPACE/.pipelines/global/scripts/tools/dependency-updates/signing.sh" \'
+assert_contains "and keeps the key outside the checkout the action commits" "$SCHEDULED" \
+  '"$GITHUB_WORKSPACE/repository" "$RUNNER_TEMP/dependency-updates-signing" >> "$GITHUB_OUTPUT"'
+assert_contains "the action signs as that step decided" "$SCHEDULED" \
+  'sign-commits: "${{ steps.signing.outputs.sign-commits }}"'
+assert_contains "and names the committer it decided" "$SCHEDULED" \
+  'committer: "${{ steps.signing.outputs.committer }}"'
+assert_contains "and the author" "$SCHEDULED" 'author: "${{ steps.signing.outputs.author }}"'
+SIGNING_LINE="$(grep -n "name: 'Prepare the commit signature'" "$WORKFLOW" | cut -d: -f1)"
+PULL_REQUEST_LINE="$(grep -n "name: 'Open or update the pull request'" "$WORKFLOW" | cut -d: -f1)"
+if [[ -n "$SIGNING_LINE" && -n "$PULL_REQUEST_LINE" && "$SIGNING_LINE" -lt "$PULL_REQUEST_LINE" ]]; then
+  pass "the signature is prepared before the pull request step commits"
+else
+  fail "the signature is prepared before the pull request step commits" \
+    "signing step at line '${SIGNING_LINE}', pull request step at line '${PULL_REQUEST_LINE}'"
+fi
+assert_eq "and under the same condition, so the outputs exist whenever that step runs" "2" \
+  "$(grep -cF "if: \"steps.mode.outputs.mode == 'pull-request' && steps.check.outputs.status != '2' && steps.guard.outputs.proceed == 'true'\"" "$WORKFLOW")"
 assert_contains "built only from the scanned repository's own checkout" "$SCHEDULED" "path: 'repository'"
 assert_contains "after the guard has had its say" "$SCHEDULED" "run.sh\" guard"
 assert_eq "neither checkout leaves credentials behind for the updater" "2" \
@@ -201,6 +222,124 @@ assert_contains "it reads the repository and nothing more" "$VERIFY" "contents: 
 assert_contains "it fails the check when verification fails" "$VERIFY" "steps.verify.outputs.status != '0'"
 assert_contains "the proof is posted where the reviewer reads" "$VERIFY" "marocchino/sticky-pull-request-comment@"
 assert_contains "only on a pull request that moves a pin" "$VERIFY" "steps.verify.outputs.changes != '0'"
+echo ""
+
+# --------------------------------------------------------------------------- #
+echo "6. The pull request's commit is signed by the token's owner"
+# --------------------------------------------------------------------------- #
+# `create-pull-request` never signs a personal access token's commits, so a rule
+# requiring signed commits held every pull request the scheduled job opened.
+# `signing.sh` signs them with the owner's SSH key instead. A stub `gh` plays the
+# GitHub API: the token's owner, and the signing keys GitHub lists for them. The
+# keys are generated here and never leave this directory.
+SIGNING="$SCRIPTS_DIR/global/scripts/tools/dependency-updates/signing.sh"
+SIGN_WORK="$WORK/signing"
+mkdir -p "$SIGN_WORK/bin"
+ssh-keygen -q -t ed25519 -N '' -C 'fixture owner' -f "$SIGN_WORK/owner_key"
+ssh-keygen -q -t ed25519 -N '' -C 'fixture stranger' -f "$SIGN_WORK/stranger_key"
+ssh-keygen -q -t ed25519 -N 'fixture-passphrase' -f "$SIGN_WORK/locked_key"
+cat > "$SIGN_WORK/bin/gh" << 'STUB'
+#!/usr/bin/env bash
+# The token must arrive in the environment, never on the command line.
+[[ "${GH_TOKEN:-}" == 'fixture-token-placeholder' ]] || { echo "gh stub: GH_TOKEN is not the token" >&2; exit 1; }
+for argument in "$@"; do
+  [[ "$argument" == *fixture-token-placeholder* ]] && { echo "gh stub: the token is on the command line" >&2; exit 1; }
+done
+case "$*" in
+  'api user') printf '{"login":"fixture-bot","id":42,"name":%s}\n' "${FIXTURE_NAME:-\"Fixture Bot\"}" ;;
+  'api users/fixture-bot/ssh_signing_keys?per_page=100')
+    printf '[{"id":1,"key":"%s"}]\n' "$(cut -d' ' -f1,2 "$FIXTURE_REGISTERED")" ;;
+  *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$SIGN_WORK/bin/gh"
+
+# run_signing <case> <token> <key>: a fresh repository per case; the script's
+# stdout lands in <case>/out, its stderr in <case>/err, its status in STATUS.
+run_signing() {
+  local case_dir="$SIGN_WORK/$1"
+  mkdir -p "$case_dir/repository"
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$case_dir/repository" init -q
+  STATUS=0
+  PATH="$SIGN_WORK/bin:$PATH" GITHUB_ACTOR='fixture-actor' GITHUB_ACTOR_ID='7' SIGNING_RETRY_DELAY=0 \
+    DEPENDENCY_UPDATES_TOKEN="$2" DEPENDENCY_UPDATES_SIGNING_KEY="$3" \
+    "$SIGNING" "$case_dir/repository" "${KEY_DIR:-$case_dir/key}" > "$case_dir/out" 2> "$case_dir/err" || STATUS=$?
+}
+FIXTURE_REGISTERED="$SIGN_WORK/owner_key.pub"
+export FIXTURE_REGISTERED
+OWNER="Fixture Bot <42+fixture-bot@users.noreply.github.com>"
+DEFAULT_COMMITTER='committer=github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>'
+
+run_signing job-token '' ''
+assert_eq "the job's own token: the script succeeds" "0" "$STATUS"
+assert_contains "and GitHub signs the commit" "$(cat "$SIGN_WORK/job-token/out")" "sign-commits=true"
+assert_contains "under the action's default committer" "$(cat "$SIGN_WORK/job-token/out")" "$DEFAULT_COMMITTER"
+assert_contains "and author, which it parses even then" "$(cat "$SIGN_WORK/job-token/out")" \
+  "author=fixture-actor <7+fixture-actor@users.noreply.github.com>"
+
+run_signing token-without-key 'fixture-token-placeholder' ''
+assert_eq "a token without a key: the script succeeds" "0" "$STATUS"
+assert_contains "and leaves the commit to the API, as before" "$(cat "$SIGN_WORK/token-without-key/out")" "sign-commits=true"
+assert_contains "saying the commit is unsigned and how to sign it" "$(cat "$SIGN_WORK/token-without-key/err")" \
+  "Pass 'dependency_updates_signing_key'"
+
+run_signing key-without-token '' "$(cat "$SIGN_WORK/owner_key")"
+assert_contains "a key without a token is ignored" "$(cat "$SIGN_WORK/key-without-token/out")" "sign-commits=true"
+assert_contains "with a warning" "$(cat "$SIGN_WORK/key-without-token/err")" "::warning::"
+assert_eq "and configures no signing" "" "$(git -C "$SIGN_WORK/key-without-token/repository" config --local --get gpg.format || true)"
+
+# A secret pasted on Windows: carriage returns, and no newline after the last line.
+run_signing owner-key 'fixture-token-placeholder' "$(awk '{ printf "%s\r\n", $0 }' "$SIGN_WORK/owner_key")"
+OWNER_OUT="$(cat "$SIGN_WORK/owner-key/out")"
+assert_eq "the owner's key, pasted with CRLF: the script succeeds" "0" "$STATUS"
+assert_contains "the action commits through git" "$OWNER_OUT" "sign-commits=false"
+assert_contains "as the owner, at the no-reply address GitHub verifies against" "$OWNER_OUT" "committer=$OWNER"
+assert_contains "who is the author too" "$OWNER_OUT" "author=$OWNER"
+assert_eq "and nothing else reaches the step's outputs" "3" "$(wc -l < "$SIGN_WORK/owner-key/out" | tr -d ' ')"
+assert_eq "the key sits outside the repository, readable by its owner alone" "$SIGN_WORK/owner-key/key/signing_key" \
+  "$(find "$SIGN_WORK/owner-key/key/signing_key" -perm 600 2> /dev/null)"
+assert_eq "git signs with it" "ssh $SIGN_WORK/owner-key/key/signing_key true" \
+  "$(git -C "$SIGN_WORK/owner-key/repository" config --local --get gpg.format) $(git -C "$SIGN_WORK/owner-key/repository" config --local --get user.signingkey) $(git -C "$SIGN_WORK/owner-key/repository" config --local --get commit.gpgsign)"
+# The commit the action makes: its identity in `-c` options, as `git commit` is run there.
+# Away from the global configuration and hooks of whoever runs this suite.
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$SIGN_WORK/owner-key/repository" -c author.name='Fixture Bot' -c author.email='42+fixture-bot@users.noreply.github.com' \
+  -c committer.name='Fixture Bot' -c committer.email='42+fixture-bot@users.noreply.github.com' \
+  commit -q --no-verify --allow-empty -m 'chore(deps): fixture' > /dev/null 2>&1 || true
+printf '42+fixture-bot@users.noreply.github.com %s\n' "$(cut -d' ' -f1,2 "$SIGN_WORK/owner_key.pub")" > "$SIGN_WORK/allowed_signers"
+if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$SIGN_WORK/owner-key/repository" -c gpg.ssh.allowedSignersFile="$SIGN_WORK/allowed_signers" \
+  verify-commit HEAD > /dev/null 2>&1; then
+  pass "the commit made there carries the owner's verifiable signature"
+else
+  fail "the commit made there carries the owner's verifiable signature"
+fi
+assert_eq "and the key is not among the files the action would commit" "" \
+  "$(git -C "$SIGN_WORK/owner-key/repository" status --porcelain --untracked-files=all)"
+
+FIXTURE_REGISTERED="$SIGN_WORK/stranger_key.pub" run_signing stranger-key 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+assert_eq "a key the owner never registered fails the step" "1" "$STATUS"
+assert_contains "naming the owner it is not a signing key of" "$(cat "$SIGN_WORK/stranger-key/err")" \
+  "is not a signing key of 'fixture-bot'"
+assert_eq "and takes the key with it" "" "$(find "$SIGN_WORK/stranger-key/key" -type f 2> /dev/null)"
+assert_eq "and configures no signing" "" "$(git -C "$SIGN_WORK/stranger-key/repository" config --local --get gpg.format || true)"
+
+run_signing not-a-key 'fixture-token-placeholder' 'fixture-key-placeholder'
+assert_eq "a value that is no private key fails the step" "1" "$STATUS"
+assert_contains "saying what to store" "$(cat "$SIGN_WORK/not-a-key/err")" "is not a passphrase-free OpenSSH private key"
+
+run_signing locked-key 'fixture-token-placeholder' "$(cat "$SIGN_WORK/locked_key")"
+assert_eq "a key behind a passphrase fails rather than prompting" "1" "$STATUS"
+
+KEY_DIR="$SIGN_WORK/key-inside/repository/.signing" run_signing key-inside 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+assert_eq "a key directory inside the repository is refused" "1" "$STATUS"
+assert_contains "because the action would commit the key" "$(cat "$SIGN_WORK/key-inside/err")" "inside the repository"
+assert_eq "and nothing is written there" "" "$(find "$SIGN_WORK/key-inside/repository/.signing" -type f 2> /dev/null)"
+
+FIXTURE_NAME='"Evil <evil@example.com>"' run_signing odd-name 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+assert_contains "a display name the action could misread gives way to the login" "$(cat "$SIGN_WORK/odd-name/out")" \
+  "committer=fixture-bot <42+fixture-bot@users.noreply.github.com>"
+FIXTURE_NAME='null' run_signing no-name 'fixture-token-placeholder' "$(cat "$SIGN_WORK/owner_key")"
+assert_contains "and so does no display name at all" "$(cat "$SIGN_WORK/no-name/out")" \
+  "committer=fixture-bot <42+fixture-bot@users.noreply.github.com>"
 echo ""
 
 echo "=========================================="

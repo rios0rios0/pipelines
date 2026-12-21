@@ -79,8 +79,19 @@ on:
           requests and Workflows read and write (classic: repo and workflow).
           The job's own token cannot change files under .github/workflows,
           which most update sets do, and its pull requests start no checks.
-          This one's do; its commits are unsigned, and its owner cannot
-          approve the pull request it opens.
+          This one's do; its commits are signed only with
+          `dependency_updates_signing_key`, and its owner cannot approve the
+          pull request it opens.
+      dependency_updates_signing_key:
+        required: false
+        description: |
+          The SSH signing key of the account that owns
+          `dependency_updates_token`: a passphrase-free OpenSSH private key
+          whose public half is added to that account as a Signing Key. GitHub
+          never signs a personal access token's commits, so without it they
+          are unsigned and a rule requiring signed commits holds the pull
+          request; with it they are signed and verified. Ignored without
+          `dependency_updates_token`.
 
 jobs:
   check-dependency-updates:
@@ -313,6 +324,31 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --branch "$BRANCH" --base "$BASE" \
             --fingerprint "$FINGERPRINT" | tee -a "$GITHUB_OUTPUT"
 
+      # `sign-commits` has GitHub sign the commit through its API, which it
+      # does for the job's own token and for a GitHub App's, and never for a
+      # personal access token: that token's commits were unsigned, and a rule
+      # requiring signed commits held every pull request it opened until
+      # somebody bypassed the rule. Given `dependency_updates_signing_key`,
+      # the action commits through git instead, signed with that key as the
+      # token's owner, whom GitHub verifies the signature against. `signing.sh`
+      # refuses a key that is not one of the owner's signing keys -- an
+      # unverified commit is held exactly like an unsigned one -- and writes
+      # the key to the runner's temporary directory, which the runner empties
+      # when the job ends, outside the checkout the next step runs `git add -A`
+      # in. It decides `sign-commits`, `committer` and `author` for that step
+      # whichever token opens the pull request.
+      - name: 'Prepare the commit signature'
+        id: 'signing'
+        if: "steps.mode.outputs.mode == 'pull-request' && steps.check.outputs.status != '2' && steps.guard.outputs.proceed == 'true'"
+        shell: 'bash'
+        env:
+          DEPENDENCY_UPDATES_TOKEN: "${{ secrets.dependency_updates_token }}"
+          DEPENDENCY_UPDATES_SIGNING_KEY: "${{ secrets.dependency_updates_signing_key }}"
+        run: |
+          set -euo pipefail
+          "$GITHUB_WORKSPACE/.pipelines/global/scripts/tools/dependency-updates/signing.sh" \
+            "$GITHUB_WORKSPACE/repository" "$RUNNER_TEMP/dependency-updates-signing" >> "$GITHUB_OUTPUT"
+
       # Creates the pull request when the run produced a diff, updates it when
       # the diff changed, and CLOSES it -- deleting the branch -- once nothing
       # differs from the default branch any more, so a pull request somebody
@@ -327,8 +363,9 @@ jobs:
       # action in one. It can open a pull request only when the repository
       # allows Actions to, and the pull request it opens starts no workflows.
       # A personal access token (`dependency_updates_token`) has none of those
-      # limits, but `sign-commits` signs only for a bot's token, so its commits
-      # are unsigned, and its owner cannot approve the pull request it opens.
+      # limits, but `sign-commits` signs only for a bot's token: its commits
+      # are signed by `dependency_updates_signing_key` (the step above) or not
+      # at all, and its owner cannot approve the pull request it opens.
       # A GitHub App token would avoid both, but it expires within the hour,
       # so it would have to be minted on every run from the App's ID and
       # private key -- a step this job does not have.
@@ -347,7 +384,9 @@ jobs:
           title: "${{ steps.check.outputs.title }}"
           body-path: 'build/reports/dependency-updates/pull-request.md'
           commit-message: "${{ steps.check.outputs.commit-message }}"
-          sign-commits: true
+          committer: "${{ steps.signing.outputs.committer }}"
+          author: "${{ steps.signing.outputs.author }}"
+          sign-commits: "${{ steps.signing.outputs.sign-commits }}"
           delete-branch: true
 
       - name: 'Explain a refused pull request'

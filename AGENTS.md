@@ -299,13 +299,25 @@ closes and reopens it. So `dependency_updates_token` (repository secret
 the repository with Contents, Pull requests and Workflows read and write
 (classic: `repo` + `workflow`). Two costs come with it and neither is a bug:
 `sign-commits` signs only for a bot's token, so its commits are unsigned
-(`required_signatures` needs a bypass), and its owner cannot approve the pull
-request it opens. A GitHub App would avoid both, but an App token expires within
-the hour and would have to be minted on every run from the App's ID and private
-key (`actions/create-github-app-token`) — a step the workflow does not have, so
-an App token stored in that secret stops working an hour after it is created.
-The first run that hits either `GITHUB_TOKEN` limit fails with a message naming
-the fix.
+(`required_signatures` holds the pull request, auto-merge included) unless
+`dependency_updates_signing_key` (secret `DEPENDENCY_UPDATES_SIGNING_KEY` here)
+is given, and its owner cannot approve the pull request it opens. With the key,
+`global/scripts/tools/dependency-updates/signing.sh`, in the step before the
+pull request, turns `sign-commits` off and configures git in the checkout to sign
+with it, as the token's owner at their `<id>+<login>@users.noreply.github.com`
+address, which GitHub verifies the signature against. It refuses a key whose
+public half is not one of that owner's signing keys (`GET
+/users/<login>/ssh_signing_keys`), since an unverified commit is held exactly
+like an unsigned one, and writes the key under `$RUNNER_TEMP`, never inside the
+checkout the action runs `git add -A` in. Do not drop the `committer`/`author`
+inputs it computes: the action parses both even when `sign-commits` makes it
+ignore them, and the git path signs whatever identity they name. A GitHub App
+would avoid both costs, but an App token expires within the hour and would have
+to be minted on every run from the App's ID and private key
+(`actions/create-github-app-token`) — a step the workflow does not have, so an
+App token stored in that secret stops working an hour after it is created. The
+first run that hits either `GITHUB_TOKEN` limit fails with a message naming the
+fix.
 
 ### Verifying a Dependency Pull Request
 

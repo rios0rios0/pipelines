@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the Argo CD pipeline suite failing when one of the schemas it downloads was lost on the way: it asks again, says in the log what it could not download, and still fails at once on a schema that accepts a misspelt field'
+time: '2026-12-23T21:12:23.172048698Z'

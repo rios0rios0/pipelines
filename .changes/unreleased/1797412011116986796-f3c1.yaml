@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed the pipeline runtimes `java` from `21` to `25` and `terraform` from `1.15.9` to `1.17.3`'
-time: '2026-12-16T09:06:51.116986796Z'

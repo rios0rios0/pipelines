@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added the build provenance attestation to every attested Go binary release, as the asset `attestation.jsonl`: `delivery > binary` now attaches the Sigstore bundle `actions/attest` wrote to the draft before it publishes the release (`attestation-asset.sh`), so `gh attestation verify <archive> --bundle attestation.jsonl` verifies an archive with no token and no request to the GitHub API. A re-run replaces the bundle an earlier attempt attached, and a bundle that cannot be attached fails the job like a failed attestation'
-time: '2026-12-17T05:14:56.533060707Z'

@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed what a job calling a base workflow concludes on a run where every check is skipped, such as a tag push: the `gate` job runs on every event, so the call concludes `success` instead of `skipped`, and a job that needs it with the implicit `success()` now runs there; `dart-library.yaml`''s `delivery > publish:prod` therefore publishes on a tag, as the README has always said, where it was skipped, while a job gated on `!cancelled() && !failure()` sees no difference'
-time: '2026-12-17T23:03:33.753027649Z'

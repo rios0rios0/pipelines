@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed the reports `order-check`, the Terraform coverage generator and `test-pyramid` write to be readable by their owner only (`0600` files in `0750` directories), as `dependency-updates` already writes its own, fixing the gosec findings golangci-lint `2.16.0` (pinned by #872) reported in this repository''s Go helpers; its modernize findings are fixed too. A file the Terraform generators create for a user to commit (`variables-shared.tf`, the smoke test and its `tests/` directory) keeps the permissions the umask gives it, because an owner-only source file cannot be read wherever the checkout is read as another user'
-time: '2026-12-21T20:40:22.893240024Z'

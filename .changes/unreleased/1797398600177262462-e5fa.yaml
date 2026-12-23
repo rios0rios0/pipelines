@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added build provenance attestations to `go-binary.yaml`: `delivery > binary` attests every release archive with `actions/attest`, from GoReleaser''s checksums file and before the release is published, when the calling workflow grants `id-token: write` and `attestations: write` on a public repository, and otherwise releases as before with a notice naming what is missing; verify an archive with `gh attestation verify <file> --repo <owner>/<repo> --signer-workflow rios0rios0/pipelines/.github/workflows/go-binary.yaml`'
-time: '2026-12-16T05:23:20.17721165Z'

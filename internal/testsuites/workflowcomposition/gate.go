@@ -12,25 +12,30 @@ import (
 	"time"
 )
 
-// Test 19: every base workflow ends in one required check. Branch protection names a required check
-// by its full context, and a pipeline is a dozen checks whose set changes with its inputs and with
-// every stage added to it, so each base workflow ends in `gate`: a job that needs every other job of
-// its workflow and fails when any of them failed or was cancelled. It is the one check a consumer
-// requires -- `<caller job> / gate`, or `<caller job> / <job> / gate` through a composed workflow.
+// Test 19: every pipeline ends in one required check. Branch protection names a required check by its
+// full context, and a pipeline is a dozen checks whose set changes with its inputs and with every
+// stage added to it, so each base workflow ends in `gate`: a job that needs every other job of its
+// workflow and fails when any of them failed or was cancelled. It is the one check a consumer
+// requires -- `<caller job> / gate`, or `<caller job> / <job> / gate` through a composed workflow --
+// and the one this repository requires of its own pull requests, as plain `gate`, from ownPipeline.
 // It runs on `always()`, because a required check that is SKIPPED counts as passing: a gate that
 // skipped itself on a cancelled run would let the pull request merge. A job skipped by design
 // passes it.
 //
-// The check finds the gate every base workflow owes and the gates no other reusable workflow may
-// carry, holds each gate to the shape that makes it one, holds every gate to the same steps, and runs
-// that script against the results it must pass and refuse, so a "simplify this" pass that lets a
-// cancelled run through fails here instead of in every consumer at once.
+// The check finds the gate every base workflow and ownPipeline owe and the gates no other workflow
+// may carry, holds each gate to the shape that makes it one, holds every gate to the same steps, and
+// runs that script against the results it must pass and refuse, so a "simplify this" pass that lets a
+// cancelled run through fails here instead of in every consumer at once. A gate sees the jobs of its
+// own file alone, so the check also finds the workflow that runs on this repository's pull requests
+// beside ownPipeline, where a failed job would hold nothing.
 
 const (
 	// gateJob is the gate's job key and its display name.
 	gateJob = "gate"
 	// gateCondition is the gate's `if:`.
 	gateCondition = "always()"
+	// ownPipeline is the workflow this repository runs on its own pull requests.
+	ownPipeline = "default.yaml"
 	// gateContext is the environment variable the gate's script reads the `needs` context from.
 	gateContext = "NEEDS"
 	// gateContextValue is the value that variable is given.
@@ -45,9 +50,9 @@ const (
 type gateRole int
 
 const (
-	gateOptional  gateRole = iota // not reusable: a repository's own pipeline, which may end in a gate
-	gateRequired                  // a base workflow, which consumers run on their pull requests
-	gateForbidden                 // a composed or standalone workflow, or a base gatelessBases names
+	gateOptional  gateRole = iota // runs on no pull request, a consumer's or this repository's
+	gateRequired                  // a base workflow, which consumers run on theirs, or ownPipeline
+	gateForbidden                 // any other workflow that runs on one, or a base gatelessBases names
 )
 
 // gatelessBases are the base workflows that end in no gate, each with its reason. An entry naming a
@@ -55,6 +60,17 @@ const (
 func gatelessBases() map[string]string {
 	return map[string]string{
 		"release.yaml": "its consumers call it on a push alone, so no pull request waits for a check of it",
+	}
+}
+
+// ungatedWorkflows are the workflows this repository runs on its own pull requests beside
+// ownPipeline, each with the reason its jobs may fail without holding the merge. An entry naming a
+// workflow that no longer exists, or that runs on no pull request, is a finding too.
+func ungatedWorkflows() map[string]string {
+	return map[string]string{
+		"claude-mention.yaml": "it answers whoever mentions Claude, in a review among others, and validates no commit",
+		"claude-review.yaml": "it posts a review for a person to read and fails only when Claude could not run, " +
+			"so its check says nothing about the change",
 	}
 }
 
@@ -80,6 +96,8 @@ func gateCanaries() []gateCanary {
 		return "on: {workflow_call: {}}\njobs:\n  a: {name: 'code-check > a'}\n  b: {name: 'tests > b', needs: [a]}\n" +
 			gate
 	}
+	// own is the same workflow run on this repository's pull requests instead of called.
+	own := func(text string) string { return strings.Replace(text, "workflow_call", "pull_request", 1) }
 	gate := func(needs, condition, permissions, steps string) string {
 		return workflow("  gate: {name: gate, needs: " + needs + ", if: '" + condition + "', permissions: " +
 			permissions + ", steps: [" + steps + "]}\n")
@@ -100,6 +118,12 @@ func gateCanaries() []gateCanary {
 		{base, workflow(""), 1},
 		// a composed workflow with a gate of its own
 		{composed, gate(every, always, none, step), 1},
+		// this repository's own pipeline: with a gate, with a job the gate leaves out, and with none
+		{ownPipeline, own(gate(every, always, none, step)), 0},
+		{ownPipeline, own(gate("[b]", always, none, step)), 1},
+		{ownPipeline, own(workflow("")), 1},
+		// a workflow beside it, whose jobs its gate cannot see
+		{"lint.yaml", own(workflow("")), 1},
 	}
 }
 
@@ -146,11 +170,15 @@ func checkGates(directory string, out *printer) error {
 	for _, name := range globFiles(directory, "*.yaml") {
 		scan.read(directory, name)
 	}
-	for _, stale := range staleGatelessBases(directory) {
+	for _, stale := range append(staleGatelessBases(directory), staleUngatedWorkflows(directory)...) {
 		out.line(stale)
 	}
 	if scan.bases == 0 {
 		out.line(fmt.Sprintf("no base workflow under %s -- the scan read nothing", directory))
+	}
+	if !scan.own {
+		out.line(fmt.Sprintf("no %s under %s -- the workflow this repository runs on its own pull requests "+
+			"is renamed or gone, and its gate with it", ownPipeline, directory))
 	}
 	if scan.steps != nil {
 		for _, finding := range gateBehaviour(scan.reference, scan.steps) {
@@ -176,11 +204,12 @@ func checkGateCanaries(out *printer) {
 	}
 }
 
-// gateScan is the scan of a directory of workflows: how many base workflows it read, and the steps of
-// the first gate it found, which every later gate must equal.
+// gateScan is the scan of a directory of workflows: how many base workflows it read, whether it read
+// ownPipeline, and the steps of the first gate it found, which every later gate must equal.
 type gateScan struct {
 	out       *printer
 	bases     int
+	own       bool
 	reference string
 	steps     *value
 }
@@ -192,7 +221,9 @@ func (s *gateScan) read(directory, name string) {
 		s.out.line(fmt.Sprintf("%s: unreadable (%v)", name, err))
 		return
 	}
-	if role, _, roleErr := gateRoleOf(name, document); roleErr == nil && role == gateRequired {
+	if name == ownPipeline {
+		s.own = true
+	} else if role, _, roleErr := gateRoleOf(name, document); roleErr == nil && role == gateRequired {
 		s.bases++
 	}
 	found, steps, err := gateFindings(name, document)
@@ -212,12 +243,24 @@ func (s *gateScan) read(directory, name string) {
 	}
 }
 
-// gateRoleOf is what the workflow `name` owes the rule, with the reason a forbidden one carries no
-// gate.
+// gateRoleOf is what the workflow `name` owes the rule, with what a finding says of it: what is lost
+// without a gate it owes, or why it carries none.
 func gateRoleOf(name string, document *value) (gateRole, string, error) {
+	if name == ownPipeline {
+		return gateRequired, "this repository has no one check to require of its own pull requests, so one whose " +
+			"tests failed can merge", nil
+	}
 	reusable, err := triggers(document, "workflow_call")
-	if err != nil || !reusable {
+	if err != nil {
 		return gateOptional, "", err
+	}
+	if !reusable {
+		var own bool
+		if own, err = runsOnPullRequests(document); err != nil || !own {
+			return gateOptional, "", err
+		}
+		return gateForbidden, "its check would be a second one named `gate` beside " + ownPipeline + "'s, and a " +
+			"ruleset matches a required check by name alone", nil
 	}
 	if strings.Contains(strings.TrimSuffix(name, ".yaml"), "-") {
 		return gateForbidden, "a composed workflow reports the gate of the base it calls, and a standalone one " +
@@ -226,7 +269,31 @@ func gateRoleOf(name string, document *value) (gateRole, string, error) {
 	if reason := gatelessBases()[name]; reason != "" {
 		return gateForbidden, reason, nil
 	}
-	return gateRequired, "", nil
+	return gateRequired, "a consumer has no one check to require", nil
+}
+
+// runsOnPullRequests reports whether a workflow runs on this repository's own pull requests: on one of
+// the pull request events whose checks GitHub counts there, not because a workflow that does calls it.
+func runsOnPullRequests(document *value) (bool, error) {
+	for _, event := range []string{"pull_request", "pull_request_target", "pull_request_review"} {
+		if runs, err := triggers(document, event); err != nil || runs {
+			return runs, err
+		}
+	}
+	return false, nil
+}
+
+// outsideGate is the finding about a workflow that runs on this repository's pull requests beside
+// ownPipeline, or "" for one that does not or that ungatedWorkflows names. The gate reads the results
+// of its own file's jobs, so a job that fails anywhere else holds nothing.
+func outsideGate(name string, document *value) (string, error) {
+	own, err := runsOnPullRequests(document)
+	if err != nil || !own || name == ownPipeline || ungatedWorkflows()[name] != "" {
+		return "", err
+	}
+	return fmt.Sprintf("%s: runs on this repository's pull requests outside %s, whose gate cannot see its jobs -- "+
+		"make them jobs of %s, or list the workflow in ungatedWorkflows with the reason they may fail", name,
+		ownPipeline, ownPipeline), nil
 }
 
 // staleGatelessBases are the gatelessBases entries that excuse nothing: no such workflow, or one that
@@ -250,6 +317,26 @@ func staleGatelessBases(directory string) []string {
 	return stale
 }
 
+// staleUngatedWorkflows are the ungatedWorkflows entries that excuse nothing: no such workflow, or one
+// that runs on no pull request of this repository.
+func staleUngatedWorkflows(directory string) []string {
+	var stale []string
+	for name := range ungatedWorkflows() {
+		document, err := loadFile(filepath.Join(directory, name), standardYAML)
+		if err != nil {
+			stale = append(stale, fmt.Sprintf("the ungated workflow `%s` cannot be read (%v) -- remove it from "+
+				"ungatedWorkflows", name, err))
+			continue
+		}
+		if own, ownErr := runsOnPullRequests(document); ownErr != nil || !own {
+			stale = append(stale, fmt.Sprintf("the ungated workflow `%s` runs on no pull request of this "+
+				"repository -- remove it from ungatedWorkflows", name))
+		}
+	}
+	slices.Sort(stale)
+	return stale
+}
+
 // gateFindings is every finding about the gate of one workflow, and that gate's steps, or nil when the
 // workflow has no gate.
 func gateFindings(name string, document *value) ([]string, *value, error) {
@@ -259,14 +346,21 @@ func gateFindings(name string, document *value) ([]string, *value, error) {
 	}
 	var problems, others []string
 	var gate *value
+	outside, err := outsideGate(name, document)
+	if err != nil {
+		return nil, nil, err
+	}
+	if outside != "" {
+		problems = append(problems, outside)
+	}
 	err = eachJob(document, func(id string, body *value) error {
 		named := body.get("name").isString(gateJob)
 		switch {
 		case id == gateJob:
 			gate = body
 			if !named {
-				problems = append(problems, fmt.Sprintf("%s: job gate is named %s, not 'gate' -- the check "+
-					"consumers require is `<caller job> / gate`", name, body.get("name").repr()))
+				problems = append(problems, fmt.Sprintf("%s: job gate is named %s, not 'gate' -- the check to "+
+					"require ends in the job's name, `gate`", name, body.get("name").repr()))
 			}
 		case named:
 			others = append(others, id)
@@ -283,10 +377,10 @@ func gateFindings(name string, document *value) ([]string, *value, error) {
 	}
 	switch {
 	case role == gateRequired && gate == nil:
-		return append(problems, name+": no `gate` job -- a consumer has no one check to require"), nil, nil
+		return append(problems, name+": no `gate` job -- "+reason), nil, nil
 	case role == gateForbidden && gate != nil:
-		return append(problems, fmt.Sprintf("%s: declares a gate, which only a base workflow does -- %s",
-			name, reason)), nil, nil
+		return append(problems, fmt.Sprintf("%s: declares a gate, which only a base workflow and %s do -- %s",
+			name, ownPipeline, reason)), nil, nil
 	case gate == nil:
 		return problems, nil, nil
 	}
@@ -412,7 +506,7 @@ func runGate(bash, script string, run gateCase) (bool, string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gateTimeout)
 	defer cancel()
-	// The script is the one every base workflow carries, read from the checkout under test.
+	// The script is the one every gate carries, read from the checkout under test.
 	arguments := []string{"--noprofile", "--norc", "-eo", "pipefail", "-c", script}
 	command := exec.CommandContext(ctx, bash, arguments...)
 	command.Env = []string{"PATH=" + path, gateContext + "=" + run.needs, "LC_ALL=C"}

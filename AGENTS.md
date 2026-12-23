@@ -326,14 +326,17 @@ fix.
 NOT trust the generator: it reads the DIFF between the pull request's base and
 head checkouts and re-proves every pin that moved, so it covers the scheduled
 pull request, a commit pushed onto it, and a hand-written bump alike. Make
-`<calling job> / security > verify:dependency-updates` a required check, which
-here is `dependency-updates / security > verify:dependency-updates`, after the
-`default.yaml` job that calls it. A ruleset holds that name as plain text outside
-this repository, so no pull request can move it: renaming the calling job, or
-moving a required job behind `uses:`, leaves every pull request on "Expected —
-Waiting for status to be reported" until the ruleset is edited by hand. A failing
-`code-check` shows the same line here, rightly: `default.yaml` then skips the
-calling job, which reports only as `dependency-updates`.
+`<calling job> / security > verify:dependency-updates` a required check, or
+require a `gate` that needs the calling job. Here that job is `default.yaml`'s
+`dependency-updates`, and the check to require is the same file's `gate`, which
+needs it (Workflow Composition Standard, below). A ruleset holds a check's name as
+plain text outside this repository, so no pull request can move it. One that names
+the verification itself, `dependency-updates / security >
+verify:dependency-updates`, leaves every pull request on "Expected — Waiting for
+status to be reported" once the calling job is renamed or moved behind another
+`uses:`, until the ruleset is edited by hand. A failing `code-check` shows the same
+line there, rightly: `default.yaml` then skips the calling job, which reports only
+as `dependency-updates`. `gate` keeps its name and reports on every run.
 
 | Check | Fails when |
 |-------|-----------|
@@ -546,6 +549,22 @@ caller concludes on a tag from `skipped` into `success` -- which is what lets `d
 workflow's own jobs are outside its base's gate, and only `dart-library.yaml`'s `delivery >
 publish:validate` among them runs on a pull request. The nineteenth assertion holds the shape, holds
 every gate to one script, and runs that script against the results it must pass and refuse.
+
+**This repository's own pipeline ends in the same gate, and it is the check to require here.** No
+workflow calls `default.yaml`, so a rule about base workflows alone passed over it, and a pull request
+with a red `tests > test:all` could merge: the one check the ruleset named, the dependency
+verification, finishes before the tests start. The gate reports as plain `gate` and needs EVERY other
+job of the file, for two reasons. The `needs` context holds direct needs alone, so behind a failed lint
+a gate that named the last check only would read one `skipped`, and pass. And although the release and
+the container jobs never run on a pull request, a skip passes, so listing them costs nothing there,
+leaves the rule without an exception, and covers the first delivery job that does run on one. On a
+push or a dispatch the gate concludes after them and reports them too; no job needs it, so neither the
+release nor an image waits for it. On the weekly schedule it reports CodeQL's verdict. It does not
+change what a run concludes: whatever fails it had failed the run already, and a superseded run stays
+`cancelled` though its gate fails. A gate sees the jobs of its own file alone, so the same assertion
+fails on any other workflow that runs on this repository's pull requests, unless `ungatedWorkflows`
+(in `internal/testsuites/workflowcomposition/gate.go`) gives the reason its jobs may fail, as it does
+for the two Claude workflows.
 
 **On a branch, `require-checks` trusts `needs`; on a tag, it reads check runs.** Every deployment
 workflow hands the gate `toJSON(needs)`. On a branch run verifying its own commit, the jobs named

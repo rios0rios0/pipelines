@@ -352,7 +352,10 @@ jobs:
           cache-dependency-path: |
             ${{ inputs.working_directory }}/yarn.lock
 
-      - run: 'yarn npm audit --recursive --severity high'
+      # `--all`, because without it Yarn audits the root workspace alone. A project that keeps its
+      # packages in workspaces declares almost nothing there, so this stayed green on advisories in
+      # what those packages ship. In a project without workspaces it changes nothing.
+      - run: 'yarn npm audit --all --recursive --severity high'
         shell: 'bash'
         working-directory: "${{ inputs.working_directory }}"
     needs: [ 'code_check-basic_checks', 'code_check-style_eslint', 'code_check-style_format', 'code_check-quality_knip' ]

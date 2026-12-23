@@ -2342,7 +2342,7 @@ Set `enforce` in a project that wants the gate, such as one the refresh does not
 | **govulncheck**            | Go vulnerability scanning         | Go         | `global/scripts/languages/golang/govulncheck/` |
 | **Safety**                 | Python dependency scanning        | Python     | `pdm run safety-scan`                          |
 | **OWASP Dependency-Check** | Java dependency scanning          | Java       | `global/scripts/languages/java/dependency-check/` |
-| **yarn npm audit**         | JS/Node.js dependency scanning    | JavaScript | `yarn npm audit --recursive`                   |
+| **yarn npm audit**         | JS/Node.js dependency scanning    | JavaScript | `yarn npm audit --all --recursive`             |
 | **npm audit**              | JS/Node.js dependency scanning    | JavaScript | `npm audit --audit-level=high`                 |
 | **Composer Audit**         | PHP dependency scanning           | PHP        | `composer audit`                               |
 | **bundler-audit**          | Ruby dependency scanning          | Ruby       | `bundle-audit check --update`                  |

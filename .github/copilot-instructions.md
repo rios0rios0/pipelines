@@ -69,8 +69,9 @@ rebuild against the image it replaces with OSV-Scanner. Go itself is a pin per r
 `go-version:`, `GoTool@0` input and `golang:<release>` image is a copy of the pin of its line --
 `internal/domain/entities/toolchain.go`. `dependency-updates-verify.yaml`
 (`run.sh verify --base-dir <base> --repo-dir <head>`) re-proves every pin a pull request moves from its
-diff; `dependency-updates / security > verify:dependency-updates` (a called job reports under the name
-of the job calling it) is meant to be a required check, so a pull request that moves no pin must keep
+diff. It reports as `dependency-updates / security > verify:dependency-updates` (a called job reports
+under the name of the job calling it), and every pull request waits for it through `gate`, the last job
+of `default.yaml` and the one check to require here, so a pull request that moves no pin must keep
 asking the network nothing -- `test-dependency-updates.sh` runs it live with every connection refused.
 
 ## Working Effectively
@@ -452,6 +453,13 @@ most likely to break, in order of how expensive the mistake was:
     failed shard and fails in `Verify the shards`. A consumer that opts in requires
     `tests > test:all (merged)` instead. `make test ONLY=yarn-test-shards` holds it; see AGENTS.md,
     "Sharded `test:all` on the Yarn Workflows".
+15. **Every pipeline ends in `gate`, the one check to require.** The gate of each base workflow, and of
+    this repository's own `default.yaml`, needs every other job of its file, so a job added there goes
+    into the gate's `needs:` in the same change, a delivery job of `default.yaml` included. Its `if:`
+    stays `always()`, because a skipped required check passes, and its one step stays identical in
+    every file. A gate cannot see another file's jobs: what must hold a pull request of this
+    repository is a job of `default.yaml`, never a second workflow. `make test
+    ONLY=workflow-composition` (Test 19) holds all of it.
 
 ### Platform and Language Support Matrix
 

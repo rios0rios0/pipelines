@@ -12,23 +12,29 @@ name: 'default'
 #
 # Every job of a stage needs every job of the stage before it, so a failed lint stops the scans, a
 # failed scan stops the suites, and nothing is released or published from a commit that did not pass
-# them all. It is the ONE workflow this repository runs on a push or a pull request: the dependency
-# verification, the release and the container images were three more, each starting the moment the
-# event arrived and none waiting for the validation. The scheduled run is CodeQL's alone: the
-# checking jobs skip it, so every job after them gates on `!cancelled() && !failure()` (Test 18 of
-# `make test ONLY=workflow-composition`).
+# them all. It is the ONE workflow this repository runs on a push or a pull request, the Claude review
+# aside: the dependency verification, the release and the container images were three more, each
+# starting the moment the event arrived and none waiting for the validation. The scheduled run is
+# CodeQL's alone: the checking jobs skip it, so every job after them gates on
+# `!cancelled() && !failure()` (Test 18 of `make test ONLY=workflow-composition`).
+#
+# `gate` ends every run, and is the one check for the default branch's ruleset to require: it needs
+# every other job here and fails when any of them failed or was cancelled, so a pull request with a
+# failed job cannot merge, whichever job it is. No workflow calls this file, so the check is plain
+# `gate`. A gate sees the jobs of its own file alone, which is one more reason for this to be the ONE
+# workflow (Test 19 holds both).
 #
 # The dependency verification and the release are reusable workflows consumers call too, so this file
 # calls them rather than carrying a second copy of either, and they report as
 # `dependency-updates / security > verify:dependency-updates` and `release / delivery > release`.
-# The default branch's ruleset requires the first by that name.
 on:
   push:
     branches: [ 'main' ]
   pull_request:
     branches: [ 'main' ]
   # CodeQL ships new queries continuously, so a weekly scan finds a vulnerability class that was
-  # not modelled on the day the code was last touched. Only `security > sast:codeql` runs on it.
+  # not modelled on the day the code was last touched. Only `security > sast:codeql` runs on it, and
+  # `gate` after it.
   schedule:
     - cron: '17 3 * * 1'
   # A dispatch runs the whole pipeline and then builds the container images it names; the inputs
@@ -370,3 +376,52 @@ jobs:
             CONTAINER_REGISTRY="ghcr.io/${{ github.repository }}"
     needs: [ 'delivery-containers_detect' ]
     if: "!cancelled() && !failure() && needs.delivery-containers_detect.outputs.has_changes == 'true'"
+
+  # The check for the default branch's ruleset to require. It is the gate every base workflow ends
+  # in, step for step (README.md, "One Required Check per Pipeline (`gate`)"): a job that failed or
+  # was cancelled fails it, a skip by design passes it. It runs on `always()`, because a failed lint
+  # skips every job behind it, and a required check that is SKIPPED counts as passing.
+  #
+  # It needs EVERY other job by name, since a gate reads the results of its direct needs alone. That
+  # takes in the delivery stage, which never runs on a pull request: its jobs reach the gate as
+  # skipped there, at no cost, and a list with no exception is one Test 19 can hold. On a push and
+  # on a dispatch the gate concludes after them and reports them too. No job needs the gate, so
+  # neither the release nor an image ever waits for it.
+  gate:
+    name: 'gate'
+    runs-on: 'ubuntu-latest'
+    permissions: {}
+    needs: [ 'code_check-quality_validate', 'code_check-style_shellcheck', 'security-sast_codeql', 'dependency-updates', 'tests-test_all', 'release', 'delivery-containers_detect', 'delivery-containers' ]
+    if: ${{ always() }}
+    steps:
+      # The results come through the environment: the context also carries the outputs of every
+      # job it names, which must never reach the script as `${{ }}`.
+      - name: 'Verify that every job passed or was skipped'
+        run: |
+          # One `<job> <result>` line per needed job. Only `success` and `skipped` pass: `failure`,
+          # `cancelled`, any other result, and a context that cannot be read all fail the gate.
+          if ! command -v jq > /dev/null 2>&1; then
+            echo '::error::jq is required to read the results of the jobs this gate needs'
+            exit 1
+          fi
+          if ! results="$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')" \
+            || [ -z "$results" ]; then
+            echo '::error::the needs context holds no job results'
+            exit 1
+          fi
+          failed=0
+          while read -r job result; do
+            case "$result" in
+              'success' | 'skipped')
+                echo "$job: $result"
+                ;;
+              *)
+                echo "::error::$job concluded $result"
+                failed=1
+                ;;
+            esac
+          done <<< "$results"
+          exit "$failed"
+        shell: 'bash'
+        env:
+          NEEDS: "${{ toJSON(needs) }}"

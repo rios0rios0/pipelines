@@ -501,6 +501,7 @@ a repository passes and with every stage this library adds:
 |------------------------|------------------|
 | a base workflow, from a job named `checks` | `checks / gate` |
 | a composed workflow, from a job named `default` | `default / <job> / gate`, the composed workflow's job that calls the base: `default / go / gate` for `go-library.yaml` or `go-docker.yaml`, `default / checks / gate` for `checks-library.yaml` |
+| nothing: the pipeline declares its jobs itself, as this repository's own `default.yaml` does | `gate` |
 
 GitHub matches a required check by its whole context, so moving a repository from a base workflow to
 a composed one, or renaming the caller's job, renames the check: change the requirement with it.
@@ -512,6 +513,10 @@ a composed one, or renaming the caller's job, renames the check: change the requ
   own delivery and deployment jobs, are outside it. Those run off pull requests, except
   `dart-library.yaml`'s `delivery > publish:validate`, which a repository requires by name if it is to
   block.
+- **A dispatch cannot satisfy it.** Dispatched on a pull request's branch, a pipeline reports a gate on
+  that commit too, with the pull-request checks skipped, but GitHub evaluates no check of a
+  `workflow_dispatch` or `schedule` run for a pull request
+  ([its documentation](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#checks-from-some-workflow-jobs-are-not-evaluated)).
 - **An advisory job stays advisory.** A failed job with a job-level `continue-on-error` reaches
   `needs` as `success` -- measured, not assumed -- so `management > report:sonarqube` and the other
   advisory jobs do not block through the gate.
@@ -525,8 +530,13 @@ a composed one, or renaming the caller's job, renames the check: change the requ
 The gate holds no token (`permissions: {}`), checks nothing out, and reads `toJSON(needs)` from the
 environment with `jq`, which GitHub-hosted runners carry. On a workflow that takes `runs_on` it runs
 on the pipeline's runner, so a self-hosted runner needs `jq` too. `make test
-ONLY=workflow-composition` (Test 19) holds its shape in every base workflow, holds every gate to one
-script, and runs that script against the results it must pass and refuse.
+ONLY=workflow-composition` (Test 19) holds its shape in every base workflow and in this repository's
+own `default.yaml`, holds every gate to one script, and runs that script against the results it must
+pass and refuse.
+
+The gate of `default.yaml` needs that file's release and container jobs as well as its checks. None of
+them runs on a pull request, where they reach the gate as skipped; on a push or a dispatch it
+concludes after them and reports them too. No job needs the gate, so no release or image waits for it.
 
 #### Generated Code in the Coverage Report (`coverage_ignore_generated`)
 
@@ -2146,7 +2156,8 @@ A check that cannot be completed fails too: an unproven change is not a passing
 one. The verdict is posted on the pull request as one comment, updated on every
 push, and in the job summary. Make
 **`<calling job> / security > verify:dependency-updates`** a
-required status check to turn the proof into a gate; the workflow has no path
+required status check to turn the proof into a gate, or require a pipeline's `gate`
+that needs the calling job; the workflow has no path
 filter on purpose, so it reports on every pull request, and one that moves no pin
 passes in seconds without asking the network anything -- an outage of the
 advisory database can hold up a pull request that moves a pin, never one that
@@ -2166,13 +2177,14 @@ jobs:
 
 GitHub names a called workflow's job after the job calling it, so this one reports
 as `verify-dependency-updates / security > verify:dependency-updates`, and that
-whole name is the one to require. This repository's calling job is
-`dependency-updates`, so it requires
-`dependency-updates / security > verify:dependency-updates`. A required check
-naming anything else, the job alone included, never receives a status: every pull
-request stays on "Expected — Waiting for status to be reported". Renaming the
-calling job has the same effect until the ruleset or branch protection rule is
-changed to match.
+whole name is the one to require. A required check naming anything else, the job
+alone included, never receives a status: every pull request stays on "Expected —
+Waiting for status to be reported". Renaming the calling job has the same effect
+until the ruleset or branch protection rule is changed to match. This repository's
+calling job is `dependency-updates`, so here the check reports as
+`dependency-updates / security > verify:dependency-updates`. The one to require is
+`gate`, the last job of `default.yaml`, which needs that job like every other: see
+[One Required Check per Pipeline](#one-required-check-per-pipeline-gate).
 
 The same check by hand, against any two checkouts:
 

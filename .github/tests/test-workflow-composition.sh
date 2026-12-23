@@ -607,7 +607,7 @@ BAD_STAGE_BARRIER="$(composition_check stage-barrier "$WORKFLOWS_DIR")"
 assert_empty "every stage waits for the whole stage before it, and survives a skipped check" "$BAD_STAGE_BARRIER"
 echo ""
 
-echo "Test 19: every base workflow ends in one required check, the gate"
+echo "Test 19: every pipeline ends in one required check, the gate"
 
 # Branch protection names a required check by its full context, and a pipeline is a dozen checks
 # whose set moves with its inputs and with every stage added to it: a list written by hand misses
@@ -617,6 +617,13 @@ echo "Test 19: every base workflow ends in one required check, the gate"
 # that needs every other job of the file and fails when any of them failed or was cancelled. It is
 # the one check to require: `<caller job> / gate`, or `<caller job> / <job> / gate` through a
 # composed workflow.
+#
+# This repository's own pipeline, `default.yaml`, owes the same job, reported as plain `gate`. No
+# workflow calls that file, so a rule about base workflows alone passed over it: it had no gate, and
+# a pull request here could merge with `tests > test:all` red. It is held to every line below like
+# the rest, its delivery jobs included. And since a gate sees the jobs of its own file alone, any
+# other workflow that runs on this repository's pull requests is a finding, unless
+# `ungatedWorkflows` (in `gate.go`) lists it with the reason its jobs may fail.
 #
 # Every part of its shape is a way it could pass a pull request that should not merge, so each is a
 # finding:
@@ -638,7 +645,7 @@ echo "Test 19: every base workflow ends in one required check, the gate"
 # job-level `continue-on-error` reaches `needs` as `success`, so an advisory job (Test 16) stays
 # advisory behind the gate. Canaries run first, so a parser that stops reading gates fails here.
 BAD_GATE="$(composition_check gate "$WORKFLOWS_DIR")"
-assert_empty "every base workflow ends in a gate that needs every job and fails on a failed or cancelled one" \
+assert_empty "every pipeline ends in a gate that needs every job and fails on a failed or cancelled one" \
   "$BAD_GATE"
 echo ""
 

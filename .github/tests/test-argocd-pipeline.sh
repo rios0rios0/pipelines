@@ -948,6 +948,23 @@ YAML
   # file passes everything else here. The probe asks for the host and not for a pinned file, which
   # would read a bad pin as a network that is down.
   if curl -sS --max-time 30 -o /dev/null 'https://raw.githubusercontent.com/'; then
+    # ask_pinned <repository>: `test:schema` against the pinned commits, into PINNED_RC and PINNED_OUT.
+    #
+    # Every run downloads the schemas again. A download that fails is an error to kubeconform, never
+    # `is invalid`, so it says nothing about the pins, and one of them lost would fail the gate of a
+    # pull request that touched none of this. Only that is asked again: a pin that stopped being
+    # strict, or that lost a kind, downloads nothing wrong and fails on the first answer.
+    ask_pinned() {
+      local wait
+      for wait in 10 30 0; do
+        PINNED_RC=0
+        PINNED_OUT="$(run_in "$1" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap')" || PINNED_RC=$?
+        [[ "$PINNED_OUT" == *'downloading schema at'* ]] || return 0
+        echo "  a schema could not be downloaded: $(grep -m1 -o 'downloading schema at.*' <<< "$PINNED_OUT" | cut -c1-200)"
+        [ "$wait" -eq 0 ] || sleep "$wait"
+      done
+    }
+
     PINNED="$WORK/pinned"
     mkdir -p "$PINNED/bootstrap" || exit 1
     cat > "$PINNED/bootstrap/valid.yaml" <<'YAML'
@@ -1012,8 +1029,7 @@ spec:
         - name: example
           image: example.invalid/example:1.0.0
 YAML
-    PINNED_RC=0
-    PINNED_OUT="$(run_in "$PINNED" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap')" || PINNED_RC=$?
+    ask_pinned "$PINNED"
     assert_true "the pinned commits accept a valid Application, ApplicationSet, AppProject and Deployment" \
       '[ $PINNED_RC -eq 0 ] && [[ "$PINNED_OUT" == *"Valid: 4, Invalid: 0, Errors: 0, Skipped: 0"* ]]'
     assert_true "...with both locations named by commit" \
@@ -1027,10 +1043,9 @@ YAML
       rm -rf "$WORK/typo"
       cp -R "$PINNED" "$WORK/typo"
       sed -i "0,/^  $spec_from/s//  $spec_to/" "$WORK/typo/bootstrap/valid.yaml"
-      TYPO_RC=0
-      TYPO_OUT="$(run_in "$WORK/typo" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap')" || TYPO_RC=$?
+      ask_pinned "$WORK/typo"
       assert_true "a misspelt field fails the pinned schema of: $spec_resource" \
-        '[ $TYPO_RC -ne 0 ] && [[ "$TYPO_OUT" == *"$spec_resource is invalid"* ]]'
+        '[ $PINNED_RC -ne 0 ] && [[ "$PINNED_OUT" == *"$spec_resource is invalid"* ]]'
     done
   else
     unavailable "raw.githubusercontent.com is out of reach, so the two pinned commits cannot be asked"

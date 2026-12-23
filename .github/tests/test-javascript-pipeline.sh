@@ -10,7 +10,7 @@ set -e
 # `global/scripts/languages/javascript/format/`, and its wiring on GitHub
 # Actions, GitLab CI and Azure DevOps.
 #
-# Three classes of assertion:
+# Four classes of assertion:
 #
 #   1. STRUCTURAL -- the job is wired on all three platforms and every template
 #      points at a script that exists. A stage added to one platform and
@@ -39,6 +39,9 @@ set -e
 #      Prettier, fail one that is unformatted, pass one that is not, rewrite in
 #      `--fix` mode, and prefer the project's own `format:check` script when it
 #      declares one.
+#
+#   4. YARN AUDIT -- `sca:yarn-audit` passes `--all` on all three platforms. Without it Yarn
+#      reads the root workspace alone, and nothing says so: the job is green either way.
 #
 # The behavioural half runs OFFLINE and installs nothing. Prettier is replaced by
 # a stub on `node_modules/.bin`, because what is under test is this repository's
@@ -279,6 +282,20 @@ else
   skip "npm is not installed, so the project-script path cannot be exercised"
   skip "npm is not installed, so its exit-code propagation cannot be exercised"
 fi
+
+# ---------------------------------------------------------------------------
+
+echo ""
+echo "The Yarn audit reads every workspace"
+for file in \
+  '.github/workflows/yarn.yaml' \
+  'gitlab/javascript/stages/20-security/yarn.yaml' \
+  'azure-devops/javascript/stages/20-security/yarn.yaml'; do
+  # Azure's step repeats the command's name in its `displayName`, which runs nothing.
+  AUDITS="$(grep -E '^[^#]*yarn npm audit' "$SCRIPTS_DIR/$file" | grep -v 'displayName:' || true)"
+  assert_true "$file runs the audit" "[[ -n \"\$AUDITS\" ]]"
+  assert_true "...and every one passes --all" "[[ -n \"\$AUDITS\" ]] && ! grep -vq -e '--all' <<< \"\$AUDITS\""
+done
 
 # ---------------------------------------------------------------------------
 

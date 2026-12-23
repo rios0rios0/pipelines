@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed `sca:yarn-audit` on GitHub Actions, GitLab CI and Azure DevOps to audit every Yarn workspace, with `--all`: it read the root workspace alone, so a project that keeps its packages in workspaces stayed green on advisories in what they ship'
+time: '2026-12-23T20:44:35.350676642Z'

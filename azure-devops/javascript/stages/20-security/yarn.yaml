@@ -49,6 +49,9 @@ stages:
         displayName: 'sca:yarn-audit'
         steps:
           - template: '../../abstracts/corepack-node-no-cache.yaml'
-          - script: yarn npm audit --recursive --severity high
+          # `--all`, because without it Yarn audits the root workspace alone. A project that keeps its
+          # packages in workspaces declares almost nothing there, so this stayed green on advisories in
+          # what those packages ship. In a project without workspaces it changes nothing.
+          - script: yarn npm audit --all --recursive --severity high
             displayName: 'Run yarn npm audit'
         continueOnError: ${{ not(parameters.ENABLE_SECURITY_GATE) }}

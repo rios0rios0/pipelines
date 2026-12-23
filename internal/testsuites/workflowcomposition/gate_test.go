@@ -59,12 +59,13 @@ func ungatedWorkflow(event string) string {
 // gatedTree is a directory of workflows that satisfies the gate rule, with `extra` written over it.
 func gatedTree(extra map[string]string) map[string]string {
 	return withFiles(map[string]string{
-		"go.yaml":            gatedWorkflow("[ 'lint', 'test' ]", gateScript("success|skipped")),
-		"go-docker.yaml":     "on:\n  workflow_call:\njobs:\n  go:\n    uses: './.github/workflows/go.yaml'\n",
-		"release.yaml":       "on:\n  workflow_call:\njobs:\n  release:\n    name: 'delivery > release'\n",
-		"default.yaml":       ownWorkflow("[ 'lint', 'test' ]", gateScript("success|skipped")),
-		"claude-review.yaml": ungatedWorkflow("pull_request"),
-		"nightly.yaml":       ungatedWorkflow("schedule"),
+		"go.yaml":             gatedWorkflow("[ 'lint', 'test' ]", gateScript("success|skipped")),
+		"go-docker.yaml":      "on:\n  workflow_call:\njobs:\n  go:\n    uses: './.github/workflows/go.yaml'\n",
+		"release.yaml":        "on:\n  workflow_call:\njobs:\n  release:\n    name: 'delivery > release'\n",
+		"default.yaml":        ownWorkflow("[ 'lint', 'test' ]", gateScript("success|skipped")),
+		"claude-mention.yaml": ungatedWorkflow("pull_request_review"),
+		"claude-review.yaml":  ungatedWorkflow("pull_request"),
+		"nightly.yaml":        ungatedWorkflow("schedule"),
 	}, extra)
 }
 
@@ -112,7 +113,7 @@ func TestCheckGates(t *testing.T) {
 		{
 			name: "should report a workflow that runs on this repository's pull requests outside its pipeline",
 			files: gatedTree(map[string]string{
-				"lint.yaml":      ungatedWorkflow("pull_request"),
+				"lint.yaml":      ungatedWorkflow("pull_request_target"),
 				"go-verify.yaml": "on: [ workflow_call, pull_request ]\njobs:\n  verify:\n    name: 'security > verify'\n",
 			}),
 			expected: []string{

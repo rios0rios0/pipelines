@@ -564,7 +564,7 @@ change what a run concludes: whatever fails it had failed the run already, and a
 `cancelled` though its gate fails. A gate sees the jobs of its own file alone, so the same assertion
 fails on any other workflow that runs on this repository's pull requests, unless `ungatedWorkflows`
 (in `internal/testsuites/workflowcomposition/gate.go`) gives the reason its jobs may fail, as it does
-for `claude-review.yaml`.
+for the two Claude workflows.
 
 **On a branch, `require-checks` trusts `needs`; on a tag, it reads check runs.** Every deployment
 workflow hands the gate `toJSON(needs)`. On a branch run verifying its own commit, the jobs named

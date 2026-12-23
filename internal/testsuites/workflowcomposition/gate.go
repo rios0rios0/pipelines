@@ -68,6 +68,7 @@ func gatelessBases() map[string]string {
 // workflow that no longer exists, or that runs on no pull request, is a finding too.
 func ungatedWorkflows() map[string]string {
 	return map[string]string{
+		"claude-mention.yaml": "it answers whoever mentions Claude, in a review among others, and validates no commit",
 		"claude-review.yaml": "it posts a review for a person to read and fails only when Claude could not run, " +
 			"so its check says nothing about the change",
 	}
@@ -271,10 +272,10 @@ func gateRoleOf(name string, document *value) (gateRole, string, error) {
 	return gateRequired, "a consumer has no one check to require", nil
 }
 
-// runsOnPullRequests reports whether a workflow runs on this repository's own pull requests: on an
-// event of its own, not because a workflow that does calls it.
+// runsOnPullRequests reports whether a workflow runs on this repository's own pull requests: on one of
+// the pull request events whose checks GitHub counts there, not because a workflow that does calls it.
 func runsOnPullRequests(document *value) (bool, error) {
-	for _, event := range []string{"pull_request", "pull_request_target"} {
+	for _, event := range []string{"pull_request", "pull_request_target", "pull_request_review"} {
 		if runs, err := triggers(document, event); err != nil || runs {
 			return runs, err
 		}

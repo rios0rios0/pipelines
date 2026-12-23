@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed Claude Review and Claude Mention to run Opus 5.5 at `high` reasoning effort instead of Claude Code''s `medium` default, pinned with `CLAUDE_CODE_EFFORT_LEVEL` beside `ANTHROPIC_MODEL` so `claude_args` stays about tools'
-time: '2026-12-17T23:02:51.312322169Z'

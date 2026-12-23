@@ -1,3 +1,0 @@
-kind: 'Changed'
-body: 'changed `go-binary.yaml` to publish its release last, so it works with GitHub''s immutable releases: `delivery > release` now creates the release as a draft (its new `draft` input, `false` for every other workflow), `delivery > binary` has GoReleaser upload the archives and `checksums.txt` into that draft and publishes it once they are all there, and a failed build leaves a draft nobody sees instead of a published release with missing assets; the tag, title, notes, `tag_name` output and Latest flag are unchanged'
-time: '2026-12-16T05:23:20.175361914Z'

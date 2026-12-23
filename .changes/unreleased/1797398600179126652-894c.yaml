@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added a refusal to cut a release GitHub marked immutable again: `delivery > release`, in every workflow that uses it, and `delivery > binary` read the tag''s published release first and fail on an immutable one with an error saying its tag and assets can no longer change and that the fix is to release a new version, instead of the advice to delete the tag and re-run, which an immutable release forbids; a release that is not immutable is handled as before'
-time: '2026-12-16T05:23:20.179071147Z'

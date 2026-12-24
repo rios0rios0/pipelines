@@ -2,7 +2,7 @@ include:
   - remote: 'https://raw.githubusercontent.com/rios0rios0/pipelines/main/gitlab/global/stages/40-delivery/sam.yaml'
 
 .delivery:
-  image: 'ghcr.io/rios0rios0/pipelines/golang:1.27-awscli@sha256:38c62ed3ede84ffca20a0e3c2076de0791b3b5c769327867109217d2158df95d'
+  image: 'ghcr.io/rios0rios0/pipelines/golang:1.27-awscli@sha256:7765becbe560a94cf3f9ae8387bfb9f91e2144d3be50c8de262eaa6df8ba121f'
   script:
     # SOURCED into the shell that runs `sam build`, as every other template loads a project's
     # `config.sh`, never executed: run as a program, its `export GOPRIVATE` died with it, and a

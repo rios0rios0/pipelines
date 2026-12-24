@@ -203,20 +203,20 @@ HADOLINT_SHA256_ARM64="1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02
 # upstream: github-release github/codeql-action
 # osv: none
 # checksums: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz.checksum.txt
-CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.6"
+CODEQL_BUNDLE_PINNED_VERSION="codeql-bundle-v2.27.7"
 CODEQL_BUNDLE_VERSION="${CODEQL_BUNDLE_VERSION:-${CODEQL_BUNDLE_PINNED_VERSION}}"
 # asset: https://github.com/github/codeql-action/releases/download/{version}/codeql-bundle-linux64.tar.gz
-CODEQL_BUNDLE_SHA256_LINUX64="89824352b54c92eaff54dfcd27cfada6cb579a4c09d6668eba01a32d5a63745d"
+CODEQL_BUNDLE_SHA256_LINUX64="3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae66e5fdc347ff60"
 
 # upstream: github-release google/osv-scanner
 # osv: Go github.com/google/osv-scanner/v2
 # checksums: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_SHA256SUMS
-OSV_SCANNER_PINNED_VERSION="2.7.1"
+OSV_SCANNER_PINNED_VERSION="2.8.0"
 OSV_SCANNER_VERSION="${OSV_SCANNER_VERSION:-${OSV_SCANNER_PINNED_VERSION}}"
 # asset: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_amd64
-OSV_SCANNER_SHA256_AMD64="fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8"
+OSV_SCANNER_SHA256_AMD64="8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
 # asset: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_arm64
-OSV_SCANNER_SHA256_ARM64="983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81"
+OSV_SCANNER_SHA256_ARM64="ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63"
 
 # Checkov, the IaC misconfiguration scanner. It ships no binary -- it is a PyPI
 # package -- so it is written as a pinned version with a digest rather than as a
@@ -342,12 +342,12 @@ TERRAGRUNT_SHA256_ARM64="4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a4
 # upstream: github-release rios0rios0/terra
 # osv: none
 # checksums: https://github.com/rios0rios0/terra/releases/download/{version}/checksums.txt
-TERRA_PINNED_VERSION="1.18.22"
+TERRA_PINNED_VERSION="1.18.23"
 TERRA_VERSION="${TERRA_VERSION:-${TERRA_PINNED_VERSION}}"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-amd64.tar.gz
-TERRA_SHA256_AMD64="62e8aec16b34940ae53ace4d851f009f5120fd87db46170f044de4c75b5ca8c9"
+TERRA_SHA256_AMD64="efad02407b5afa0b2e1239f8c20fdd69f13ecd0279a8e19f380dfb50f6548a69"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-arm64.tar.gz
-TERRA_SHA256_ARM64="3624d8e9b356d21abc363eeb8dab2927420b04b38163da0c00c8ab6ccb7ae436"
+TERRA_SHA256_ARM64="69a5ebaf1657ca030339f0910a1efcefe0e2d6abff5c8913052275a5684b12ec"
 
 # --- Helm charts and Argo CD tooling -----------------------------------------
 
@@ -411,12 +411,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.33"
+FLYCTL_PINNED_VERSION="0.5.36"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="56468699d01cdc278ad5b6269e7f5f74bc0ab63863f96c4c1b8f0873881d6a57"
+FLYCTL_SHA256_X86_64="47122bb40fedd1411c38f07d71859664299821609059489a31d8a63ef2871766"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="bdc103ea44b3db4f09321fec49991616a65ad16d2ac22d8e3270eca6463ad036"
+FLYCTL_SHA256_ARM64="32f5dbd0556d938a770b0399b7e603f95396edb758cd981261b1671caf0a9379"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -606,4 +606,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.56.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.56.2}"

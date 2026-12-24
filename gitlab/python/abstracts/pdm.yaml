@@ -1,5 +1,5 @@
 .pdm:
-  image: 'ghcr.io/rios0rios0/pipelines/python:3.14-pdm-trixie@sha256:a2c358f31f9939cfab9a80e5425cb393f5ac8ed13e7ad64e028de98c1ed59e88'
+  image: 'ghcr.io/rios0rios0/pipelines/python:3.14-pdm-trixie@sha256:9446f5fc1f2d411010cb316e762a6a9e97b4b964fe6f5812b6dfa948462a90ac'
   cache: # relative to the project directory ($CI_PROJECT_DIR)
     key: "$CI_JOB_NAME"
     paths:

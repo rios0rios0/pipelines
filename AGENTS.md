@@ -49,7 +49,7 @@ there is no target to add and no list to keep in step.
 | `dependency-updates` | The dependency-update tool's wiring (run.sh, report isolation, both workflows) |
 | `deploy-providers` | The MVP hosting deployment providers (Cloudflare, Vercel, Render, Netlify, Fly.io) |
 | `docker-multi-arch` | 40-delivery/docker multi-arch contract |
-| `fixture-isolation` | That every suite builds its fixtures in mktemp space and guards every cd |
+| `fixture-isolation` | That every suite builds its fixtures in mktemp space and guards every cd, and that its commits run none of the developer's git hooks |
 | `gitignore` | The shared .gitignore block generator, and the CI check (`ci.sh`: `GITIGNORE_CHECK` `warn` by default, `enforce`, `off`, each platform's annotation, the `quality:gitignore` wiring on all three platforms) |
 | `gitlab-rebase-check` | The GitLab rebase check in `quality:basic-checks`: `HEAD` judged in a merge request pipeline, `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` in a merged results pipeline or merge train; every path that cannot reach a verdict failing; `REBASE_CHECK` `enforce` by default, `warn`, `off` |
 | `gitleaks-safe-directory` | How a script makes git trust a directory another user owns (`git_trust_directory`: the global configuration, once, on a CI runner; the run's own environment, never `~/.gitconfig`, on a developer's machine), end to end through the Gitleaks runner |
@@ -1260,6 +1260,11 @@ the CI init step (`golang/init/run.sh`, a process of its own) relies on its CI p
 settings for the Go steps after it. Never call `git config --global` from a script that runs on a
 developer's machine; `make test ONLY=gitleaks-safe-directory` and `make test ONLY=go-project-config`
 hold both behaviours.
+
+`.github/tests/run.sh` isolates it for every suite, then turns off the developer's hooks and commit
+signing there: a secret scanner in a global `core.hooksPath` ran for each of the 113 commits a
+`make test` makes in throwaway repositories. Run a suite with `make test ONLY=<name>`, never by its
+path, which goes around that. `make test ONLY=fixture-isolation` holds it.
 
 ### CodeQL Fails on Findings, Never on Its Upload
 

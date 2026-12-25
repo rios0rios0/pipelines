@@ -25,6 +25,10 @@
 # force-push.
 #
 # So the fix is asserted rather than remembered. A suite that reintroduces either habit fails here.
+#
+# The last test holds the runner to a third one: a suite's commits are no business of the developer's
+# own git hooks. A secret scanner in a global `core.hooksPath` ran for each of them, 113 times in one
+# `make test`, until its monthly quota was gone and it refused real commits too.
 set -euo pipefail
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -167,6 +171,51 @@ assert_true "...stops when the scratch directory cannot be created" \
   "grep -q 'is TMPDIR writable' '$BASIC'"
 assert_true "...checks the git calls that build the fixture" \
   "grep -q 'setup_repo: could not create the bare fixture' '$BASIC' && grep -q 'setup_repo: could not clone the fixture' '$BASIC'"
+
+echo ""
+echo "Test 5: a suite's commits reach neither the developer's git hooks nor their signing key"
+
+# given: a machine that refuses every commit and cannot sign, and a suite that commits and tags
+MACHINE="$(mktemp -d)" || exit 1
+trap 'rm -rf "$MACHINE"' EXIT
+mkdir -p "$MACHINE/hooks" "$MACHINE/repo/.github/tests" "$MACHINE/repo/global/scripts/shared"
+cp "$TESTS_DIR/run.sh" "$MACHINE/repo/.github/tests/run.sh"
+cp "$TESTS_DIR/../../global/scripts/shared/git-config.sh" "$MACHINE/repo/global/scripts/shared/"
+printf '#!/bin/sh\necho called >> "%s"\nexit 1\n' "$MACHINE/calls" > "$MACHINE/hooks/pre-commit"
+cat > "$MACHINE/gitconfig" <<CONFIG
+[user]
+	name = Developer
+	email = developer@example.invalid
+[core]
+	hooksPath = $MACHINE/hooks
+[commit]
+	gpgSign = true
+[tag]
+	gpgSign = true
+[gpg]
+	program = false
+CONFIG
+cp "$MACHINE/gitconfig" "$MACHINE/gitconfig.before"
+cat > "$MACHINE/repo/.github/tests/test-commits.sh" <<'SUITE'
+#!/usr/bin/env bash
+set -e
+git init -q "$FIXTURE"
+git -C "$FIXTURE" commit -q --allow-empty -m 'fixture'
+git -C "$FIXTURE" tag -a 1.0.0 -m 'fixture'
+SUITE
+chmod +x "$MACHINE/hooks/pre-commit" "$MACHINE/repo/.github/tests/test-commits.sh"
+
+# when
+STATUS=0
+FIXTURE="$MACHINE/fixture" GIT_CONFIG_GLOBAL="$MACHINE/gitconfig" \
+  "$MACHINE/repo/.github/tests/run.sh" commits > "$MACHINE/output" 2>&1 || STATUS=$?
+
+# then
+assert_true "a suite that commits and tags passes on a machine that refuses both" "[[ $STATUS -eq 0 ]]"
+assert_true "...calling none of the developer's hooks" "[[ ! -e '$MACHINE/calls' ]]"
+assert_true "...with the rest of their configuration, such as the identity, still in force" \
+  "[[ \"\$(git -C '$MACHINE/fixture' log -1 --format=%an)\" == 'Developer' ]]"
+assert_true "...and with nothing written to it" "cmp -s '$MACHINE/gitconfig' '$MACHINE/gitconfig.before'"
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"

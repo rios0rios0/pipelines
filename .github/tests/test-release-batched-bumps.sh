@@ -118,7 +118,8 @@ assert_eq "no agent macro is left unfilled in the rendered scripts" "" \
 #   - the builds query: CURL_STUB_BUILDS is the response body, or `fail` for a refusal (`--fail`
 #     exits 22). Its argv, the header it read from stdin and its URL are recorded.
 #   - the annotated-tag POST: 409 for a tag named in CURL_STUB_EXISTING, CURL_STUB_STATUS otherwise
-#     (201 by default). Each request body is recorded as `name commit message` JSON, one per line.
+#     (201 by default). Each request body is recorded as `name commit message` JSON, one per line,
+#     and so are its argv and the header it read from stdin.
 # `sleep` returns at once, so a retried failure costs nothing.
 cat > "$WORK/bin/curl" <<'STUB'
 #!/usr/bin/env bash
@@ -145,6 +146,8 @@ case "$url" in
   *'/_apis/git/repositories/repository-id/annotatedtags?'*) ;;
   *) echo "unexpected URL: $url" >&2; exit 2 ;;
 esac
+printf '%s\n' "$argv" >> "$CURL_STUB_DIR/tags-argv.log"
+if $stdin_header; then cat >> "$CURL_STUB_DIR/tags-stdin.log"; fi
 jq -c '{name: .name, commit: .taggedObject.objectId, message: .message}' "$data" >> "$CURL_STUB_DIR/tags.log" || exit 2
 name="$(jq -r '.name' "$data")"
 status="${CURL_STUB_STATUS:-201}"
@@ -303,6 +306,11 @@ assert_true "the builds query asks for this pipeline's CI runs on this branch" \
   "grep -q 'definitions=7&branchName=refs/heads/main&reasonFilter=individualCI,batchedCI' '$WORK/stub/builds-url.log'"
 assert_true "the token reaches curl on stdin" "grep -q 'Authorization: Bearer fixture-token-placeholder' '$WORK/stub/builds-stdin.log'"
 assert_true "...and never its argv" "! grep -q 'fixture-token-placeholder' '$WORK/stub/builds-argv.log'"
+assert_eq "every request that creates a tag reads it from stdin as well" \
+  "$(grep -c . "$WORK/stub/tags.log") Authorization: Bearer fixture-token-placeholder" \
+  "$(sort "$WORK/stub/tags-stdin.log" | uniq -c | sed 's/^ *//')"
+assert_true "...and never from its argv" \
+  "[[ -s '$WORK/stub/tags-argv.log' ]] && ! grep -q 'fixture-token-placeholder' '$WORK/stub/tags-argv.log'"
 
 echo ""
 echo "=== Two bumps in one batch: both tagged, oldest first, each on its own commit ==="

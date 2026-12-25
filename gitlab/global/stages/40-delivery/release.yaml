@@ -64,10 +64,12 @@ release:
             '{name: ("Release " + $version), tag_name: $version, description: $notes, ref: $ref}
               + (if $artifact == "" then {} else {assets: {links: [{name: $artifact, url: ($registry + "/" + $artifact)}]}} end)')
 
-          curl -XPOST "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases" \
-               --header "JOB-TOKEN: $CI_JOB_TOKEN" \
-               --header "Content-Type: application/json" \
-               --data "$DATA"
+          # The token reaches curl on stdin, not argv.
+          printf 'JOB-TOKEN: %s\n' "$CI_JOB_TOKEN" \
+            | curl -XPOST "$CI_API_V4_URL/projects/$CI_PROJECT_ID/releases" \
+                --header @- \
+                --header "Content-Type: application/json" \
+                --data "$DATA"
       else
           echo 'Commit is not a bump and ref is not a version tag, not creating a release'
       fi

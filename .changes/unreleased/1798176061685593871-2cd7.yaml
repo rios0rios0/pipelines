@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'moved four credentials off the command line, where any user of the runner could read them in the process list while the command ran: GitLab''s job token in the `release` and Go `delivery` jobs, its registry password in `.docker-login-push`, and the Azure DevOps access token in the step that creates the release tag. Each reaches its command on stdin now, as the GitHub token already did, and `make test ONLY=credentials-argv` keeps new ones out of every template, workflow and script. SonarScanner for .NET still takes its token as an argument, because its documentation names no other way'
+time: '2026-12-25T05:21:01.685513406Z'

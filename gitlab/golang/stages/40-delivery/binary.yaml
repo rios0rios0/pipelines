@@ -53,8 +53,10 @@ delivery:qa:
       echo "BUILD_ARTIFACT=${BUILD_ARTIFACT}" > artifacts.env
       echo "PACKAGE_REGISTRY_URL=${PACKAGE_REGISTRY_URL}" >> artifacts.env
 
-      # Upload the .deb file to the GitLab package registry
-      curl --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file build/dist/*.deb ${PACKAGE_REGISTRY_URL}/${BUILD_ARTIFACT}
+      # Upload the .deb file to the GitLab package registry. The token reaches curl on
+      # stdin, not argv.
+      printf 'JOB-TOKEN: %s\n' "${CI_JOB_TOKEN}" \
+        | curl --header @- --upload-file build/dist/*.deb ${PACKAGE_REGISTRY_URL}/${BUILD_ARTIFACT}
   artifacts:
     paths:
       - 'build/dist/*.deb'

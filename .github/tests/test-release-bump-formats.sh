@@ -119,16 +119,20 @@ assert_true "Azure DevOps: the extraction step, which sets RELEASE_VERSION" \
   "grep -q 'variable=RELEASE_VERSION' '$WORK/azure.sh' && ! grep -q 'annotatedtags' '$WORK/azure.sh'"
 
 # The stub: `curl` ahead of the real one, for the GitLab script's one request. The body it posts is
-# recorded, one JSON object per line.
+# recorded, one JSON object per line, and so are its argv and the header it reads from stdin.
 cat > "$WORK/bin/curl" << 'STUB'
 #!/usr/bin/env bash
-data=''
+data='' stdin_header=false
+printf '%s\n' "$*" > "$CURL_STUB_DIR/request-argv.log"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --data) data="$2"; shift 2 ;;
+    --header) [[ "$2" == '@-' ]] && stdin_header=true; shift 2 ;;
     *) shift ;;
   esac
 done
+: > "$CURL_STUB_DIR/request-stdin.log"
+if $stdin_header; then cat > "$CURL_STUB_DIR/request-stdin.log"; fi
 printf '%s' "$data" | jq -c . >> "$CURL_STUB_DIR/requests.log" || exit 2
 printf '{}'
 STUB
@@ -329,6 +333,8 @@ assert_eq "...carries the notes of the newest CHANGELOG.md section" "true" \
 assert_eq "...and links the build artifact under the package registry" \
   "[{\"name\":\"app-1.2.3.tar.gz\",\"url\":\"$REGISTRY/app-1.2.3.tar.gz\"}]" \
   "$(printf '%s' "$REQUEST" | jq -c '.assets.links' 2> /dev/null)"
+assert_eq "...with the job token read from stdin" "JOB-TOKEN: fixture-token-placeholder" "$(cat "$WORK/request-stdin.log")"
+assert_eq "...and never from curl's argv" "0" "$(grep -c 'fixture-token-placeholder' "$WORK/request-argv.log")"
 
 echo ""
 echo "=== The comment over each REGEX counts the formats it matches ==="

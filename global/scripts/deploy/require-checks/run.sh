@@ -197,7 +197,10 @@ rc_fetch_with_gh() {
 # here: a page shorter than the limit is the last one. Capped so a malformed
 # response cannot spin forever.
 rc_fetch_with_curl() {
-  _rc_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+  # Read through a command substitution, which drops a newline at the end: a secret
+  # pasted with one would end the line of configuration the token goes in on below,
+  # in the middle of its quotes, and curl would refuse the file.
+  _rc_token="$(printf '%s' "${GH_TOKEN:-${GITHUB_TOKEN:-}}")"
   if [ -z "$_rc_token" ]; then
     echo "ERROR: no token available. Set GH_TOKEN (the composite action passes it)." >&2
     return 1
@@ -220,9 +223,15 @@ rc_fetch_with_curl() {
     # only safe if it cannot be followed into plain HTTP with the bearer token
     # attached. curl already drops the Authorization header when a redirect
     # crosses to another HOST; the scheme is the half it would otherwise keep.
-    _rc_body="$(curl -sS -f -L --proto '=https' --proto-redir '=https' \
+    #
+    # The token goes in on stdin, as a line of curl configuration, and never on
+    # argv: any user of the machine can read that for as long as the request runs,
+    # and a runner with no `gh` is a self-hosted one. `printf` is the shell's own,
+    # so it is no process whose argv could be read either.
+    _rc_body="$(printf 'header = "Authorization: Bearer %s"\n' "$_rc_token" | curl -sS -f -L \
+      --config - \
+      --proto '=https' --proto-redir '=https' \
       -H 'Accept: application/vnd.github+json' \
-      -H "Authorization: Bearer $_rc_token" \
       -H 'X-GitHub-Api-Version: 2022-11-28' \
       "$_rc_api/repos/$REQUIRE_CHECKS_REPOSITORY/commits/$REQUIRE_CHECKS_COMMIT/check-runs?per_page=100&page=$_rc_page")" \
       || return 1

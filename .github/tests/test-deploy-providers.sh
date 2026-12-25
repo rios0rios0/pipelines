@@ -1372,6 +1372,10 @@ for tool in sh dirname realpath sed rm mkdir tr cat env jq printf; do
 done
 cat > "$RC_CURL_BIN/curl" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" > "$HOME/curl-stub.argv"
+case " $* " in
+  *' --config - '*) cat > "$HOME/curl-stub.stdin" ;;
+esac
 cat "$CURL_STUB_FIXTURE"
 STUB
 chmod +x "$RC_CURL_BIN/curl"
@@ -1382,12 +1386,12 @@ printf '{"total_count":2,"check_runs":[{"name":"tests > test:all","conclusion":"
   > "$RC_DIR/rest-red.json"
 
 run_require_checks_curl() {
-  local fixture="$1"
+  local fixture="$1" token="${2:-fixture-token-placeholder}"
   RC_STATUS=0
   (
     cd "$RC_DIR" || exit 1
     env -i PATH="$RC_CURL_BIN" HOME="$RC_DIR" \
-      CURL_STUB_FIXTURE="$RC_DIR/$fixture" GH_TOKEN=fixture-token-placeholder \
+      CURL_STUB_FIXTURE="$RC_DIR/$fixture" GH_TOKEN="$token" \
       REQUIRE_CHECKS_NAMES="$(printf 'tests > test:all\ncode-check > style:golangci-lint')" \
       REQUIRE_CHECKS_COMMIT=abc REQUIRE_CHECKS_REPOSITORY=o/r SCRIPTS_DIR="$SCRIPTS_DIR" \
       "$RC_CURL_BIN/sh" "$REQUIRE_SH"
@@ -1402,6 +1406,15 @@ assert_true "require-checks: the curl transport says which transport it used" \
   "grep -q \"through 'curl'\" <<< \"\$RC_OUT\""
 assert_true "require-checks: the curl transport still matches a prefixed check name" \
   "grep -q 'OK: tests > test:all' <<< \"\$RC_OUT\""
+# Any user of the machine can read argv for as long as the request runs, and a runner with no `gh`
+# is a self-hosted one. The token goes in on stdin, as a line of curl configuration.
+assert_true "require-checks: the curl transport hands curl the token on stdin, never on argv" \
+  "grep -qsF 'Authorization: Bearer fixture-token-placeholder' '$RC_DIR/curl-stub.stdin' && ! grep -qF 'fixture-token-placeholder' '$RC_DIR/curl-stub.argv'"
+# A secret pasted with a newline at its end worked on argv, where curl dropped it. In a line of
+# configuration it would end the line in the middle of its quotes.
+run_require_checks_curl rest-green.json $'fixture-token-placeholder\n'
+assert_equals "require-checks: the curl transport drops the newline a pasted token ends in" \
+  'header = "Authorization: Bearer fixture-token-placeholder"' "$(cat "$RC_DIR/curl-stub.stdin")"
 
 run_require_checks_curl rest-red.json
 assert_true "require-checks: the curl transport refuses a failed required check" \

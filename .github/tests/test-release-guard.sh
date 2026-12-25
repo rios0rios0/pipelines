@@ -24,8 +24,10 @@
 #   3. REMOTE -- the same verdicts with the tags listed from a real remote, offline: a bare
 #      fixture repository, so the listing a CI checkout depends on runs for real, reads the
 #      REMOTE's tags rather than the clone's, and reaches no verdict when the remote is gone.
-#   4. WIRING -- every deployment workflow gates its deployment job on the guard, held by the Go
-#      check `internal/testsuites/releaseguard`, which is proven to fire on deliberate violations.
+#   4. WIRING -- every deployment workflow gates its deployment job on the guard, runs the check
+#      gate (`require-checks`) before anything else in it, and hands that gate the same rollback
+#      input the guard takes, held by the Go check `internal/testsuites/releaseguard`, which is
+#      proven to fire on deliberate violations.
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 export SCRIPTS_DIR
@@ -76,6 +78,7 @@ assert_empty() {
 SEMVER_SH="$SCRIPTS_DIR/global/scripts/shared/semver.sh"
 GUARD_SH="$SCRIPTS_DIR/global/scripts/deploy/release-guard/run.sh"
 GUARD_ACTION="$SCRIPTS_DIR/github/global/stages/50-deployment/release-guard/action.yaml"
+GATE_ACTION="$SCRIPTS_DIR/github/global/stages/50-deployment/require-checks/action.yaml"
 WORKFLOWS_DIR="$SCRIPTS_DIR/.github/workflows"
 
 WORK_DIR="$(mktemp -d)" || exit 1
@@ -287,6 +290,13 @@ echo "4. Wiring"
 assert_true "the action calls the guard script" "grep -q 'global/scripts/deploy/release-guard/run.sh' '$GUARD_ACTION'"
 assert_true "the action honours a rollback on a workflow_dispatch run only" \
   "grep -qF \"RELEASE_GUARD_ALLOW_ROLLBACK: \\\"\\\${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback || 'false' }}\\\"\" '$GUARD_ACTION'"
+assert_true "the check gate's action honours a rollback on a workflow_dispatch run only" \
+  "grep -qF \"REQUIRE_CHECKS_ALLOW_ROLLBACK: \\\"\\\${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback || 'false' }}\\\"\" '$GATE_ACTION'"
+# A hand-written job that passes neither gate anything must not be one that asked for a rollback.
+for action in "$GUARD_ACTION" "$GATE_ACTION"; do
+  assert_equals "50-deployment/$(basename "$(dirname "$action")") takes no rollback unless it is told to" "    default: 'false'" \
+    "$(awk '/^  [a-z_]+:/ { on = /allow_rollback/ } on && /^    default:/' "$action")"
+done
 assert_true "the action checks the repository out, so its remote can be listed" \
   "grep -q \"uses: 'actions/checkout@\" '$GUARD_ACTION'"
 
@@ -298,7 +308,7 @@ if ! CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off \
   exit 1
 fi
 
-assert_empty "every deployment workflow gates its deployment on the release guard" \
+assert_empty "every deployment workflow gates its deployment on the release guard, and tells the check gate of a rollback" \
   "$("$CHECKER" wiring "$WORKFLOWS_DIR" 2>&1)"
 
 # Each deliberate violation, made to a copy of one real workflow, must be reported by name.
@@ -318,8 +328,23 @@ FOUND="$(mutated environment '1; /^    name: .deployment > release-guard.$/ { pr
 assert_true "a guard job that enters an environment is reported" "grep -q 'declares .environment:.' <<< \"\$FOUND\""
 FOUND="$(mutated default '/^      allow_rollback:$/ { input = 1 } input && /default: false/ { sub(/false/, "true"); input = 0 } 1')"
 assert_true "a rollback input that defaults to on is reported" "grep -q 'no .allow_rollback. input' <<< \"\$FOUND\""
-FOUND="$(mutated constant '{ sub(/allow_rollback: "\$\{\{ inputs\.allow_rollback \}\}"/, "allow_rollback: '\''true'\''") } 1')"
+# The two gates take the input in a `with:` below their own `uses:`, so each mutation waits for the one it is about.
+FOUND="$(mutated constant '/release-guard@/ { on = 1 } on && sub(/allow_rollback: .*/, "allow_rollback: '\''true'\''") { on = 0 } 1')"
 assert_true "a constant handed to the guard instead of the input is reported" "grep -q 'hands the guard allow_rollback' <<< \"\$FOUND\""
+FOUND="$(mutated gate-constant '/require-checks@/ { on = 1 } on && sub(/allow_rollback: .*/, "allow_rollback: '\''true'\''") { on = 0 } 1')"
+assert_true "a constant handed to the check gate instead of the input is reported" "grep -q 'hands the gate allow_rollback .true.' <<< \"\$FOUND\""
+FOUND="$(mutated gate-dropped '/require-checks@/ { on = 1 } on && /allow_rollback:/ { on = 0; next } 1')"
+assert_true "a check gate that is not told of a rollback is reported" "grep -q 'hands the gate allow_rollback ..,' <<< \"\$FOUND\""
+FOUND="$(mutated gate-removed '{ sub(/50-deployment\/require-checks@/, "40-delivery/release@") } 1')"
+assert_true "a deployment with no check gate is reported" "grep -q 'deploys without running 50-deployment/require-checks' <<< \"\$FOUND\""
+FOUND="$(mutated gate-late '/^      - if: .inputs\.deployment_required_checks/ { print "      - run: '\''true'\''" } 1')"
+assert_true "a step ahead of the check gate is reported" "grep -q 'runs another step before its check gate' <<< \"\$FOUND\""
+FOUND="$(mutated gate-skipped '/^      - if: .inputs\.deployment_required_checks/ { $0 = "      - if: \"!inputs.allow_rollback\"" } 1')"
+assert_true "a check gate that a rollback skips is reported" "grep -q 'runs its check gate if .!inputs.allow_rollback.' <<< \"\$FOUND\""
+FOUND="$(mutated gate-soft '1; /require-checks@/ { print "        continue-on-error: true" }')"
+assert_true "a check gate allowed to fail is reported" "grep -q 'goes on when its check gate fails' <<< \"\$FOUND\""
+FOUND="$(mutated gate-blind '!/^      checks: .read.$/')"
+assert_true "a check gate that may not read check runs is reported" "grep -q 'does not grant its check gate .checks: read.' <<< \"\$FOUND\""
 # shellcheck disable=SC2034  # read by the eval'd condition below
 FOUND="$(mutated output '{ sub(/github\.ref_type != .tag. && .true. \|\| steps\.guard\.outputs\.deploy/, "steps.guard.outputs.deploy || '\''true'\''") } 1')"
 assert_true "a fail-open deploy output is reported" "grep -q 'outputs deploy' <<< \"\$FOUND\""

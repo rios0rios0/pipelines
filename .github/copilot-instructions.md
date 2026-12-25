@@ -442,6 +442,11 @@ most likely to break, in order of how expensive the mistake was:
     carries `needs.deployment-release-guard.outputs.deploy == 'true'` in its `if:`. A tag older than the
     highest SemVer tag in the repository is skipped unless `allow_rollback: true` on a
     `workflow_dispatch` run asks for it; a branch run and a tag that is not SemVer deploy as before.
+    Hand `require-checks`, the deployment job's first step, the same `allow_rollback` input: on such
+    a run the tag's immutable release, cut on the very commit being deployed, may stand in for a
+    required check whose run GitHub has deleted. It proves the checks that block the base workflow,
+    not one with a job-level `continue-on-error`, so never write that it proves every required check:
+    a rollback goes only to a release that has already run in production.
     `make test ONLY=release-guard` holds the wiring; see AGENTS.md, "A Tag Older Than the Newest
     Release Is Not Deployed".
 14. **Test sharding is opt-in, and the default `tests > test:all` is never touched by it.** In

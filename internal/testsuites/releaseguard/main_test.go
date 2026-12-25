@@ -56,6 +56,37 @@ func TestWiring(t *testing.T) {
 		assert.Contains(t, findings[0], "go-flyio.yaml: job deployment-flyio deploys when")
 	})
 
+	t.Run("should report a check gate handed anything but the workflow's own rollback input", func(t *testing.T) {
+		t.Parallel()
+		// given
+		unwired := strings.Replace(guardedWorkflow(gate), gateStep, strings.TrimSuffix(gateStep, rollbackWiring), 1)
+		root := workflows(t, map[string]string{"go-flyio.yaml": unwired})
+
+		// when
+		findings, err := wiring(root)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Contains(t, findings[0], `go-flyio.yaml: job deployment-flyio hands the gate allow_rollback ""`)
+	})
+
+	t.Run("should report a check gate that a step runs before", func(t *testing.T) {
+		t.Parallel()
+		// given
+		late := strings.Replace(guardedWorkflow(gate), gateStep+deployStep, deployStep+gateStep, 1)
+		root := workflows(t, map[string]string{"go-flyio.yaml": late})
+
+		// when
+		findings, err := wiring(root)
+
+		// then
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"go-flyio.yaml: job deployment-flyio runs another step before its check gate",
+		}, findings)
+	})
+
 	t.Run("should report a directory with no deployment at all, since it checked nothing", func(t *testing.T) {
 		t.Parallel()
 		// given

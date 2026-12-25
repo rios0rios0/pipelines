@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'fixed `require-checks` handing curl its GitHub token on the command line on a runner with no `gh`, where any user of the machine could read it while the check runs were being read: the token now goes in on stdin, as it already did for every other request these scripts make to the GitHub API'
+time: '2026-12-25T03:31:43.369104002Z'

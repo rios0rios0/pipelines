@@ -6,9 +6,11 @@
 //
 // prints one finding per line about every workflow in the directory that
 // deploys through a `50-deployment/<provider>` action without the release
-// guard wired the one way that holds, and nothing when every one is. It reads
-// the PARSED documents: the gate is a conjunct of a free-text `if:`, which a
-// reformat can spread over several lines or move into a clause of its own.
+// guard wired the one way that holds, or without the check gate
+// (`require-checks`) deciding it first, on the rollback input the guard takes,
+// and nothing when every one is wired. It reads the PARSED documents: the gate
+// is a conjunct of a free-text `if:`, which a reformat can spread over several
+// lines or move into a clause of its own.
 package main
 
 import (

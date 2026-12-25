@@ -14,6 +14,15 @@ type canary struct {
 	findings int
 }
 
+// The step each of the two gates runs in, as every deployment workflow writes it: both take the
+// workflow's own rollback input.
+const (
+	rollbackWiring = "        with: { allow_rollback: '${{ inputs.allow_rollback }}' }\n"
+	guardStep      = "        uses: '" + deploymentStage + guardAction + "@main'\n" + rollbackWiring
+	gateStep       = "      - uses: '" + deploymentStage + gateAction + "@main'\n" + rollbackWiring
+	deployStep     = "      - uses: '" + deploymentStage + "flyio@main'\n"
+)
+
 // guardedWorkflow is a deployment workflow wired the way every one here must be. The deployment
 // job's `if:` is supplied by each canary.
 func guardedWorkflow(condition string) string {
@@ -30,15 +39,12 @@ func guardedWorkflow(condition string) string {
 		"      deploy: \"" + guardedOutput("guard") + "\"",
 		"    steps:",
 		"      - id: 'guard'",
-		"        uses: '" + deploymentStage + guardAction + "@main'",
-		"        with: { allow_rollback: '${{ inputs.allow_rollback }}' }",
-		"    needs: [ 'base' ]",
+		guardStep + "    needs: [ 'base' ]",
 		"  deployment-flyio:",
 		"    environment: 'production'",
+		"    permissions: { contents: 'read', checks: 'read' }",
 		"    steps:",
-		"      - uses: '" + deploymentStage + gateAction + "@main'",
-		"      - uses: '" + deploymentStage + "flyio@main'",
-		"    needs: [ 'base', 'deployment-release-guard' ]",
+		gateStep + deployStep + "    needs: [ 'base', 'deployment-release-guard' ]",
 		"    if: \"" + condition + "\"",
 		"",
 	}, "\n")
@@ -49,6 +55,12 @@ func guardedWorkflow(condition string) string {
 func canaries() []canary {
 	gate := gateConjunct("deployment-release-guard")
 	guarded := guardedWorkflow("!cancelled() && " + gate + " && (a || b)")
+	constant := func(step string) string {
+		return strings.Replace(guarded, step, strings.Replace(step, "${{ inputs.allow_rollback }}", "true", 1), 1)
+	}
+	gateWith := func(line string) string {
+		return strings.Replace(guarded, gateStep, gateStep+"        "+line+"\n", 1)
+	}
 	return []canary{
 		{"wired", guarded, 0},
 		{"wired, the gate in parentheses and spread over blanks",
@@ -63,7 +75,22 @@ func canaries() []canary {
 		{"the guard in an environment", strings.Replace(guarded, "    name: 'deployment > release-guard'",
 			"    name: 'deployment > release-guard'\n    environment: 'production'", 1), 1},
 		{"a rollback on by default", strings.Replace(guarded, "default: false", "default: true", 1), 1},
-		{"a constant rollback", strings.Replace(guarded, "'${{ inputs.allow_rollback }}'", "'true'", 1), 1},
+		{"a constant rollback", constant(guardStep), 1},
+		{"a constant rollback handed to the check gate", constant(gateStep), 1},
+		{"a check gate handed no rollback",
+			strings.Replace(guarded, gateStep, strings.TrimSuffix(gateStep, rollbackWiring), 1), 1},
+		{"no check gate", strings.Replace(guarded, gateStep, "", 1), 1},
+		{"wired, the check gate skipped when no check is listed",
+			gateWith("if: \"${{ inputs.deployment_required_checks != '' }}\""), 0},
+		{"a check gate a rollback skips",
+			gateWith("if: \"inputs.deployment_required_checks != '' && !inputs.allow_rollback\""), 1},
+		{"a check gate switched off", gateWith("if: false"), 1},
+		{"a check gate allowed to fail", gateWith("continue-on-error: true"), 1},
+		{"a check gate after the deployment",
+			strings.Replace(guarded, gateStep+deployStep, deployStep+gateStep, 1), 1},
+		{"a check gate that cannot read the check runs", strings.Replace(guarded, ", checks: 'read' }", " }", 1), 1},
+		{"a check gate that cannot read the release",
+			strings.Replace(guarded, "{ contents: 'read', checks", "{ contents: 'none', checks", 1), 1},
 	}
 }
 

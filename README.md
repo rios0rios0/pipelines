@@ -3112,6 +3112,8 @@ jobs:
 
 **On a branch, the jobs the deploy `needs:` decide.** When the deploy job `needs:` the jobs that run your checks, also pass `needs: "${{ toJSON(needs) }}"` to `require-checks`. A branch run verifying its own commit then requires every one of those jobs to have finished `success` and reads no check runs. The checks ran inside those jobs in the same run, and a check run is a separate record that GitHub can update late. During one GitHub Actions incident, a finished job's check run read `in_progress` for almost an hour, and the gate refused a deploy whose every check had passed. A tag still reads check runs, because there the checks are skipped and the workflow that skipped them reports `success` anyway. So does a run verifying another `commit`, and any run when `needs` is left out. Every `<toolchain>-<provider>.yaml` here passes it.
 
+**On a rollback, the tag's release can stand in for check runs that are gone.** GitHub deletes check runs when the repository's Actions retention ends ([since 2026-10-01](https://blog.github.com/changelog/2026-08-27-actions-retention-will-cover-checks-workflow-runs-and-statuses/)): after 90 days by default, and after as little as one where it was shortened. What an older tag has left is the `skipped` its own run records for each check it does not repeat, and the gate refuses that. So also pass `require-checks` the dispatch input the release guard takes, `allow_rollback: "${{ inputs.allow_rollback }}"`. A check recorded as `skipped` and as nothing else then passes when the tag's GitHub Release is immutable, a workflow of the repository cut it, and the tag is on the commit the run deploys. A check still recorded as failed, cancelled or pending, or not recorded at all, refuses the run as ever, and so does one whose job name holds an expression, which GitHub records unevaluated for a job it skips. The action honours the input on a `workflow_dispatch` run of a tag only, and reading the release needs `contents: read` and `curl`. Every `<toolchain>-<provider>.yaml` here passes it; in a hand-written job, pass it only if your release is cut after the workflow that holds your required checks has succeeded. The `*-library.yaml` workflows here also release a tag that was pushed, on a run that skipped every check, so their releases prove nothing to this gate. A release does not prove every required check, so roll back only to one that has already run in production: "Rolling back on purpose", under [A Tag Older Than the Newest Release Is Not Deployed](#a-tag-older-than-the-newest-release-is-not-deployed), says why.
+
 **GitLab CI** — add the include and set the CI/CD variables; the job self-gates on them:
 
 ```yaml
@@ -3182,8 +3184,45 @@ jobs:
 
 Then run the workflow by hand on the older tag: `gh workflow run default.yaml --ref 2.1.0 -f allow_rollback=true`.
 GitHub runs the calling workflow as it is AT that tag, so a tag cut before the caller declared the
-input cannot take it. Roll such a release forward instead (tag its commit with a new, higher
-version), and declare the input now so that later releases can be rolled back to.
+input cannot take it. While that commit's check runs are still on record, roll the release forward
+instead: tag its commit with a new, higher version. Once they are gone the new tag is refused as
+well, and what is left is to revert on the default branch and release again. Declare the input now,
+so that later releases can be rolled back to.
+
+**When the check runs are gone.** The deployment job's `require-checks` step asks for a successful
+run of every `deployment_required_checks` name on the tagged commit, and GitHub deletes check runs
+when the repository's Actions retention ends (90 days by default, and as little as one). A rollback
+later than that finds only the `skipped` its own run has just recorded. The same `allow_rollback`
+then lets the tag's GitHub Release stand in for such a check, on four conditions:
+
+| The release must be | Because |
+|---------------------|---------|
+| immutable | its tag cannot have moved to another commit since. Only releases published after the setting was switched on are, so [turn it on](#turning-immutable-releases-on) before you need it |
+| cut by `github-actions[bot]` | in the deployment workflows here, `delivery > release` cuts it with its job's token, on the default branch alone, once the workflow it `needs:` has succeeded. A person can cut a release of any commit |
+| the published release of this very tag | a draft was never released, and another tag's release says nothing about this commit |
+| of the commit this run deploys | a re-run keeps the commit it was created with, so one created before its tag was deleted and cut again would deploy the old commit on the new release. Dispatch the workflow again instead |
+
+Otherwise the run is refused, and so is one with a required check still recorded as failed,
+cancelled or pending, or not recorded at all, however good the release. Revert on the default
+branch and release again instead. A required check whose job name holds an expression, such as
+`tests > test:${{ inputs.extra_test_name }}`, counts as not recorded: GitHub does not evaluate the
+name of a job it skips.
+
+**Roll back only to a release that has already run in production.** A release does not prove every
+required check. It proves the ones that block the workflow its release job waited for, and a job
+that only reports, with a job-level `continue-on-error`, cannot stop a release. In `yarn.yaml`,
+`security > sca:yarn-audit` is one: the release is cut although the audit failed. Naming it in
+`deployment_required_checks` does make it block a tag's deployment, but once the check runs are gone
+the gate cannot tell the release it blocked from any other, and accepts a rollback to it. Nor does a
+release prove a check that runs outside that workflow, in a job of your own, or one the default
+branch skipped too, and a release that another workflow of the repository publishes without waiting
+for the checks proves none of them. None of this matters for a release that has run in production,
+because the gate read the checks themselves when it first did. The log names every check the release
+stood in for, and so does a warning on the run.
+
+**Going forward again** after a rollback is the same dispatch on the newest tag,
+`-f allow_rollback=true` included. The guard deploys the newest tag either way. The input is for its
+check runs, which may be gone by then as well, and it changes nothing while they are still there.
 
 The verdict comes from `global/scripts/deploy/release-guard/run.sh`, which reads the run's tag the
 way GitHub Actions, GitLab CI and Azure DevOps each name it, so any of the three can call it. Only the
@@ -3627,7 +3666,7 @@ gh api -X PUT 'repos/<owner>/<repo>/immutable-releases'
 gh api 'repos/<owner>/<repo>/immutable-releases'   # {"enabled":true,...}
 ```
 
-The setting applies only to releases published after it is switched on. Turn it on only in a repository whose releases already run this flow, and not in one that runs `update-major-version-tag.yaml`. Start with one repository, verify its next release end to end, then do the rest:
+The setting applies only to releases published after it is switched on, and [a rollback](#a-tag-older-than-the-newest-release-is-not-deployed) to a release whose check runs GitHub has deleted needs that release to be immutable. Turn it on only in a repository whose releases already run this flow, and not in one that runs `update-major-version-tag.yaml`. Start with one repository, verify its next release end to end, then do the rest:
 
 ```bash
 gh release verify 1.2.3 --repo 'owner/tool'                       # the release attestation GitHub makes on publishing

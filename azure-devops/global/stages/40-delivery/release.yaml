@@ -234,18 +234,22 @@ jobs:
                 # the step instantly and skip the retry loop, so the curl invocation runs with
                 # `set +e` around it: we capture the exit code, synthesize HTTP_STATUS="000"
                 # on transport failure, and let the same retry case-statement handle it.
+                #
+                # The token reaches curl on stdin, not argv. The exit code captured is
+                # curl's, the last command of the pipe.
                 MAX_ATTEMPTS=5
                 RETRY_DELAY=5
                 HTTP_STATUS=""
                 CURL_EXIT_CODE=0
                 for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
                   set +e
-                  HTTP_STATUS=$(curl --silent --show-error \
-                                     -o "$RESPONSE_FILE" -w "%{http_code}" \
-                                     -X POST "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_apis/git/repositories/$(Build.Repository.ID)/annotatedtags?api-version=7.1-preview.1" \
-                                     --header "Authorization: Bearer $(System.AccessToken)" \
-                                     --header "Content-Type: application/json" \
-                                     --data-binary "@$DATA_FILE")
+                  HTTP_STATUS=$(printf 'Authorization: Bearer %s\n' "$(System.AccessToken)" \
+                                  | curl --silent --show-error \
+                                         -o "$RESPONSE_FILE" -w "%{http_code}" \
+                                         -X POST "$(System.TeamFoundationCollectionUri)$(System.TeamProject)/_apis/git/repositories/$(Build.Repository.ID)/annotatedtags?api-version=7.1-preview.1" \
+                                         --header @- \
+                                         --header "Content-Type: application/json" \
+                                         --data-binary "@$DATA_FILE")
                   CURL_EXIT_CODE=$?
                   set -e
 

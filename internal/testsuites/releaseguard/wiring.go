@@ -17,6 +17,8 @@ const (
 	guardAction     = "release-guard"
 	gateAction      = "require-checks"
 	rollbackInput   = "allow_rollback"
+	// The one condition the check gate may run on: a caller that lists no check has nothing to require.
+	gateCondition = "inputs.deployment_required_checks != ''"
 )
 
 // guardedOutput is the only `deploy` output the guard job may hand on, for the step id it names. On
@@ -96,16 +98,25 @@ func guardFindings(name, id string, job *yamldoc.Node) []string {
 			"enters it -- its approvals and its deployment record included", name, id))
 	}
 	step := stepUsing(job, guardAction)
-	if passed := step.Get("with").Get(rollbackInput).StrOr(""); passed != "${{ inputs."+rollbackInput+" }}" {
-		findings = append(findings, fmt.Sprintf("%s: job %s hands the guard %s %s, not the workflow's own "+
-			"input", name, id, rollbackInput, strconv.Quote(passed)))
-	}
+	findings = append(findings, rollbackFindings(name, id, "the guard", step)...)
 	stepID := step.Get("id").StrOr("")
 	if output := job.Get("outputs").Get("deploy").StrOr(""); stepID == "" || output != guardedOutput(stepID) {
 		findings = append(findings, fmt.Sprintf("%s: job %s outputs deploy %s, not %s", name, id,
 			strconv.Quote(output), strconv.Quote(guardedOutput(stepID))))
 	}
 	return findings
+}
+
+// rollbackFindings hold a step running one of the two gates to taking the workflow's own rollback
+// input. A constant `true` asks for a rollback nobody asked for, and anything else refuses the one
+// somebody did.
+func rollbackFindings(name, id, gate string, step *yamldoc.Node) []string {
+	passed := step.Get("with").Get(rollbackInput).StrOr("")
+	if passed == "${{ inputs."+rollbackInput+" }}" {
+		return nil
+	}
+	return []string{fmt.Sprintf("%s: job %s hands %s %s %s, not the workflow's own input", name, id, gate,
+		rollbackInput, strconv.Quote(passed))}
 }
 
 // inputFindings hold the rollback input to a boolean that is off unless a caller turns it on.
@@ -118,7 +129,9 @@ func inputFindings(name string, document *yamldoc.Node) []string {
 	return []string{fmt.Sprintf("%s: no `%s` input that is a boolean defaulting to false", name, rollbackInput)}
 }
 
-// deployerFindings hold a deployment job to waiting for the guard and deploying only on its yes.
+// deployerFindings hold a deployment job to waiting for the guard, deploying only on its yes, and
+// handing its check gate the same rollback input the guard takes: a rollback the guard lets through
+// and the gate knows nothing about is refused once the retention has deleted the check runs.
 func deployerFindings(name, id string, job *yamldoc.Node, guard string) []string {
 	var findings []string
 	if !slices.Contains(needs(job), guard) {
@@ -130,6 +143,37 @@ func deployerFindings(name, id string, job *yamldoc.Node, guard string) []string
 		if !slices.Contains(split(clause, "&&"), gateConjunct(guard)) {
 			findings = append(findings, fmt.Sprintf("%s: job %s deploys when %s holds, with no `%s` beside it",
 				name, id, strconv.Quote(clause), gateConjunct(guard)))
+		}
+	}
+	gate := stepUsing(job, gateAction)
+	if gate == nil {
+		return append(findings, fmt.Sprintf("%s: job %s deploys without running 50-deployment/%s", name, id,
+			gateAction))
+	}
+	findings = append(findings, gateFindings(name, id, job, gate)...)
+	return append(findings, rollbackFindings(name, id, "the gate", gate)...)
+}
+
+// gateFindings hold the check gate to deciding the deployment: ahead of every other step, skipped only
+// when the caller lists no check, never allowed to fail, and able to read what it decides from.
+func gateFindings(name, id string, job, gate *yamldoc.Node) []string {
+	var findings []string
+	report := func(why string) {
+		findings = append(findings, fmt.Sprintf("%s: job %s %s", name, id, why))
+	}
+	if job.Get("steps").Items()[0] != gate {
+		report("runs another step before its check gate")
+	}
+	condition := strings.TrimSpace(unwrap(gate.Get("if").StrOr("")))
+	if condition != "" && condition != gateCondition {
+		report(fmt.Sprintf("runs its check gate if %s, not if `%s`", strconv.Quote(condition), gateCondition))
+	}
+	if !gate.Get("continue-on-error").IsFalseOrNull() {
+		report("goes on when its check gate fails")
+	}
+	for _, scope := range []string{"checks", "contents"} {
+		if granted := job.Get("permissions").Get(scope).StrOr(""); granted != "read" && granted != "write" {
+			report(fmt.Sprintf("does not grant its check gate `%s: read`", scope))
 		}
 	}
 	return findings

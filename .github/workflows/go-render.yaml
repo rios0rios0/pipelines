@@ -212,6 +212,13 @@ on:
           whenever a tag is pushed: a job re-pushing a superseded tag would otherwise roll
           production back with every check green. A re-run of the newest tag, a branch run and a
           tag that names no SemVer version deploy as before.
+
+          It also lets the tag's release stand in for a check `deployment_required_checks` names
+          once the repository's retention has deleted its check run. That is what an older release
+          needs, and so does the newest one, to go forward again after a rollback. The release
+          proves the checks that block the toolchain workflow it waited for, not one that only
+          reports (a job-level `continue-on-error`), so roll back only to a release that has
+          already run in production.
     secrets:
       sonar_token:
         required: false
@@ -302,11 +309,14 @@ jobs:
       # the jobs this one needs -- the same run's checks, as the scheduler reported them -- and reads
       # no check runs, which GitHub records separately and can record late. A tag still reads them:
       # there the checks are skipped, and the workflow that skipped them still reports `success`.
+      # A rollback asked for on purpose may lean on the tag's release for a check whose own run the
+      # repository's retention has deleted, which leaves it recorded as `skipped` alone.
       - if: "inputs.deployment_required_checks != ''"
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/require-checks@main'
         with:
           required_checks: "${{ inputs.deployment_required_checks }}"
           needs: "${{ toJSON(needs) }}"
+          allow_rollback: "${{ inputs.allow_rollback }}"
 
       # Refused here rather than by the deploy script, whose message is about a missing key and not
       # about why it is missing.

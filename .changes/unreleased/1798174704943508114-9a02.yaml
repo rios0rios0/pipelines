@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed `require-checks` passing a deployment whose list of required checks names none: a `required_checks` of blank lines alone is not empty, so nothing was required and the gate said that every required check had passed. It is refused now'
+time: '2026-12-25T04:58:24.943414619Z'

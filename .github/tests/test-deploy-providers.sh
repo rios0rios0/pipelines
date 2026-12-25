@@ -1653,6 +1653,307 @@ RC_OUT="$(cat "$RC_DIR/out.txt")"
 assert_true "require-checks: a branch dry run says it reads no check runs, with no jq on PATH" \
   "[[ $RC_STATUS -eq 0 ]] && grep -q 'reading no check runs' <<< \"\$RC_OUT\""
 
+# THE ROLLBACK PATH. A rollback usually comes after the check runs are gone, deleted with the
+# workflow runs that made them, and what is left is the `skipped` the tag's own run records for
+# every check it does not repeat. When a rollback is asked for, the tag's release may stand in for
+# such a check. It is read with `curl` whatever reads the check runs, so here `gh` answers those and
+# a stand-in `curl` answers the release and the commit its tag is on (`abc`, this run's own, unless
+# TAG_STUB_* says otherwise), keeping the argv and the stdin of every request.
+RC_ROLLBACK_BIN="$RC_DIR/rollback-bin"
+mkdir -p "$RC_ROLLBACK_BIN" "$RC_DIR/tmp"
+for tool in sh dirname realpath sed rm mkdir tr cat env jq mktemp head sleep; do
+  for dir in /bin /usr/bin; do
+    if [[ -x "$dir/$tool" ]]; then ln -sf "$dir/$tool" "$RC_ROLLBACK_BIN/$tool"; break; fi
+  done
+done
+cp "$RC_DIR/stub/gh" "$RC_ROLLBACK_BIN/gh"
+cat > "$RC_ROLLBACK_BIN/curl" <<'STUB'
+#!/bin/sh
+asked='release' status="$RELEASE_STUB_STATUS"
+case "$*" in
+  */check-runs*) cat "$CURL_STUB_FIXTURE"; exit 0 ;;
+  */commits/refs/tags/*) asked='tag' status="${TAG_STUB_STATUS:-200}" ;;
+esac
+printf '%s\n' "$*" >> "$RELEASE_STUB.$asked.argv"
+cat >> "$RELEASE_STUB.stdin"
+output='' previous=''
+for argument in "$@"; do
+  [ "$previous" = '--output' ] && output="$argument"
+  previous="$argument"
+done
+if [ "$status" = '000' ]; then
+  echo 'curl: (7) could not connect to the fixture' >&2
+  exit 7
+fi
+if [ "$asked" = 'tag' ]; then
+  printf '%s' "${TAG_STUB_BODY:-{\"sha\":\"${TAG_STUB_COMMIT:-abc}\"\}}" > "$output"
+else
+  cat "$RELEASE_STUB.json" > "$output"
+fi
+printf '%s' "$status"
+STUB
+chmod +x "$RC_ROLLBACK_BIN/curl"
+# The same runner without one of the two clients.
+cp -a "$RC_ROLLBACK_BIN" "$RC_DIR/rollback-curl-only-bin"
+rm -f "$RC_DIR/rollback-curl-only-bin/gh"
+cp -a "$RC_ROLLBACK_BIN" "$RC_DIR/rollback-gh-only-bin"
+rm -f "$RC_DIR/rollback-gh-only-bin/curl"
+
+# Two required checks, recorded as the tag's own run records them, which is all that is left once the
+# default branch's check runs are gone; and the release that qualifies, its notes a sentinel.
+printf '{"name":"default / go / tests > test:all","conclusion":"skipped"}\n{"name":"default / go / code-check > style:golangci-lint","conclusion":"skipped"}\n{"name":"default / deployment > release-guard","conclusion":"success"}\n' \
+  > "$RC_DIR/gone.json"
+RELEASE_GOOD='{"tag_name":"1.2.3","draft":false,"immutable":true,"author":{"login":"github-actions[bot]"},"published_at":"2026-01-02T03:04:05Z","html_url":"https://github.com/o/r/releases/tag/1.2.3","body":"fixture-notes-sentinel"}'
+
+# run_rollback <check runs> <status> <release> [VAR=value...]: a rollback asked for on tag 1.2.3,
+# where the release answers <status> with the body <release>, and any variable may be overridden.
+run_rollback() {
+  local fixture="$1" status="$2" release="$3"
+  shift 3
+  rm -f "$RC_DIR"/release-stub.*
+  printf '%s' "$release" > "$RC_DIR/release-stub.json"
+  RC_STATUS=0
+  (
+    cd "$RC_DIR" || exit 1
+    env -i PATH="$RC_ROLLBACK_BIN" HOME="$RC_DIR" TMPDIR="$RC_DIR/tmp" \
+      GH_STUB_FIXTURE="$RC_DIR/$fixture" RELEASE_STUB="$RC_DIR/release-stub" \
+      RELEASE_STUB_STATUS="$status" GH_TOKEN="$SENTINEL" GITHUB_API_RETRY_DELAY=0 \
+      REQUIRE_CHECKS_NAMES="$(printf 'tests > test:all\ncode-check > style:golangci-lint')" \
+      REQUIRE_CHECKS_COMMIT=abc REQUIRE_CHECKS_REPOSITORY=o/r REQUIRE_CHECKS_ALLOW_ROLLBACK=true \
+      GITHUB_REF_TYPE=tag GITHUB_REF_NAME=1.2.3 GITHUB_SHA=abc GITHUB_REPOSITORY=o/r \
+      SCRIPTS_DIR="$SCRIPTS_DIR" "$@" "$RC_ROLLBACK_BIN/sh" "$REQUIRE_SH"
+  ) < /dev/null > "$RC_DIR/out.txt" 2>&1 || RC_STATUS=$?
+  RC_OUT="$(cat "$RC_DIR/out.txt")"
+}
+
+# reads_of <release|tag>: how many times it was asked for.
+reads_of() {
+  if [[ -f "$RC_DIR/release-stub.$1.argv" ]]; then wc -l < "$RC_DIR/release-stub.$1.argv"; else echo 0; fi
+}
+
+# assert_refused <description> <reason> <condition on the advice>: the last run read the release and
+# refused it, said why, and never said that it stood in.
+assert_refused() {
+  local description="$1" reason="$2" advice="$3"
+  # shellcheck disable=SC2034  # read inside assert_true's eval'd condition, which ShellCheck cannot see
+  local expected="cannot stand in for the 2 check(s) recorded as skipped alone: $reason"
+  assert_true "require-checks: $description" \
+    "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -ge 1 ]] && grep -qF -- \"\$expected\" <<< \"\$RC_OUT\" && $advice && ! grep -qE '^OK: ' <<< \"\$RC_OUT\""
+}
+
+# A release that does not qualify is cured by another one, and the refusal says so. One that could not
+# be read is not, so its refusal must not send anybody to revert and release again.
+assert_release_refused() { assert_refused "$1" "$2" "grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+assert_release_unread() { assert_refused "$1" "$2" "! grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+
+run_rollback gone.json 200 "$RELEASE_GOOD"
+assert_true "require-checks: on a rollback, an immutable release of the workflow's own stands in for skipped checks" \
+  "[[ $RC_STATUS -eq 0 ]] && grep -q \"the release of '1.2.3' stands in for the 2 check(s)\" <<< \"\$RC_OUT\""
+assert_true "require-checks: the log says which release stood in, on which commit, who cut it and when" \
+  "grep -qF 'its tag cannot leave abc. github-actions[bot] cut it, and it was published on 2026-01-02T03:04:05Z: https://github.com/o/r/releases/tag/1.2.3' <<< \"\$RC_OUT\""
+assert_true "require-checks: a check a release stood in for is never reported as passed" \
+  "! grep -qE '^OK: (tests|code-check) > ' <<< \"\$RC_OUT\" && ! grep -q 'All required checks passed' <<< \"\$RC_OUT\""
+assert_equals "require-checks: the release is asked for once, by the run's own tag" \
+  "https://api.github.com/repos/o/r/releases/tags/1.2.3" "$(grep -o 'https://[^ ]*' "$RC_DIR/release-stub.release.argv")"
+assert_equals "require-checks: ...and so is the commit the tag is on, by its full ref" \
+  "https://api.github.com/repos/o/r/commits/refs/tags/1.2.3" "$(grep -o 'https://[^ ]*' "$RC_DIR/release-stub.tag.argv")"
+assert_equals "require-checks: the token reads both from stdin and never reaches argv" "2 0" \
+  "$(grep -cF "$SENTINEL" "$RC_DIR/release-stub.stdin") $(cat "$RC_DIR"/release-stub.*.argv | grep -cF "$SENTINEL")"
+assert_equals "require-checks: the report keeps what the release was accepted on" \
+  '{"tag_name":"1.2.3","immutable":true,"draft":false,"author":"github-actions[bot]","published_at":"2026-01-02T03:04:05Z","html_url":"https://github.com/o/r/releases/tag/1.2.3"}' \
+  "$(jq -c . "$RC_DIR/build/reports/require-checks/release.json")"
+assert_true "require-checks: ...and neither the release's notes nor the token, in the report or in the log" \
+  "! grep -rqE 'fixture-notes-sentinel|$SENTINEL' '$RC_DIR/build/reports/require-checks' '$RC_DIR/out.txt'"
+assert_equals "require-checks: the raw answer is not left behind on the runner" "" "$(command ls -A "$RC_DIR/tmp")"
+
+# The release does not prove every required check: a job that only reports cannot stop one, and a
+# caller may have required it here to make it block. So whoever rolled back is told which checks the
+# release stood in for, and what that is worth, in the log and in one warning on the run.
+assert_equals "require-checks: the log names every check the release stood in for" \
+  "OK: the release of '1.2.3' stands in for the 2 check(s) recorded as skipped alone: tests > test:all, code-check > style:golangci-lint" \
+  "$(grep '^OK: ' <<< "$RC_OUT")"
+assert_true "require-checks: the log says that a check which only reports is not proven, and which release to pick" \
+  "grep -q 'not one that only reports (a job-level .continue-on-error.' <<< \"\$RC_OUT\" && grep -q 'Roll back only to a release that has already run in production' <<< \"\$RC_OUT\""
+assert_true "require-checks: outside GitHub Actions no annotation is printed" "! grep -q '^::' <<< \"\$RC_OUT\""
+run_rollback gone.json 200 "$RELEASE_GOOD" GITHUB_ACTIONS=true
+assert_equals "require-checks: under GitHub Actions one warning says what is gone, what stood in and what it does not prove" \
+  '::warning title=Required checks::the check runs of tests > test:all, code-check > style:golangci-lint are gone, so the release of 1.2.3 stood in for them. It does not prove a check that only reports (continue-on-error): roll back only to a release that has already run in production' \
+  "$(grep '^::' <<< "$RC_OUT")"
+run_rollback gone.json 404 '' GITHUB_ACTIONS=true
+assert_true "require-checks: a release that was refused is not announced as one that stood in" \
+  "[[ $RC_STATUS -eq 1 ]] && ! grep -q '^::warning' <<< \"\$RC_OUT\""
+
+# Only what is missing is stood in for, and a commit whose checks are all still on record needs no
+# release at all: its own `skipped` beside a `success` is what every tag run leaves.
+printf '{"name":"default / go / tests > test:all","conclusion":"success"}\n{"name":"default / go / code-check > style:golangci-lint","conclusion":"skipped"}\n' \
+  > "$RC_DIR/half-gone.json"
+run_rollback half-gone.json 200 "$RELEASE_GOOD"
+assert_true "require-checks: a check still on record passes on its own, and the release covers the other alone" \
+  "[[ $RC_STATUS -eq 0 ]] && grep -q '^OK: tests > test:all$' <<< \"\$RC_OUT\" && grep -q 'stands in for the 1 check(s) recorded as skipped alone: code-check > style:golangci-lint$' <<< \"\$RC_OUT\""
+cat "$RC_DIR/green.json" "$RC_DIR/gone.json" > "$RC_DIR/still-there.json"
+run_rollback still-there.json 404 '' GITHUB_ACTIONS=true
+assert_true "require-checks: a rollback whose checks are still on record passes without reading the release, or a warning" \
+  "[[ $RC_STATUS -eq 0 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q 'All required checks passed for abc' <<< \"\$RC_OUT\" && ! grep -q '^::' <<< \"\$RC_OUT\""
+
+# What a release has to be, one condition at a time. A tag that holds a slash is one path segment.
+while IFS='|' read -r what change reason; do
+  run_rollback gone.json 200 "$(jq -c "$change" <<< "$RELEASE_GOOD")"
+  assert_release_refused "a release $what does not stand in" "$reason"
+done <<'CASES'
+that is not immutable|.immutable = false|it is not immutable, so its tag may have moved
+that does not say whether it is immutable|del(.immutable)|it is not immutable
+that is a draft|.draft = true|it is a draft
+cut by a person|.author.login = "octocat"|it was cut by "octocat", not by a workflow
+cut by nobody it names|del(.author)|it was cut by null
+of another tag|.tag_name = "1.2.4"|GitHub answered with the release of another tag, "1.2.4"
+CASES
+run_rollback gone.json 200 "$(jq -c '.tag_name = "app/1.2.3"' <<< "$RELEASE_GOOD")" GITHUB_REF_NAME=app/1.2.3
+assert_true "require-checks: a tag that holds a slash asks for its release by one path segment" \
+  "[[ $RC_STATUS -eq 0 ]] && grep -qF 'releases/tags/app%2F1.2.3' '$RC_DIR/release-stub.release.argv' && grep -qF 'commits/refs/tags/app%2F1.2.3' '$RC_DIR/release-stub.tag.argv'"
+
+# THE COMMIT. A re-run keeps the commit its run was created with, so a run created before the tag was
+# deleted and cut again would deploy the old commit on the strength of the new tag's release.
+run_rollback gone.json 200 "$RELEASE_GOOD" TAG_STUB_COMMIT=def
+assert_release_unread "a release whose tag is on another commit does not stand in, and asks for a new dispatch" \
+  "its tag is on def, not on this run's abc, so the tag was cut again after this run was created. Dispatch the workflow again instead of re-running it"
+run_rollback gone.json 200 "$RELEASE_GOOD" TAG_STUB_STATUS=422 TAG_STUB_BODY='{"message":"No commit found for SHA"}'
+assert_release_unread "a tag whose commit cannot be read does not stand in" \
+  'the commit its tag is on could not be read (HTTP 422), so re-run the job. GitHub said: {"message":"No commit found'
+run_rollback gone.json 200 "$RELEASE_GOOD" TAG_STUB_STATUS=422
+assert_release_unread "...not even when that answer names this run's commit" 'the commit its tag is on could not be read (HTTP 422)'
+for body in '{"message":"fixture"}' '[]' '{"sha":null}' '{"sha":"abc"}{"sha":"abc"}' '<html></html>'; do
+  run_rollback gone.json 200 "$RELEASE_GOOD" TAG_STUB_BODY="$body"
+  assert_release_unread "an answer that is not a commit is not one: $body" 'the commit its tag is on could not be read (HTTP 200)'
+done
+run_rollback gone.json 200 "$(jq -c '.immutable = false' <<< "$RELEASE_GOOD")"
+assert_equals "require-checks: the tag's commit is read only for a release that qualifies" "0" "$(reads_of tag)"
+
+# An answer that cannot be read is not a yes. The empty one is the trap: `jq` prints nothing and
+# exits 0 on it, so a verdict read as "no complaint" would let it through.
+run_rollback gone.json 200 ''
+assert_release_unread "an empty answer does not stand in" 'GitHub answered HTTP 200, but not with a release'
+run_rollback gone.json 200 '<html><body>Sign in</body></html>'
+assert_release_unread "an answer that is not JSON does not stand in, and is quoted" \
+  'GitHub answered HTTP 200, but not with a release. It said: <html><body>Sign in'
+run_rollback gone.json 200 '[]'
+assert_release_unread "JSON that is not a release does not stand in" 'GitHub answered HTTP 200, but not with a release'
+for rest in '<html>' "$RELEASE_GOOD"; do
+  run_rollback gone.json 200 "$RELEASE_GOOD$rest"
+  assert_release_unread "a release followed by ${rest:0:6} does not stand in" 'GitHub answered HTTP 200, but not with a release'
+done
+run_rollback gone.json 404 '{"message":"Not Found"}'
+assert_release_refused "a tag with no published release is refused, and the permission that hides one is named" \
+  "the tag has no published release, or none this token may see (the job needs 'contents: read')"
+for status in 401 403; do
+  run_rollback gone.json "$status" '{"message":"Resource not accessible by integration"}'
+  assert_release_unread "a token that may not read the release is named, with the permission (HTTP $status)" \
+    "the token may not read it (HTTP $status); the job needs 'contents: read'. GitHub said: {\"message\":\"Resource not accessible"
+done
+for status in 301 307; do
+  run_rollback gone.json "$status" '{"message":"Moved"}'
+  assert_release_unread "a redirect is not followed, and names the rename behind it (HTTP $status)" \
+    "GitHub answered with a redirect (HTTP $status)"
+done
+run_rollback gone.json 502 '<html>502 Bad Gateway</html>'
+assert_release_unread "a server error is refused" 'it could not be read (HTTP 502), so re-run the job. GitHub said: <html>502 Bad Gateway'
+assert_equals "require-checks: ...after asking three times" "3" "$(reads_of release)"
+run_rollback gone.json 000 ''
+assert_release_unread "an API that does not answer is refused" 'it could not be read (HTTP 000)'
+run_rollback gone.json 200 "$RELEASE_GOOD" GITHUB_API_URL=https://ghe.fixture/api/v3
+assert_equals "require-checks: the release and the commit are asked of the server the run is on" \
+  "https://ghe.fixture/api/v3/repos/o/r/releases/tags/1.2.3 https://ghe.fixture/api/v3/repos/o/r/commits/refs/tags/1.2.3" \
+  "$(cat "$RC_DIR"/release-stub.{release,tag}.argv | grep -o 'https://[^ ]*' | tr '\n' ' ' | sed 's/ $//')"
+
+# The release answers for a check recorded as `skipped` alone, never for one with any other record.
+# Each of these leaves the tag's own `skipped` beside what the default branch recorded, and one is
+# enough to refuse the run however good the release is, which is then not even read.
+for conclusion in '"failure"' '"cancelled"' '"timed_out"' null; do
+  { printf '{"name":"default / go / tests > test:all","conclusion":%s}\n' "$conclusion"; cat "$RC_DIR/gone.json"; } \
+    > "$RC_DIR/not-passed.json"
+  run_rollback not-passed.json 200 "$RELEASE_GOOD"
+  assert_true "require-checks: a release does not stand in for a check recorded as $conclusion" \
+    "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q 'no successful .tests > test:all.' <<< \"\$RC_OUT\" && grep -q \"the release of '1.2.3' was not read\" <<< \"\$RC_OUT\""
+done
+printf '{"name":"default / go / code-check > style:golangci-lint","conclusion":"skipped"}\n' > "$RC_DIR/absent.json"
+run_rollback absent.json 200 "$RELEASE_GOOD"
+assert_true "require-checks: a release does not stand in for a check nobody recorded" \
+  "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q 'no successful .tests > test:all.' <<< \"\$RC_OUT\""
+# The look-alikes: a name that only ends like the required one, and the one GitHub leaves for a job
+# whose name holds an expression, which it does not evaluate for a job it skips.
+while IFS= read -r recorded; do
+  { jq -cn --arg name "$recorded" '{name: $name, conclusion: "skipped"}'; cat "$RC_DIR/absent.json"; } > "$RC_DIR/lookalike.json"
+  run_rollback lookalike.json 200 "$RELEASE_GOOD"
+  assert_true "require-checks: a skipped '$recorded' is not the required check, and the log says what an expression does" \
+    "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q 'no successful .tests > test:all.' <<< \"\$RC_OUT\" && grep -q 'whose name holds an expression is recorded unevaluated' <<< \"\$RC_OUT\""
+done <<'CASES'
+default / go / smoke-tests > test:all
+default / go / tests > test:${{ inputs.extra_test_name }}
+CASES
+
+# Nothing but a rollback asked for on this run's own tag takes the path.
+for value in false '' ture; do
+  run_rollback gone.json 200 "$RELEASE_GOOD" REQUIRE_CHECKS_ALLOW_ROLLBACK="$value"
+  assert_true "require-checks: allow_rollback of '$value' asks for no rollback, so skipped checks are refused" \
+    "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && ! grep -qi 'release\|rollback' <<< \"\$(grep -v 'release-guard' <<< \"\$RC_OUT\")\""
+done
+while IFS='|' read -r what override reason; do
+  run_rollback gone.json 200 "$RELEASE_GOOD" "$override"
+  assert_true "require-checks: a rollback asked for on $what reads no release, and says why" \
+    "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && grep -qF -- \"$reason\" <<< \"\$RC_OUT\""
+done <<'CASES'
+a branch|GITHUB_REF_TYPE=branch|A rollback was asked for on a 'branch' run, which has no tag of its own
+a run whose ref type is unknown|GITHUB_REF_TYPE=|A rollback was asked for on a 'unknown' run
+another commit|GITHUB_SHA=def|abc is not this run's own commit
+a run that names no commit of its own|GITHUB_SHA=|abc is not this run's own commit
+another repository|GITHUB_REPOSITORY=o/other|o/r is not this run's repository
+a run that names no repository of its own|GITHUB_REPOSITORY=|o/r is not this run's repository
+CASES
+
+# Without the variable the gate is what it was, word for word: it is called directly too, by
+# workflows that have never heard of a rollback.
+run_require_checks_job "$RC_GH_BIN" tag '' abc gone.json
+assert_equals "require-checks: without allow_rollback a tag with skipped checks alone is refused word for word as before" \
+  "Reading check runs through 'gh'.
+Check runs recorded against abc:
+  skipped	default / go / tests > test:all
+  skipped	default / go / code-check > style:golangci-lint
+  success	default / deployment > release-guard
+ERROR: no successful 'tests > test:all' for abc.
+ERROR: 1 required check(s) did not pass for abc.
+Tag a commit that passed on the default branch, or re-run the failed jobs for it." "$RC_OUT"
+
+# A list of blank lines names no check. Nothing would be required, so nothing would be missing.
+run_rollback gone.json 200 "$RELEASE_GOOD" REQUIRE_CHECKS_ALLOW_ROLLBACK=false REQUIRE_CHECKS_NAMES=$'\n\n'
+assert_true "require-checks: a list that names no check is refused, not passed" \
+  "[[ $RC_STATUS -eq 1 ]] && grep -q 'names no check' <<< \"\$RC_OUT\" && ! grep -q 'All required checks passed' <<< \"\$RC_OUT\""
+
+# The release is read with `curl` on every runner, one with no `gh` included.
+printf '{"total_count":2,"check_runs":[{"name":"default / go / tests > test:all","conclusion":"skipped"},{"name":"code-check > style:golangci-lint","conclusion":"skipped"}]}' \
+  > "$RC_DIR/rest-gone.json"
+run_rollback gone.json 200 "$RELEASE_GOOD" PATH="$RC_DIR/rollback-curl-only-bin" CURL_STUB_FIXTURE="$RC_DIR/rest-gone.json"
+assert_true "require-checks: the release stands in on a runner with no gh" \
+  "[[ $RC_STATUS -eq 0 ]] && grep -q \"through 'curl'\" <<< \"\$RC_OUT\" && grep -q 'stands in for the 2 check(s)' <<< \"\$RC_OUT\""
+run_rollback gone.json 200 "$RELEASE_GOOD" PATH="$RC_DIR/rollback-gh-only-bin"
+assert_true "require-checks: a runner with no curl is told what reading the release needs, not to release again" \
+  "[[ $RC_STATUS -eq 1 ]] && grep -q \"reading it needs 'curl', which is not installed\" <<< \"\$RC_OUT\" && ! grep -q 'release again instead' <<< \"\$RC_OUT\""
+run_rollback gone.json 200 "$RELEASE_GOOD" GH_TOKEN="$SENTINEL"$'\n'
+assert_equals "require-checks: a newline at the end of the token does not end the line of configuration it goes in on" \
+  "0 header = \"Authorization: Bearer $SENTINEL\"" "$RC_STATUS $(sort -u "$RC_DIR/release-stub.stdin")"
+run_rollback gone.json 200 "$RELEASE_GOOD" GH_TOKEN= GITHUB_TOKEN="$SENTINEL"
+assert_true "require-checks: GITHUB_TOKEN reads the release when GH_TOKEN is not given" \
+  "[[ $RC_STATUS -eq 0 ]] && grep -qF '$SENTINEL' '$RC_DIR/release-stub.stdin'"
+run_rollback gone.json 200 "$RELEASE_GOOD" GH_TOKEN=
+assert_true "require-checks: a missing token is named, not read as a missing release" \
+  "[[ $RC_STATUS -eq 1 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q 'there is no token to read it with' <<< \"\$RC_OUT\" && ! grep -q 'release again instead' <<< \"\$RC_OUT\""
+
+# A dry run says that the release would be read and reads nothing, with no client and no jq on PATH.
+run_rollback gone.json 200 "$RELEASE_GOOD" PATH="$RC_BIN" DEPLOY_DRY_RUN=true
+assert_true "require-checks: a rollback's dry run names the release it would read, and reads nothing" \
+  "[[ $RC_STATUS -eq 0 ]] && [[ $(reads_of release) -eq 0 ]] && grep -q \"DRY RUN: would read whether the release of '1.2.3' can stand in\" <<< \"\$RC_OUT\""
+run_rollback gone.json 200 "$RELEASE_GOOD" PATH="$RC_BIN" DEPLOY_DRY_RUN=true REQUIRE_CHECKS_ALLOW_ROLLBACK=false
+assert_true "require-checks: a dry run that is no rollback says nothing of a release" \
+  "[[ $RC_STATUS -eq 0 ]] && ! grep -q 'release' <<< \"\$RC_OUT\""
+
 # THE WIRING, DISCOVERED rather than listed, for the reason the build_env_secrets
 # section below gives: a deployment workflow added later is guarded only if it is
 # iterated. Every step that runs the gate must hand it the job's own needs, or

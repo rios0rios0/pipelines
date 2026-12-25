@@ -20,6 +20,25 @@ inputs:
     type: 'string'
     required: false
     default: ''
+  allow_rollback:
+    description: |
+      `true` when a rollback is asked for on purpose, honoured on a
+      `workflow_dispatch` run only, as `release-guard` honours it. On a TAG run
+      verifying its own commit, the tag's release may then stand in for a check
+      recorded as `skipped` and as nothing else, which is what is left of it once
+      the repository's retention has deleted the default branch's run of it. The
+      release must be published, immutable, cut by the repository's own workflow,
+      and of the commit this run deploys. A check still recorded as failed,
+      cancelled, timed out or pending, or not recorded at all, is refused as ever.
+
+      The release proves the checks that block the workflow its release job waited
+      for, not every required one: a job with a job-level `continue-on-error`, such
+      as `security > sca:yarn-audit`, only reports. Roll back only to a release
+      that has already run in production, where this gate read the checks
+      themselves. The log and a warning name every check the release stood in for.
+    type: 'string'
+    required: false
+    default: 'false'
   commit:
     description: 'Commit to verify. Defaults to the commit that triggered this run.'
     type: 'string'
@@ -32,9 +51,10 @@ inputs:
     default: "${{ github.repository }}"
   token:
     description: |
-      Token used to read check runs. The default `GITHUB_TOKEN` is enough, but
-      the calling job must grant it `checks: read` -- that permission is not in
-      the restricted default set.
+      Token used to read check runs, and the tag's release on a rollback. The
+      default `GITHUB_TOKEN` is enough, but the calling job must grant it
+      `checks: read` -- that permission is not in the restricted default set --
+      and `contents: read` for the release.
     type: 'string'
     required: false
     default: "${{ github.token }}"
@@ -56,6 +76,7 @@ runs:
       env:
         REQUIRE_CHECKS_NAMES: "${{ inputs.required_checks }}"
         REQUIRE_CHECKS_NEEDS: "${{ inputs.needs }}"
+        REQUIRE_CHECKS_ALLOW_ROLLBACK: "${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback || 'false' }}"
         REQUIRE_CHECKS_COMMIT: "${{ inputs.commit }}"
         REQUIRE_CHECKS_REPOSITORY: "${{ inputs.repository }}"
         GH_TOKEN: "${{ inputs.token }}"

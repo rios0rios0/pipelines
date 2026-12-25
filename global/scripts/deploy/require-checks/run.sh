@@ -23,6 +23,9 @@
 # A BRANCH run that hands over its `needs` context is decided from those jobs
 # instead, without reading check runs at all -- see REQUIRE_CHECKS_NEEDS below.
 #
+# A ROLLBACK asked for on purpose may lean on the tag's own release for a check
+# whose run is gone -- see REQUIRE_CHECKS_ALLOW_ROLLBACK below.
+#
 # GitHub-only by nature: check runs are a GitHub concept. GitLab and Azure
 # DevOps expose the equivalent through their own pipeline-status APIs, and a
 # sibling script can be added here when a consumer needs one.
@@ -33,6 +36,7 @@ if [ -z "$SCRIPTS_DIR" ]; then
 fi
 TOOL_NAME="require-checks" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
 . "$SCRIPTS_DIR/global/scripts/deploy/common.sh"
+. "$SCRIPTS_DIR/global/scripts/shared/github-api.sh"
 
 deploy_require_env "REQUIRE_CHECKS_NAMES" \
   "Newline-separated check-run names that must have succeeded, e.g. the delivery job's own \`needs:\` list."
@@ -84,6 +88,45 @@ if [ -n "$REQUIRE_CHECKS_NEEDS" ]; then
   fi
 fi
 
+# A ROLLBACK USUALLY COMES AFTER THE CHECK RUNS ARE GONE. GitHub deletes them when
+# the repository's Actions retention ends (since 2026-10-01), and a repository may
+# keep them for days only. The tag's own run still records every check it does not
+# repeat, as `skipped`, and with no `success` beside it this gate refused the one
+# deployment that cannot wait for a new release.
+#
+# The release is still there. In the deployment workflows here it is cut on the
+# default branch alone, once the workflow its job `needs:` has succeeded, and a
+# release GitHub marked immutable locks its tag to that commit. So when a rollback
+# is asked for, an immutable release that the repository's own workflow cut, on the
+# very commit this run deploys, may stand in for a check recorded as `skipped` and
+# as nothing else.
+#
+# IT DOES NOT PROVE EVERY REQUIRED CHECK, only those that BLOCK that workflow. A
+# job that only reports, with a job-level `continue-on-error`, cannot stop a
+# release. `security > sca:yarn-audit` is one, and a caller may require it here
+# precisely to make it block. This gate then refused that release its own
+# deployment, but once the check runs are gone nothing a tag's token can read tells
+# it from any other. Nor does a release prove a check that runs outside that
+# workflow, or one the default branch skipped too. So the acceptance below names
+# every check the release stood in for, and warns. Rolling back only to a release
+# that has already run in production makes the difference moot: this gate read the
+# checks themselves when it first did.
+#
+# Only for this run's own tag, commit and repository, as with `needs` above: the
+# release says nothing about any other. Without the variable nothing here changes.
+RC_RELEASE_TAG=''
+if deploy_is_truthy "${REQUIRE_CHECKS_ALLOW_ROLLBACK:-}"; then
+  if [ "$REQUIRE_CHECKS_REF_TYPE" != 'tag' ] || [ -z "${GITHUB_REF_NAME:-}" ]; then
+    echo "A rollback was asked for on a '${REQUIRE_CHECKS_REF_TYPE:-unknown}' run, which has no tag of its own, so no release can stand in for a check."
+  elif [ "$REQUIRE_CHECKS_COMMIT" != "${GITHUB_SHA:-}" ]; then
+    echo "A rollback was asked for, but $REQUIRE_CHECKS_COMMIT is not this run's own commit, so no release can stand in for a check."
+  elif [ "$REQUIRE_CHECKS_REPOSITORY" != "${GITHUB_REPOSITORY:-}" ]; then
+    echo "A rollback was asked for, but $REQUIRE_CHECKS_REPOSITORY is not this run's repository, so no release can stand in for a check."
+  else
+    RC_RELEASE_TAG="$GITHUB_REF_NAME"
+  fi
+fi
+
 # A dry run resolves what would be asserted without calling the API, matching
 # every other script in this family and keeping the validation harness offline.
 if deploy_is_dry_run; then
@@ -95,6 +138,9 @@ if deploy_is_dry_run; then
   printf '%s\n' "$REQUIRE_CHECKS_NAMES" | while IFS= read -r _rc_name; do
     [ -n "$_rc_name" ] && echo "  - $_rc_name"
   done
+  if [ -n "$RC_RELEASE_TAG" ]; then
+    echo "DRY RUN: would read whether the release of '$RC_RELEASE_TAG' can stand in for any of them recorded as skipped alone."
+  fi
   exit 0
 fi
 
@@ -307,6 +353,106 @@ rm -f "$RAW_FILE"
 echo "Check runs recorded against $REQUIRE_CHECKS_COMMIT:"
 jq -r '.[] | "  \(.conclusion // "pending")\t\(.name)"' "$CHECKS_FILE"
 
+# Whether a required check is recorded, and as `skipped` every time. That is how a
+# tag's own run records a check it does not repeat, so it is what is left once the
+# default branch's run of it is gone. Anything else is not the release's to answer
+# for: a failure, a cancellation and a pending run are verdicts of their own, and a
+# name with no record at all is one nobody checked. Matched as the loop below
+# matches.
+#
+# A job whose name holds an expression reads as one nobody checked: GitHub records a
+# skipped job without evaluating its name, so `tests > test:race` is on record as
+# `tests > test:${{ inputs.extra_test_name }}`. A rollback that requires such a name
+# is refused. Taking the expression for a wildcard would accept a mistyped name too.
+rc_skipped_alone() {
+  _rc_required="$1"
+  [ "$(jq -r --arg n "$_rc_required" \
+    '[.[] | select(.name == $n or (.name | endswith(" / " + $n)))]
+     | if length > 0 and all(.[]; .conclusion == "skipped") then "yes" else "no" end' "$CHECKS_FILE")" = 'yes' ]
+}
+
+# What to do about a release that does not qualify. A refusal over one that could
+# not be READ says nothing of the kind: releasing again cures no outage.
+RC_INSTEAD='Revert on the default branch and release again instead: a new release has check runs of its own.'
+
+# Prints `ok` when the release of $RC_RELEASE_TAG may stand in for a check, and
+# otherwise why it may not. The caller compares with that one word, because silence
+# is not a yes: `jq` prints nothing and exits 0 on an empty answer.
+rc_release_verdict() {
+  # Without the newline a pasted secret ends in, as in `rc_fetch_with_curl`.
+  GH_TOKEN="$(printf '%s' "${GH_TOKEN:-${GITHUB_TOKEN:-}}")"
+  if [ -z "$GH_TOKEN" ]; then
+    echo "there is no token to read it with. Set GH_TOKEN (the composite action passes it)"
+    return
+  fi
+  if ! command -v curl > /dev/null 2>&1; then
+    echo "reading it needs 'curl', which is not installed"
+    return
+  fi
+
+  _rc_repo="${GITHUB_API_URL:-https://api.github.com}/repos/$REQUIRE_CHECKS_REPOSITORY"
+  _rc_tag="$(github_api_tag_path "$RC_RELEASE_TAG")"
+  _rc_status="$(github_api GET "$_rc_repo/releases/tags/$_rc_tag" "$RELEASE_FILE")"
+  case "$_rc_status" in
+    200)
+      # `-s`, and one document exactly: a release followed by anything else is not one.
+      # GitHub names who CREATED a release, not who published it, so a draft a workflow
+      # left behind qualifies whoever publishes it. Its tag was pushed before it, on the
+      # commit that passed, and `rc_tag_verdict` holds this run to that commit.
+      _rc_why="$(jq -rs --arg tag "$RC_RELEASE_TAG" --arg bot 'github-actions[bot]' --arg instead "$RC_INSTEAD" '
+        if length != 1 or (.[0] | type != "object" or (has("tag_name") | not)) then empty
+        else .[0]
+          | if .tag_name != $tag then "GitHub answered with the release of another tag, \(.tag_name | tojson)"
+            elif .draft != false then "it is a draft, so it was never published"
+            elif .immutable != true then "it is not immutable, so its tag may have moved since it was published"
+            elif .author.login != $bot then "it was cut by \(.author.login | tojson), not by a workflow of this repository (\($bot))"
+            else "ok" end
+          | if . == "ok" then . else "\(.). \($instead)" end
+        end' "$RELEASE_FILE" 2> /dev/null)"
+      if [ "$_rc_why" = 'ok' ]; then
+        rc_tag_verdict "$_rc_repo/commits/refs/tags/$_rc_tag"
+      else
+        printf '%s\n' "${_rc_why:-GitHub answered HTTP 200, but not with a release. It said: $(github_api_excerpt "$RELEASE_FILE")}"
+      fi
+      ;;
+    404)
+      echo "the tag has no published release, or none this token may see (the job needs 'contents: read'). $RC_INSTEAD"
+      ;;
+    401 | 403)
+      printf '%s\n' "the token may not read it (HTTP $_rc_status); the job needs 'contents: read'. GitHub said: $(github_api_excerpt "$RELEASE_FILE")"
+      ;;
+    30*)
+      echo "GitHub answered with a redirect (HTTP $_rc_status), which is what a renamed repository gets. Dispatch the workflow again"
+      ;;
+    *)
+      printf '%s\n' "it could not be read (HTTP $_rc_status), so re-run the job. GitHub said: $(github_api_excerpt "$RELEASE_FILE")"
+      ;;
+  esac
+}
+
+# Prints `ok` when the tag is on the commit this run deploys, and otherwise what is
+# wrong. THE RELEASE IS THE TAG'S, NOT THIS RUN'S: a re-run keeps the commit its run
+# was created with, so one created before the tag was deleted and cut again would
+# deploy the old commit on the strength of the new release. An immutable release
+# locks its tag, so the commit read here is the one it was cut on.
+#
+# `refs/tags/`, because `commits/tags/<tag>` answers 422 for an annotated tag.
+rc_tag_verdict() {
+  _rc_status="$(github_api GET "$1" "$RELEASE_FILE.commit")"
+  _rc_commit=''
+  if [ "$_rc_status" = '200' ]; then
+    _rc_commit="$(jq -rs 'if length == 1 then .[0] | objects | .sha | strings else empty end' \
+      "$RELEASE_FILE.commit" 2> /dev/null)"
+  fi
+  if [ -z "$_rc_commit" ]; then
+    printf '%s\n' "the commit its tag is on could not be read (HTTP $_rc_status), so re-run the job. GitHub said: $(github_api_excerpt "$RELEASE_FILE.commit")"
+  elif [ "$_rc_commit" != "$REQUIRE_CHECKS_COMMIT" ]; then
+    printf '%s\n' "its tag is on $_rc_commit, not on this run's $REQUIRE_CHECKS_COMMIT, so the tag was cut again after this run was created. Dispatch the workflow again instead of re-running it"
+  else
+    echo 'ok'
+  fi
+}
+
 # Each name is required to have SUCCEEDED, rather than the whole commit being
 # required to carry no failure. The negative form is wrong twice over: every
 # workflow attaches its runs to the same commit, so an unrelated keep-alive ping
@@ -318,12 +464,16 @@ jq -r '.[] | "  \(.conclusion // "pending")\t\(.name)"' "$CHECKS_FILE"
 # runs its right-hand side in a subshell, so the counter would be incremented in
 # a process that exits before it can be read, and every missing check would be
 # forgotten by the time the total is tested.
+NAMED=0
 MISSING=0
+SKIPPED=0
+SKIPPED_NAMES=''
 OLD_IFS="$IFS"
 IFS='
 '
 for REQUIRED in $REQUIRE_CHECKS_NAMES; do
   [ -z "$REQUIRED" ] && continue
+  NAMED=$((NAMED + 1))
   # Exact match first, then a SUFFIX match on the ` / `-delimited path.
   #
   # GitHub composes a check's name from the calling job and the called workflow's
@@ -349,19 +499,57 @@ for REQUIRED in $REQUIRE_CHECKS_NAMES; do
   case "$FOUND" in
     '' | *[!0-9]*) FOUND=0 ;;
   esac
-  if [ "$FOUND" -eq 0 ]; then
+  if [ "$FOUND" -ne 0 ]; then
+    echo "OK: $REQUIRED"
+  elif [ -n "$RC_RELEASE_TAG" ] && rc_skipped_alone "$REQUIRED"; then
+    echo "SKIPPED: $REQUIRED is recorded as skipped alone, so the release of '$RC_RELEASE_TAG' has to stand in for it."
+    SKIPPED=$((SKIPPED + 1))
+    SKIPPED_NAMES="${SKIPPED_NAMES:+$SKIPPED_NAMES, }$REQUIRED"
+  else
     echo "ERROR: no successful '$REQUIRED' for $REQUIRE_CHECKS_COMMIT." >&2
     MISSING=$((MISSING + 1))
-  else
-    echo "OK: $REQUIRED"
   fi
 done
 IFS="$OLD_IFS"
 
+# A list of blank lines is not an empty variable, so it got this far, and nothing
+# above required anything of the commit.
+if [ "$NAMED" -eq 0 ]; then
+  echo "ERROR: REQUIRE_CHECKS_NAMES names no check, so nothing was required of $REQUIRE_CHECKS_COMMIT." >&2
+  exit 1
+fi
+
 if [ "$MISSING" -ne 0 ]; then
   echo "ERROR: $MISSING required check(s) did not pass for $REQUIRE_CHECKS_COMMIT." >&2
   echo "Tag a commit that passed on the default branch, or re-run the failed jobs for it." >&2
+  if [ -n "$RC_RELEASE_TAG" ]; then
+    echo "A release stands in only for a check recorded as skipped and as nothing else, so the release of '$RC_RELEASE_TAG' was not read." >&2
+    echo "A job whose name holds an expression is recorded unevaluated when it is skipped, so no record matches its name here." >&2
+  fi
   exit 1
+fi
+
+if [ "$SKIPPED" -ne 0 ]; then
+  RELEASE_FILE="$(mktemp)" || exit 1
+  trap 'rm -f "$RELEASE_FILE" "$RELEASE_FILE.err" "$RELEASE_FILE.commit" "$RELEASE_FILE.commit.err"' EXIT
+  RC_VERDICT="$(rc_release_verdict)"
+  if [ "$RC_VERDICT" != 'ok' ]; then
+    echo "ERROR: the release of '$RC_RELEASE_TAG' cannot stand in for the $SKIPPED check(s) recorded as skipped alone: $RC_VERDICT" >&2
+    exit 1
+  fi
+
+  # Projected for the reason `needs.json` is: the report directory is published as
+  # an artifact, and the release's notes do not belong in it.
+  RELEASE_RECORD="$REPORT_PATH/release.json"
+  jq '{tag_name, immutable, draft, author: .author.login, published_at, html_url}' "$RELEASE_FILE" > "$RELEASE_RECORD"
+  echo "OK: the release of '$RC_RELEASE_TAG' stands in for the $SKIPPED check(s) recorded as skipped alone: $SKIPPED_NAMES"
+  jq -r --arg commit "$REQUIRE_CHECKS_COMMIT" '"It is immutable, so its tag cannot leave \($commit). \(.author) cut it, and it was published on \(.published_at): \(.html_url)"' "$RELEASE_RECORD"
+  echo "It proves the checks that block the workflow its release job waited for, not one that only reports (a job-level 'continue-on-error', as on 'security > sca:yarn-audit') and not one outside that workflow."
+  echo "Roll back only to a release that has already run in production: this gate read the checks themselves when it first did."
+  if [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
+    echo "::warning title=Required checks::the check runs of $SKIPPED_NAMES are gone, so the release of $RC_RELEASE_TAG stood in for them. It does not prove a check that only reports (continue-on-error): roll back only to a release that has already run in production"
+  fi
+  exit 0
 fi
 
 echo "All required checks passed for $REQUIRE_CHECKS_COMMIT."

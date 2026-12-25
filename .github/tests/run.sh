@@ -9,6 +9,18 @@ set -uo pipefail
 
 cd "$(dirname "$0")/../.." || exit 1
 
+# The commits a suite makes in its throwaway repositories run none of the developer's own git hooks
+# and are signed with none of their keys. A global `core.hooksPath` holding a secret scanner spent a
+# call of its quota on each one, and failed the suites once it had none left. The rest of the
+# developer's configuration still applies, and nothing is written to it.
+. global/scripts/shared/git-config.sh
+machine="$(mktemp -d)" || exit 1
+trap 'rm -rf "$machine"' EXIT
+git_isolate_global_config "$machine" || exit 1
+git config --global core.hooksPath "$machine/no-hooks" || exit 1
+git config --global commit.gpgSign false || exit 1
+git config --global tag.gpgSign false || exit 1
+
 suites=("$@")
 if [[ "${#suites[@]}" -eq 0 ]]; then
   for script in .github/tests/test-*.sh; do

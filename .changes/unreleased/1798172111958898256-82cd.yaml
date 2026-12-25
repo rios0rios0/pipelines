@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed `make test` running the developer''s own git hooks on the commits its suites make in throwaway repositories: a secret scanner in a global `core.hooksPath` ran 113 times in one run, spending its monthly quota, and failed five suites once it had none left. The runner now starts every suite with the developer''s git configuration minus its hooks and commit signing, and writes nothing to it'
+time: '2026-12-25T04:15:11.958773919Z'

@@ -42,7 +42,7 @@ mkdir -p "$WORK/bin" || exit 1
 # (https://docs.sonarsource.com/sonarqube-server/analyzing-source-code/scanners/dotnet/using, read
 # 2026-12-25), so these stay until it does.
 # shellcheck disable=SC2016  # the lines as they stand in the files, which nothing here expands
-LISTED='azure-devops/dotnet/stages/35-management/core.yaml: /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_TOKEN"
+LISTED='azure-devops/dotnet/stages/35-management/core.yaml: /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_TOKEN" \
 azure-devops/dotnet/stages/35-management/core.yaml: dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"
 gitlab/dotnet/stages/35-management/sdk.yaml: /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_TOKEN"
 gitlab/dotnet/stages/35-management/sdk.yaml: - dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"'

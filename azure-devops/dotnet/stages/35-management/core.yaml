@@ -60,8 +60,8 @@ stages:
               export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
               export PATH=$JAVA_HOME/bin:$PATH
               dotnet tool install --global dotnet-sonarscanner
-              dotnet sonarscanner begin /name:"$SONAR_PROJECT_NAME" /key:"$SONAR_PROJECT_KEY"
-                /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_TOKEN"
+              dotnet sonarscanner begin /name:"$SONAR_PROJECT_NAME" /key:"$SONAR_PROJECT_KEY" \
+                /d:sonar.host.url="$SONAR_HOST_URL" /d:sonar.token="$SONAR_TOKEN" \
                 /d:sonar.qualitygate.wait="true" /d:sonar.coverage.exclusions="Tests/**"
               dotnet build $(Restore.SlnFile)
               dotnet sonarscanner end /d:sonar.token="$SONAR_TOKEN"

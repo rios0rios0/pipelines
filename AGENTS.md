@@ -50,6 +50,7 @@ there is no target to add and no list to keep in step.
 | `dependency-updates` | The dependency-update tool's wiring (run.sh, report isolation, both workflows) |
 | `deploy-providers` | The MVP hosting deployment providers (Cloudflare, Vercel, Render, Netlify, Fly.io) |
 | `docker-multi-arch` | 40-delivery/docker multi-arch contract |
+| `dotnet-sonar` | That the Azure DevOps .NET `report:sonarqube` step, taken from its file and run against stand-ins, starts its scan with the project, the server, the token and the gate in one whole command (a literal YAML block joins no lines, and `continueOnError` hid that this one never ran), builds the solution and ends the scan; that the project's key and name come from the pipeline's own when neither is set; and that a scan that does not start fails the step before the build |
 | `fixture-isolation` | That every suite builds its fixtures in mktemp space and guards every cd, and that its commits run none of the developer's git hooks |
 | `gitignore` | The shared .gitignore block generator, and the CI check (`ci.sh`: `GITIGNORE_CHECK` `warn` by default, `enforce`, `off`, each platform's annotation, the `quality:gitignore` wiring on all three platforms) |
 | `gitlab-rebase-check` | The GitLab rebase check in `quality:basic-checks`: `HEAD` judged in a merge request pipeline, `CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` in a merged results pipeline or merge train; every path that cannot reach a verdict failing; `REBASE_CHECK` `enforce` by default, `warn`, `off` |

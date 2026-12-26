@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the Azure DevOps .NET `report:sonarqube` step, which never sent an analysis: its `dotnet sonarscanner begin` stood over three lines of a script with nothing joining them, so it ran without the server''s address and failed, and `continueOnError` kept the job green'
+time: '2026-12-25T06:06:39.10511749Z'

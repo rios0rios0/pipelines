@@ -8,6 +8,11 @@
 on:
   workflow_call:
     inputs:
+      runs_on:
+        type: 'string'
+        required: false
+        default: '["ubuntu-latest"]'
+        description: 'JSON array of runner labels (e.g. ''["self-hosted"]''). See go.yaml. The jobs install Go, terra, Terraform, TFLint and the scanners by themselves, and need `git`, `curl`, `jq`, `tar`, `unzip` and Python 3 with `venv` on the runner.'
       pre_script:
         required: false
         type: 'string'
@@ -48,7 +53,7 @@ jobs:
   # first stage
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -57,7 +62,7 @@ jobs:
 
   code_check-style_terra_format:
     name: 'code-check > style:terra-format'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -69,10 +74,7 @@ jobs:
           # See `github/golang/stages/10-code-check/golangci-lint/action.yaml` for the measured
           # reason this is gated: on a self-hosted runner GOMODCACHE and GOCACHE persist on local
           # disk, the restore untars over files that already exist, `tar` exits 2 and the entire
-          # download is discarded. `runs-on` is hard-coded to a hosted runner in this file, so the
-          # expression is a no-op today. It is written anyway so the rule `make
-          # test-runner-cache-gating` enforces needs no exemption list, and so that adding a
-          # `runs_on` input here later cannot silently reintroduce the defect.
+          # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
       # Same `job.workflow_ref` derivation the test jobs below use and for the
@@ -131,7 +133,7 @@ jobs:
 
   code_check-style_tflint:
     name: 'code-check > style:tflint'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -185,7 +187,7 @@ jobs:
   # Run `order-check/run.sh --fix` locally to auto-sort before pushing.
   code_check-style_order_check:
     name: 'code-check > style:order-check'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     env:
       REPORT_PATH: 'build/reports'
     steps:
@@ -234,10 +236,7 @@ jobs:
           # See `github/golang/stages/10-code-check/golangci-lint/action.yaml` for the measured
           # reason this is gated: on a self-hosted runner GOMODCACHE and GOCACHE persist on local
           # disk, the restore untars over files that already exist, `tar` exits 2 and the entire
-          # download is discarded. `runs-on` is hard-coded to a hosted runner in this file, so the
-          # expression is a no-op today. It is written anyway so the rule `make
-          # test-runner-cache-gating` enforces needs no exemption list, and so that adding a
-          # `runs_on` input here later cannot silently reintroduce the defect.
+          # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
       - name: 'Check file ordering (deps/variables/providers/outputs)'
@@ -270,7 +269,7 @@ jobs:
   # CodeQL job reappears.
   security-sast_semgrep:
     name: 'security > sast:semgrep'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -281,7 +280,7 @@ jobs:
 
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_terra_format', 'code_check-style_tflint', 'code_check-style_order_check' ]
@@ -295,7 +294,7 @@ jobs:
   # `make test ONLY=workflow-composition` (Test 16) holds it.
   security-sast_hadolint:
     name: 'security > sast:hadolint'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_terra_format', 'code_check-style_tflint', 'code_check-style_order_check' ]
@@ -313,7 +312,7 @@ jobs:
   # fail it, once a project has fixed them or recorded each exception inline with a reason.
   security-sast_checkov:
     name: 'security > sast:checkov'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/checkov@main'
         with:
@@ -338,7 +337,7 @@ jobs:
   # the caller sets could not reach this job any other way. Empty by default.
   tests-test_all:
     name: 'tests > test:all'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     env:
       REPORT_PATH: 'build/reports'
       TERRA_TEST_ROOTS: ${{ inputs.terra_test_roots }}
@@ -445,10 +444,7 @@ jobs:
           # See `github/golang/stages/10-code-check/golangci-lint/action.yaml` for the measured
           # reason this is gated: on a self-hosted runner GOMODCACHE and GOCACHE persist on local
           # disk, the restore untars over files that already exist, `tar` exits 2 and the entire
-          # download is discarded. `runs-on` is hard-coded to a hosted runner in this file, so the
-          # expression is a no-op today. It is written anyway so the rule `make
-          # test-runner-cache-gating` enforces needs no exemption list, and so that adding a
-          # `runs_on` input here later cannot silently reintroduce the defect.
+          # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
       - name: 'Setup Go (pinned, when no terratest go.mod or an older one)'
@@ -459,10 +455,7 @@ jobs:
           # See `github/golang/stages/10-code-check/golangci-lint/action.yaml` for the measured
           # reason this is gated: on a self-hosted runner GOMODCACHE and GOCACHE persist on local
           # disk, the restore untars over files that already exist, `tar` exits 2 and the entire
-          # download is discarded. `runs-on` is hard-coded to a hosted runner in this file, so the
-          # expression is a no-op today. It is written anyway so the rule `make
-          # test-runner-cache-gating` enforces needs no exemption list, and so that adding a
-          # `runs_on` input here later cannot silently reintroduce the defect.
+          # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
 
@@ -513,7 +506,7 @@ jobs:
   # for private module sources — credentials.
   tests-test_validate:
     name: 'tests > test:validate'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     env:
       REPORT_PATH: 'build/reports'
       VALIDATE_ROOTS: ${{ inputs.validate_roots }}
@@ -609,7 +602,7 @@ jobs:
   # heavier tests.
   tests-test_structural:
     name: 'tests > test:structural'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     env:
       REPORT_PATH: 'build/reports'
     steps:
@@ -664,10 +657,7 @@ jobs:
           # See `github/golang/stages/10-code-check/golangci-lint/action.yaml` for the measured
           # reason this is gated: on a self-hosted runner GOMODCACHE and GOCACHE persist on local
           # disk, the restore untars over files that already exist, `tar` exits 2 and the entire
-          # download is discarded. `runs-on` is hard-coded to a hosted runner in this file, so the
-          # expression is a no-op today. It is written anyway so the rule `make
-          # test-runner-cache-gating` enforces needs no exemption list, and so that adding a
-          # `runs_on` input here later cannot silently reintroduce the defect.
+          # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
       - name: 'Run structural tests'
@@ -696,7 +686,7 @@ jobs:
   # `go.yaml` and README.md, "Test Pyramid".
   tests-test_pyramid:
     name: 'tests > test:pyramid'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -714,7 +704,7 @@ jobs:
   # Pipeline (`gate`)". `make test ONLY=workflow-composition` (Test 19) holds it in every base workflow.
   gate:
     name: 'gate'
-    runs-on: 'ubuntu-latest'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
     permissions: {}
     needs: [ 'code_check-basic_checks', 'code_check-style_terra_format', 'code_check-style_tflint', 'code_check-style_order_check', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sast_checkov', 'tests-test_all', 'tests-test_validate', 'tests-test_structural', 'tests-test_pyramid' ]
     if: ${{ always() }}

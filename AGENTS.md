@@ -397,7 +397,7 @@ Four constraints shape this; do not "simplify" any of them away:
 | **`!= 'self-hosted'`, never `== 'github-hosted'`** | A context that resolves to neither — an empty string on an older runner, a future third value — must keep the cache ON for hosted consumers rather than silently disabling it for everyone. The test rejects the inverted form |
 | **A cache that WORKS on self-hosted is still not necessarily worth it** | The one Dart job whose restore succeeded still paid 308s, while a cold `dart_ensure_sdk` in the same run installed the same SDK from Google's archive in 126s. A cache slower than the download it replaces is not a cache — which is what makes skipping it right on a cold self-hosted host as well as on a warm one |
 | **`actions/setup-node` and `actions/setup-java` are deliberately left ON** | Their caches target `$HOME` too, but their files are writable, so the restore SUCCEEDS — ~9s for a 58 MB `yarn` cache across ten jobs of two runs, no failure and no post-job save. That is a genuine cache seeding a cold host, and turning it off would be a change with no measurement behind it. If one is ever observed failing, it belongs under the rule |
-| **The gate is written even where `runs-on` is hard-coded to a hosted runner** | `terra.yaml` and this repository's `default.yaml` pin `ubuntu-latest`, so the expression is provably a no-op there. Writing it anyway is what lets the rule have no exemption list — and `terra.yaml` is a reusable workflow, so the day it gains the `runs_on` input that `go.yaml`, `yarn.yaml` and `dart.yaml` already have, the gate is already correct |
+| **The gate is written even where `runs-on` is hard-coded to a hosted runner** | This repository's `default.yaml` pins `ubuntu-latest`, so the expression is provably a no-op there. Writing it anyway is what lets the rule have no exemption list — and it was already correct in `terra.yaml` on the day that workflow gained its `runs_on` input |
 
 Two `actions/cache` steps are outside the rule by their **path** rather than by exemption, and the rule
 is written so that stays true without a list: `golang/stages/30-tests/all` caches `${{ env.GO_BIN_DIR }}`
@@ -594,7 +594,7 @@ builds it from the checkout before its first assertion and stops by name when th
 needs a Go toolchain and no Python.
 
 The tenth is the **`runs_on` contract**, and it has two halves because either alone is defeatable. The
-contract half runs over *every* workflow declaring the input — 19 today, not just the Claude pair,
+contract half runs over *every* workflow declaring the input — 24 today, not just the Claude pair,
 since `go.yaml`, `yarn.yaml`, `npm.yaml` and `dart.yaml` declare the byte-identical shape: optional,
 defaulting to `'["ubuntu-latest"]'`, and reaching every job — resolved from a **declared input** for a
 normal job, or forwarded in `with:` for a job that `uses:` another workflow, where GitHub rejects the

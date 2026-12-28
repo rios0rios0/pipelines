@@ -110,6 +110,14 @@ jobs:
           # included -- could read it. The same holds for every such checkout below.
           persist-credentials: false
 
+      # The installers put their programs into `~/.local/bin`. GitHub's own images have it on PATH, and a
+      # self-hosted runner need not: there the first call of `terra` or `tflint` ended with "command not
+      # found". So each job that installs one puts the directory on PATH first, for all of its later steps.
+      # `make test ONLY=terra-pipeline` (section 5) holds it.
+      - name: 'Put ~/.local/bin on PATH'
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        shell: 'bash'
+
       - name: 'Install terra CLI'
         run: |
           "$GITHUB_WORKSPACE/.pipelines/global/scripts/languages/terraform/terra/install.sh"
@@ -166,6 +174,11 @@ jobs:
           ref: ${{ steps.pipelines-ref.outputs.ref }}
           path: '.pipelines'
           persist-credentials: false
+
+      # See the same step of `code-check > style:terra-format`.
+      - name: 'Put ~/.local/bin on PATH'
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        shell: 'bash'
 
       - name: 'Install TFLint (pinned, checksum-verified)'
         run: "$GITHUB_WORKSPACE/.pipelines/global/scripts/languages/terraform/tflint/install.sh"
@@ -458,6 +471,11 @@ jobs:
           # download is discarded.
           cache: ${{ runner.environment != 'self-hosted' }}
 
+
+      # See the same step of `code-check > style:terra-format`.
+      - name: 'Put ~/.local/bin on PATH'
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        shell: 'bash'
 
       # Moved to AFTER the pipelines checkout: the installer that replaces the
       # vendor's `curl ... | sh` one-liner lives in this repository, so it does

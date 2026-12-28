@@ -18,6 +18,7 @@ set -e
 #
 # Sections 3 and 4 hold two parameter chains of the entry point: the
 # coverage hand-off to the Sonar job, and `POOL`, the agent pool its stages run on.
+# Section 5 holds that every job finds the program it installed.
 #
 # Runs OFFLINE with nothing but bash and grep.
 
@@ -264,6 +265,43 @@ for stage_file in "${TERRA_STAGES[@]}"; do
   assert_true "$stage_file: no job it runs declares a pool that would win over the stage's" "[ -z \"\$JOB_POOLS\" ]"
   show_findings "$JOB_POOLS"
 done
+
+echo ""
+echo "--- 5. A GitHub job that installs terra or TFLint finds it on every runner ---"
+
+# The installers put their programs into `~/.local/bin`, and what a script does to PATH ends with that
+# script. GitHub's own images have the directory on PATH already, so a job without the step passes
+# there and says nothing. On a self-hosted runner whose PATH lacks it, the install succeeds and the
+# next line ends with "command not found".
+
+# installs_off_path FILE: prints every job of FILE that runs one of the two installers before it has
+# put `~/.local/bin` on PATH.
+installs_off_path() {
+  local workflow="$1" line job='' on_path=0
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    # shellcheck disable=SC2016 # the variables are the workflow's own text, meant literally
+    case "$line" in
+      '  '[a-z]*':')
+        job="${line#  }"
+        job="${job%:}"
+        on_path=0
+        ;;
+      *'echo "$HOME/.local/bin" >> "$GITHUB_PATH"'*) on_path=1 ;;
+      *'/terraform/terra/install.sh'* | *'/terraform/tflint/install.sh'*)
+        [[ "$on_path" -eq 1 ]] || echo "$job installs a program that its later steps may not find"
+        ;;
+      *) ;;
+    esac
+  done < "$workflow"
+}
+
+INSTALLS="$(grep -cE '^[^#]*/terraform/(terra|tflint)/install\.sh' "$GITHUB_WORKFLOW" || true)"
+assert_true "GitHub: the workflow installs terra or TFLint, so this section has something to check" \
+  "[ '$INSTALLS' -gt 0 ]"
+OFF_PATH="$(installs_off_path "$GITHUB_WORKFLOW")"
+assert_true "GitHub: ~/.local/bin is on PATH before each of its $INSTALLS installs" "[ -z \"\$OFF_PATH\" ]"
+show_findings "$OFF_PATH"
 
 echo ""
 echo "=========================================="

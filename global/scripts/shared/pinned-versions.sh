@@ -186,12 +186,12 @@ SHELLCHECK_SHA256_ARMV6HF="ebefe1e1ec65f38e6679d8158e3f67bb5554415e8b2ff1e8252e5
 # upstream: github-release hadolint/hadolint
 # osv: Hackage hadolint
 # checksums: https://github.com/hadolint/hadolint/releases/download/v{version}/checksums.sha256
-HADOLINT_PINNED_VERSION="2.16.1"
+HADOLINT_PINNED_VERSION="2.17.0"
 HADOLINT_VERSION="${HADOLINT_VERSION:-${HADOLINT_PINNED_VERSION}}"
 # asset: https://github.com/hadolint/hadolint/releases/download/v{version}/hadolint-linux-x86_64
-HADOLINT_SHA256_X86_64="a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244"
+HADOLINT_SHA256_X86_64="f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3"
 # asset: https://github.com/hadolint/hadolint/releases/download/v{version}/hadolint-linux-arm64
-HADOLINT_SHA256_ARM64="1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e"
+HADOLINT_SHA256_ARM64="10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf"
 
 # The CodeQL CLI ships as one ~1 GB bundle. `releases/latest/download/...` was a
 # double moving target: a new bundle every few weeks AND no way to state which
@@ -342,12 +342,12 @@ TERRAGRUNT_SHA256_ARM64="4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a4
 # upstream: github-release rios0rios0/terra
 # osv: none
 # checksums: https://github.com/rios0rios0/terra/releases/download/{version}/checksums.txt
-TERRA_PINNED_VERSION="1.18.23"
+TERRA_PINNED_VERSION="1.19.0"
 TERRA_VERSION="${TERRA_VERSION:-${TERRA_PINNED_VERSION}}"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-amd64.tar.gz
-TERRA_SHA256_AMD64="efad02407b5afa0b2e1239f8c20fdd69f13ecd0279a8e19f380dfb50f6548a69"
+TERRA_SHA256_AMD64="616be4e14b27f41c39e1f91e526a9a014697eaf9572116d001e4588f2430940c"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-arm64.tar.gz
-TERRA_SHA256_ARM64="69a5ebaf1657ca030339f0910a1efcefe0e2d6abff5c8913052275a5684b12ec"
+TERRA_SHA256_ARM64="4e4d77d313b7cea419ce67aee4f5d468f22b7589413cb5850f4997943263ef75"
 
 # --- Helm charts and Argo CD tooling -----------------------------------------
 
@@ -411,12 +411,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.36"
+FLYCTL_PINNED_VERSION="0.5.38"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="47122bb40fedd1411c38f07d71859664299821609059489a31d8a63ef2871766"
+FLYCTL_SHA256_X86_64="14803c114f6fa127b84040e674bb59c59a0b02a6c4b028de522a6a7530ed3940"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="32f5dbd0556d938a770b0399b7e603f95396edb758cd981261b1671caf0a9379"
+FLYCTL_SHA256_ARM64="4cc1a32741acc4cb566857b9d7edb2c852040fd969a3d12119b67bdde9de74c4"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -600,10 +600,10 @@ HISHEL_SPEC="${HISHEL_SPEC:-hishel==2.1.0}"
 # upstream: pypi vulture
 VULTURE_SPEC="${VULTURE_SPEC:-vulture==2.16}"
 # upstream: pypi semgrep
-SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.189.0}"
+SEMGREP_SPEC="${SEMGREP_SPEC:-semgrep==1.190.0}"
 # upstream: rubygems bundler-audit
 BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.56.2}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.57.0}"

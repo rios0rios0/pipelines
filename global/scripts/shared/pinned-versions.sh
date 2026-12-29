@@ -339,15 +339,22 @@ TERRAGRUNT_SHA256_ARM64="4dcd248653a7570030e2c8ef9df81473ed0fb22854cc792a39710a4
 # immediately, with no release and no review gate in between.
 # Its tags carry no `v`, so they are not Go module versions and no advisory
 # database can name one of its releases.
-# upstream: github-release rios0rios0/terra
+# `cooldown=0` is a one-time exception, not a policy. 1.20.1 is the first
+# release with rios0rios0/terra#386, which lets `terra install` look Terraform's
+# version up on GitHub while HashiCorp's version service is down (KI-11 in
+# `.docs/known-issues.md`). It was adopted during such an outage, on the day it
+# was published instead of a week after, with its build provenance verified.
+# Remove the option once 1.20.1 is past the default cooldown (2027-01-05), so
+# the next release waits the full week again.
+# upstream: github-release rios0rios0/terra cooldown=0
 # osv: none
 # checksums: https://github.com/rios0rios0/terra/releases/download/{version}/checksums.txt
-TERRA_PINNED_VERSION="1.19.0"
+TERRA_PINNED_VERSION="1.20.1"
 TERRA_VERSION="${TERRA_VERSION:-${TERRA_PINNED_VERSION}}"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-amd64.tar.gz
-TERRA_SHA256_AMD64="616be4e14b27f41c39e1f91e526a9a014697eaf9572116d001e4588f2430940c"
+TERRA_SHA256_AMD64="3cb7e36c445107bb952147e56a222d59551898b2a78e07505c8294d7b0e37b37"
 # asset: https://github.com/rios0rios0/terra/releases/download/{version}/terra-{version}-linux-arm64.tar.gz
-TERRA_SHA256_ARM64="4e4d77d313b7cea419ce67aee4f5d468f22b7589413cb5850f4997943263ef75"
+TERRA_SHA256_ARM64="f2d755ff1f6cc72fe7efde929832299dd13d86a28336d7e484ff6b8b19cf48c5"
 
 # --- Helm charts and Argo CD tooling -----------------------------------------
 

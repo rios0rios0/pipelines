@@ -329,8 +329,11 @@ declares.
   (`autoupdate_branch_prefix`) because `startsWith` takes one prefix and the expression language
   cannot iterate a list. Emptying that input reviews autoupdate pull requests; it must never be
   read without the accompanying `!= ''` check, since `startsWith(ref, '')` is true and would skip
-  every pull request in the repository. `make test ONLY=workflow-composition` (Test 14) evaluates the
-  expression rather than matching it, against ten pull requests whose verdict is known.
+  every pull request in the repository. The weekly documentation refresh
+  (`chore/config-and-docs-refresh`) is reviewed, although `basic-checks` exempts it too: a model
+  wrote it. The prompt tells the review that it carries no changelog entry on purpose.
+  `make test ONLY=workflow-composition` (Test 14) evaluates the expression rather than matching it,
+  against eleven pull requests whose verdict is known.
 - Copilot's automatic code review has no equivalent filter — `copilot_code_review` takes only
   `review_draft_pull_requests` and `review_on_push`, and a ruleset's `ref_name` targets the base
   branch — so a repository running both reviewers cannot exempt the same pull requests from both

@@ -7,7 +7,7 @@ import (
 )
 
 // Test 14: the review job skips the pull requests automation opens. The guard is EVALUATED, not
-// matched -- run against ten pull requests whose verdict is known -- which is what makes the
+// matched -- run against eleven pull requests whose verdict is known -- which is what makes the
 // assertion survive a reordering, a rename of the input, or a rewrite from `startsWith` to
 // `contains`, while still failing when a prefix is dropped.
 
@@ -30,15 +30,17 @@ type reviewCase struct {
 	reviewed bool
 }
 
-// reviewCases are the ten pull requests. Two are the traps: a plain feature branch must still BE
+// reviewCases are the eleven pull requests. Two are the traps: a plain feature branch must still BE
 // reviewed (or "skip everything" passes), and emptying the input must give up only the autoupdate
 // exemption -- `startsWith` with an empty prefix is TRUE, so an input used without a non-empty check silently
-// disables every review in the repository that set it.
+// disables every review in the repository that set it. The documentation refresh is reviewed although
+// `basic-checks` exempts it from the changelog rule: a model wrote it.
 func reviewCases() []reviewCase {
 	off := ""
 	return []reviewCase{
 		{label: "a feature branch", ref: "feat/add-logs", reviewed: true},
 		{label: "a fix branch", ref: "fix/TICKET-990", reviewed: true},
+		{label: "the documentation refresh", ref: "chore/config-and-docs-refresh", reviewed: true},
 		{label: "an autobump release", ref: "chore/bump-5.1.0"},
 		{label: "a manual release", ref: "bump/5.1.0"},
 		{label: "an autoupdate run", ref: "chore/autoupdate-2026-08-28"},

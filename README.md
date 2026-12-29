@@ -925,7 +925,9 @@ default, the counterpart of `AUTOUPDATE_BRANCH_PREFIX`), so one repository does 
 teach two jobs two names for the same automation. Emptying that input gives up the autoupdate
 exemption only — the two bump shapes are still skipped. Drafts and pull requests from forks are
 skipped too, so `claude-review / claude-review` legitimately reports as skipped, rather than as
-a completed review, on a whole class of pull requests.
+a completed review, on a whole class of pull requests. The weekly documentation refresh
+(`chore/config-and-docs-refresh`) is reviewed, although `basic-checks` exempts it too: a model
+wrote it, and the review checks it against the code.
 
 **If you also run Copilot's automatic code review, it cannot be given the same guard.** Its
 ruleset rule takes only `review_draft_pull_requests` and `review_on_push`, and a ruleset's branch
@@ -2549,9 +2551,11 @@ Every pipeline includes **basic checks** that run in parallel with linting durin
 
    **Dependency-bot branches** (`dependabot/*`) are exempt **outright** — no fragment, no `CHANGELOG.md` edit, no condition. The asymmetry with the automation branches above is deliberate: autoupdate *can* write an entry and merely declines to restate a pending one, while Dependabot cannot write one at all. Its branches carry a read-only token, so nothing running on them can commit a fragment back, and auto-appending one would mean a `pull_request_target` job holding a write credential on a bot branch. [autoupdate](https://github.com/rios0rios0/autoupdate) is not a substitute either: it deliberately skips SHA pins, and a SHA pin with a trailing `# vX.Y.Z` comment is exactly what a Dependabot `github-actions` update advances. Without this exemption a repository that adopts the stage makes every Dependabot pull request permanently red and loses the only mechanism that keeps its action pins current.
 
-   The exemption does **not** extend to human branches. "Something was already pending" is a defence only for a producer that actually compared before deciding; for a person who forgot the entry it is a coincidence, and catching that is the point of the check.
+   **The weekly documentation refresh** (`chore/config-and-docs-refresh`, opened by [config-automation](https://github.com/rios0rios0/config-automation)) needs no entry, because an entry would make [AutoBump](https://github.com/rios0rios0/autobump) release the repository. It is exempt only while **every** file it changes is one the refresh may commit: the root `README.md`, `CONTRIBUTING.md`, any `AGENTS.md` or `CLAUDE.md`, the agent guidance under `.claude/` and `.github/`, and the root `.gitignore`; the exact patterns are in `global/scripts/shared/changelog-check.sh`. A fix, a dependency or a workflow pushed onto that branch needs its entry, and so does the same documentation on any other branch. The job prints the files it exempted, or the ones that need the entry, and an entry the pull request does carry is validated as usual.
 
-   The rule is implemented four times — once inline per platform template, plus the standalone `global/scripts/shared/changelog-check.sh` — because `quality:basic-checks` runs in a minimal image holding only the consumer's repository and cannot reach this repository's scripts. `.github/tests/test-basic-checks.sh` runs the same fixtures against the shared script and asserts that all four still carry the chlog path and the automation arm, so the copies cannot drift apart quietly.
+   None of these exemptions extends to human branches, whose documentation changes need an entry too. "Something was already pending" is a defence only for a producer that actually compared before deciding; for a person who forgot the entry it is a coincidence, and catching that is the point of the check.
+
+   The rule is implemented four times — once inline per platform template, plus the standalone `global/scripts/shared/changelog-check.sh` — because `quality:basic-checks` runs in a minimal image holding only the consumer's repository and cannot reach this repository's scripts. `.github/tests/test-basic-checks.sh` extracts the script each template runs and holds all four to the same fixtures, so the copies cannot drift apart quietly.
 
 ### Test Pyramid
 

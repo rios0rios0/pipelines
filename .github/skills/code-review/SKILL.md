@@ -121,11 +121,13 @@ hand.
 
 - Every change ships a fragment created with `chlog new --kind <Kind> --body '…'`, staged in
   the **same commit** as the code. Kinds: `Added`, `Changed`, `Deprecated`, `Removed`,
-  `Fixed`, `Security`.
+  `Fixed`, `Security`. The one exception is the weekly documentation refresh
+  (`chore/config-and-docs-refresh`), which carries none while it changes only documentation and
+  the root `.gitignore`.
 - A backward-incompatible change to the public interface additionally carries `--breaking`.
   The kind alone never triggers a major bump.
 - A hand-edited `CHANGELOG.md`, or a code change with no fragment under
-  `.changes/unreleased/`, is a **Critical** finding — `chlog check` fails the build for it.
+  `.changes/unreleased/`, is a **Critical** finding: no job of this repository checks for it.
 - Fragment bodies start with a lowercase verb in simple past tense, capitalise proper nouns
   (GitHub, Go, Docker), and wrap code identifiers and versions in backticks.
 - `README.md` is updated whenever usage, setup, configuration, or architecture changes;

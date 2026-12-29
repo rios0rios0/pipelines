@@ -26,6 +26,7 @@ privately and fix them.
 | [KI-08](#ki-08--the-go-sbom-generator-needs-a-module-at-the-repository-root) | `global/scripts/languages/golang/cyclonedx/run.sh`, `report:dependency-track` | The Go SBOM generator needs a module at the repository root | Fixed in #831 |
 | [KI-09](#ki-09--pdm-2297-drops-the-dependencies-of-extras-from-a-lock-2298-wrote) | `global/scripts/shared/pinned-versions.sh` (`PDM_SPEC`); `azure-devops/python/abstracts/pdm-python3.14.yaml`, the Azure DevOps Python jobs; the PDM steps under `github/python/stages/`; the `python.3.14-pdm-trixie` and `python.3.15-pdm-trixie` images | PDM 2.29.7 drops the dependencies of extras from a lock 2.29.8 wrote | Fixed in #847 |
 | [KI-10](#ki-10--a-claude-run-that-reached-a-usage-limit-fails-its-pull-request) | `.github/workflows/reusable-claude-review.yaml`, `claude-review`; `.github/workflows/reusable-claude-mention.yaml`, `claude` | A Claude run that reached a usage limit fails its pull request | Fixed: a usage or rate limit, a lack of credit or an empty token passes with a warning |
+| [KI-11](#ki-11--terra-install-stops-when-hashicorps-version-service-is-down) | `.github/workflows/terra.yaml`, `code-check > style:terra-format` and `tests > test:all`; `gitlab/terra/abstracts/terra.yaml`; `azure-devops/terra/abstracts/terra.yaml` | `terra install` stops when HashiCorp's version service is down | Fixed: terra 1.20.1, now pinned, asks GitHub instead |
 
 ## KI-01 — The Dart test job has no timeout
 
@@ -323,7 +324,8 @@ privately and fix them.
     `TERRA_ASSUME_YES` is set, so every run would have kept the pin.
   - The fallback never fails the step on its own: a failed download or checksum only warns, and the
     second `terra install` decides the exit status, as the first one did before.
-  - Terraform is not exposed: terra resolves it from `checkpoint-api.hashicorp.com`, not GitHub.
+  - Terraform is exposed only while HashiCorp's version service is down: terra resolves it from
+    `checkpoint-api.hashicorp.com`, and asks GitHub only when that fails (KI-11).
 - **How it is proven:** `make test ONLY=terra-install`, Tests 7 to 10: a `terra install` that
   succeeds runs once and downloads nothing; a failed one gets the pinned release's asset from the
   download URL, never the API, and passes the second time; a download that fails verification
@@ -456,3 +458,32 @@ privately and fix them.
   limit was reached, and against variations of it, one per kind of error the Agent SDK declares.
 - **Status:** Fixed: a usage or rate limit, a lack of credit or an empty token passes with a
   warning.
+
+## KI-11 — `terra install` stops when HashiCorp's version service is down
+
+- **Where:** the steps KI-06 names, which install terra and then run `terra install`.
+- **What happens:**
+  - `terra install` resolves Terraform's newest version from `checkpoint-api.hashicorp.com`. On
+    2026-12-29 every path of that host answered HTTP 502, from 18:40 UTC at the latest. HashiCorp's
+    status page reported no incident. The same service had been down on 2026-06-30.
+  - A runner that already has Terraform keeps it and logs a warning. A runner with none, as every
+    hosted one starts, has no version to install, so the step fails before any check runs: `FATA
+    Could not find the latest Terraform version to install: version lookup failed: HTTP 502 from
+    https://checkpoint-api.hashicorp.com/v1/check/terraform`.
+  - The second run of `install-dependencies.sh` fails the same way: it brings the pinned
+    Terragrunt, and Terraform is what is missing.
+- **The fix:**
+  - rios0rios0/terra#386 asks Terraform's GitHub releases when that service fails, and accepts
+    stable versions only. 1.20.1 is the first release that carries it.
+  - HashiCorp's own Releases API is not the fallback because it failed in the same outage: it
+    answered HTTP 502 too, except for the answers its CDN still had cached.
+  - `TERRA_PINNED_VERSION` in `global/scripts/shared/pinned-versions.sh` moved, with its digests,
+    from 1.19.0 to 1.20.1 on the day of its release, under a one-time `cooldown=0` that is to be
+    removed once 1.20.1 is past the default cooldown on 2027-01-05.
+- **How it is proven:** during the outage, `install.sh` and then `install-dependencies.sh` in an
+  empty `$HOME`, with no Terraform on `PATH`: with terra 1.19.0 the step failed at the `FATA`
+  above, and with 1.20.1 it installed Terraform 1.17.3 and Terragrunt 1.2.4.
+- **What is left:** the GitHub lookup has the rate limit KI-06 describes, so where no token is
+  passed, a runner with no Terraform can still stop if both fail at once. The Terraform archive
+  itself still comes from `releases.hashicorp.com`.
+- **Status:** Fixed: terra 1.20.1 is pinned.

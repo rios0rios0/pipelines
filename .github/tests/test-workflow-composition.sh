@@ -473,16 +473,18 @@ echo "Test 14: the review job skips the pull requests automation opens"
 #
 # So it is EVALUATED, not matched. The expression is run, with GitHub's rules -- strings
 # compared ignoring case, `!` binding tighter than `==`, `==` across types comparing them as
-# numbers -- against ten pull requests whose verdict is known, which is what makes the
+# numbers -- against eleven pull requests whose verdict is known, which is what makes the
 # assertion survive a reordering, a rename of the input, or a rewrite from `startsWith` to
 # `contains`, while still failing when a prefix is dropped. The evaluator models only the
 # subset a guard is written in (`expression.go` lists it); anything else fails the case by
-# name rather than being guessed at. Two of the ten are the traps: a plain feature branch
+# name rather than being guessed at. Two of the eleven are the traps: a plain feature branch
 # must still BE reviewed (or "skip everything" passes this test), and emptying the input
 # must not skip everything either -- `startsWith(ref, '')` is TRUE, so an input used
 # without a non-empty check silently disables every review in the repository that set it.
+# The weekly documentation refresh must be reviewed too, although `basic-checks` exempts it
+# from the changelog rule: a model wrote it.
 BAD_REVIEW_GUARD="$(composition_check review-guard "$WORKFLOWS_DIR")"
-assert_empty "the review runs on human pull requests and on no automated one" "$BAD_REVIEW_GUARD"
+assert_empty "the review runs on human pull requests and the documentation refresh, and on no other automated one" "$BAD_REVIEW_GUARD"
 echo ""
 
 echo "Test 15: a job gated on a status function does not start on a cancelled run"

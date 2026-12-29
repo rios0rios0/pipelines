@@ -30,7 +30,7 @@ there is no target to add and no list to keep in step.
 | `azure-secret-env` | That every Azure step consuming a credential maps it through `env:` |
 | `azure-security-gate` | The Azure DevOps security stage's opt-in gate, `ENABLE_SECURITY_GATE`: a boolean, `false` by default, declared and forwarded by every hop from the Docker entry points to the shared SAST templates; each scan step's `continueOnError` its negation, the report published under `always()` |
 | `azure-step-names` | Azure DevOps step-name uniqueness across expanded templates |
-| `basic-checks` | Basic-checks changelog validation (chlog fragments + legacy CHANGELOG.md) |
+| `basic-checks` | Basic-checks changelog validation (chlog fragments + legacy CHANGELOG.md, and what each automation branch is exempt from), run through the three templates' own scripts and `changelog-check.sh` |
 | `build-env-vars` | The step that resolves `build_env_vars` in the three Cloudflare deployment workflows (one identical step, what it writes, no Python) |
 | `build-version` | The version build argument (shared helper, GitHub image delivery, Fly.io deploy, Go workflow wiring) and the delivered image's way to the Fly.io deploy |
 | `checkov` | The Checkov IaC scanner tier (verified install, report verdict, advisory default, wiring on every platform) |
@@ -717,14 +717,14 @@ assertion here that exists to save money rather than to prevent a silent failure
 carries a version number or a dependency pin, and is merged unread — so every review of one is a
 full-diff Claude run, at Opus prices, on a diff nobody reads back. The guard that stops it is a
 job-level `if:`: free text, one expression, exactly what a "tidy these conditions" pass eats
-first. It is therefore **evaluated, not matched** — the expression is run against ten pull
+first. It is therefore **evaluated, not matched** — the expression is run against eleven pull
 requests whose verdict is known, by a strict evaluator of the part of GitHub's expression language
 a guard is written in and with GitHub's rules for it (strings compare ignoring case, `!` binds
 tighter than `==`, `==` across types compares numbers) — so it survives a reordering, an input
 rename or a rewrite from `startsWith` to `contains`, and still fails when a prefix is dropped.
 Syntax outside that subset fails the case by name rather than being guessed at.
 
-Two of the ten are the traps, and both are cases where the obvious guard is worse than none.
+Two of the eleven are the traps, and both are cases where the obvious guard is worse than none.
 A plain `feat/…` branch must still BE reviewed, or an expression that skips *everything* passes a
 test that only checks the automation branches. And emptying `autoupdate_branch_prefix` must give
 up only the autoupdate exemption: `startsWith(ref, '')` is TRUE, so an input read without a
@@ -737,7 +737,10 @@ literal shapes (the two bump forms and `dependabot/`) and one configurable autou
 and here is the `autoupdate_branch_prefix` input. That split is forced — `startsWith` takes one
 prefix and the expression language cannot iterate a list — but keeping the two jobs in step is a
 choice: the changelog gate and the review gate exempt the same pull requests, so a repository does
-not have to teach two jobs two different names for the same automation.
+not have to teach two jobs two different names for the same automation. The one difference is the
+weekly documentation refresh (`chore/config-and-docs-refresh`): the changelog gate exempts it while
+every file it changes is one the refresh may commit, and the review still reads it, because a model
+wrote it. One of the eleven pins that: do not add the branch to the guard to make the lists equal.
 
 **Copilot's automatic code review cannot be given the same guard, and this is not an oversight.**
 Its ruleset rule (`copilot_code_review`) takes exactly two parameters — `review_draft_pull_requests`

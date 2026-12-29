@@ -79,10 +79,12 @@ jobs:
     # are generated wholesale by a tool and merged unread, so every review of one is a
     # full-diff Claude run spent on a diff nobody reads back.
     #
-    # `basic-checks` already exempts exactly these four shapes from the changelog rule
+    # `basic-checks` already exempts these four shapes from the changelog rule
     # (`github/global/stages/10-code-check/basic-checks/action.yaml`), which is why they
     # are spelled the same way here: a repository should not have to teach two jobs two
-    # different names for the same automation.
+    # different names for the same automation. It also exempts the weekly documentation
+    # refresh (`chore/config-and-docs-refresh`), which IS reviewed: a model wrote it, and
+    # the review checks it against the code.
     #
     # It is a job-level `if:` rather than a first step or a gate job for two reasons. A
     # skipped job costs no runner and no tokens, where a job that starts and decides has
@@ -247,7 +249,11 @@ jobs:
             1. **CLAUDE.md compliance** -- audit the changes against the repository's
                CLAUDE.md and any CLAUDE.md in the changed directories. Flag only what those
                files call out explicitly; they guide code-writing, so not every instruction
-               applies to review.
+               applies to review. The weekly documentation refresh (branch
+               `chore/config-and-docs-refresh`) carries no changelog entry on purpose, so a
+               missing one is not a finding there while it changes nothing but documentation
+               and the root `.gitignore`. Every other pull request still needs the entry the
+               repository asks for.
             2. **Bug scan** -- read the full diff and hunt real defects in the changed
                lines: logic errors, broken edge cases, race conditions, error paths that
                swallow or mis-handle failures. Large bugs only; no nitpicks.

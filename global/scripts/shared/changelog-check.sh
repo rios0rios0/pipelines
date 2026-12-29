@@ -28,6 +28,10 @@
 # defence only for a producer that actually compared; for a person who forgot the entry it is a
 # coincidence, and catching that is what this check is for.
 #
+# THE DOCUMENTATION REFRESH (`chore/config-and-docs-refresh`) needs no entry while every file it
+# changes is one the refresh may commit. The list, and why the branch name is not enough, are beside
+# the check below.
+#
 # THIS SCRIPT MIRRORS THE THREE BASIC-CHECKS TEMPLATES AND MUST MOVE WITH THEM:
 #
 #   github/global/stages/10-code-check/basic-checks/action.yaml
@@ -43,15 +47,15 @@
 # jobs bootstraps `.scripts-repo`. Routing them here would add a clone of this repository to
 # every merge-request build, to run a check that is pure git plumbing. So they stay inline, and
 # a change to the rule has to be made in four places. `.github/tests/test-basic-checks.sh`
-# asserts the chlog behaviour of all four, which is what keeps them honest.
+# runs all four through the same fixtures, which is what keeps them honest.
 #
 # Usage: changelog-check.sh <target-branch> [source-branch]
 #   e.g.: changelog-check.sh main
 #         changelog-check.sh main chore/bump-1.2.3
 #
-# The source branch decides only the bump-branch flip above. It defaults to the checked-out
-# branch name, which is empty on the detached HEAD most CI checkouts produce -- pass it
-# explicitly from the CI's own variable when the flip matters.
+# The source branch decides the bump-branch flip and the exemptions above. It defaults to the
+# checked-out branch name, which is empty on the detached HEAD most CI checkouts produce -- pass it
+# explicitly from the CI's own variable when they matter.
 
 set -e
 
@@ -81,6 +85,37 @@ fi
 # AUTOUPDATE_BRANCH_PREFIX in the consumer's CI variables for a repository that
 # customised it. Both paths below read it.
 AUTOUPDATE_PREFIX="${AUTOUPDATE_BRANCH_PREFIX:-chore/autoupdate-}"
+
+# The weekly documentation refresh (rios0rios0/config-automation) needs no entry: it only
+# updates the files that tell people and agents how to work in the repository, and an entry
+# would make AutoBump release it. The branch name alone exempts nothing, because fixes do get
+# pushed onto that branch: every changed path must be one the refresh may commit. The patterns
+# copy that tool's rule, `IsRefreshPath`, which refuses dependency and build directories, and
+# add the root `.gitignore`, whose shared block the refresh writes: a path added there belongs
+# here too. `--no-renames` lists both names of a moved file, and a diff that is empty or cannot
+# be read exempts nothing.
+if [ "$SOURCE_BRANCH" = 'chore/config-and-docs-refresh' ]; then
+  CHANGED_PATHS=$(git -c core.quotePath=false diff --name-only --no-renames "origin/$TARGET_BRANCH"...HEAD 2>/dev/null) || CHANGED_PATHS=''
+  REFRESH_PATHS=$(printf '%s\n' "$CHANGED_PATHS" \
+    | grep -vE '(^|/)(\.git|\.venv|venv|node_modules|vendor|third[_-]party|dist|build|target|generated|__pycache__)/' \
+    | grep -E \
+      -e '^(README|CONTRIBUTING)\.md$' \
+      -e '^(\.azuredevops|\.github|docs)/CONTRIBUTING\.md$' \
+      -e '^\.github/copilot-instructions\.md$' \
+      -e '(^|/)(AGENTS|CLAUDE)\.md$' \
+      -e '(^|/)\.claude/(agents|commands|rules|skills)/.*\.md$' \
+      -e '(^|/)\.github/(agents|skills)/.*\.md$' \
+      -e '(^|/)\.github/instructions/.*\.instructions\.md$' \
+      -e '(^|/)\.github/prompts/.*\.prompt\.md$' \
+      -e '^\.gitignore$' || true)
+  if [ -n "$CHANGED_PATHS" ] && [ "$REFRESH_PATHS" = "$CHANGED_PATHS" ]; then
+    echo "Documentation refresh detected ('$SOURCE_BRANCH'); changelog entry not required for:"
+    printf '%s\n' "$CHANGED_PATHS" | sed 's/^/  - /'
+    exit 0
+  fi
+  echo "Documentation refresh detected ('$SOURCE_BRANCH'), but the changelog rule applies because of:"
+  printf '%s\n' "${CHANGED_PATHS:-(no change could be read)}" | grep -vxF -e "$REFRESH_PATHS" | sed 's/^/  - /'
+fi
 
 # ---------------------------------------------------------------------------
 # chlog repositories: the entry is a fragment, not a line in a shared file.

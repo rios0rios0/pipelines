@@ -113,6 +113,37 @@ jobs:
           # customised it.
           AUTOUPDATE_PREFIX="${AUTOUPDATE_BRANCH_PREFIX:-chore/autoupdate-}"
 
+          # The weekly documentation refresh (rios0rios0/config-automation) needs no entry: it only
+          # updates the files that tell people and agents how to work in the repository, and an entry
+          # would make AutoBump release it. The branch name alone exempts nothing, because fixes do get
+          # pushed onto that branch: every changed path must be one the refresh may commit. The patterns
+          # copy that tool's rule, `IsRefreshPath`, which refuses dependency and build directories, and
+          # add the root `.gitignore`, whose shared block the refresh writes: a path added there belongs
+          # here too. `--no-renames` lists both names of a moved file, and a diff that is empty or cannot
+          # be read exempts nothing.
+          if [ "$SOURCE_BRANCH" = 'chore/config-and-docs-refresh' ]; then
+            CHANGED_PATHS=$(git -c core.quotePath=false diff --name-only --no-renames "origin/$TARGET_BRANCH"...HEAD 2>/dev/null) || CHANGED_PATHS=''
+            REFRESH_PATHS=$(printf '%s\n' "$CHANGED_PATHS" \
+              | grep -vE '(^|/)(\.git|\.venv|venv|node_modules|vendor|third[_-]party|dist|build|target|generated|__pycache__)/' \
+              | grep -E \
+                -e '^(README|CONTRIBUTING)\.md$' \
+                -e '^(\.azuredevops|\.github|docs)/CONTRIBUTING\.md$' \
+                -e '^\.github/copilot-instructions\.md$' \
+                -e '(^|/)(AGENTS|CLAUDE)\.md$' \
+                -e '(^|/)\.claude/(agents|commands|rules|skills)/.*\.md$' \
+                -e '(^|/)\.github/(agents|skills)/.*\.md$' \
+                -e '(^|/)\.github/instructions/.*\.instructions\.md$' \
+                -e '(^|/)\.github/prompts/.*\.prompt\.md$' \
+                -e '^\.gitignore$' || true)
+            if [ -n "$CHANGED_PATHS" ] && [ "$REFRESH_PATHS" = "$CHANGED_PATHS" ]; then
+              echo "Documentation refresh detected ('$SOURCE_BRANCH'); changelog entry not required for:"
+              printf '%s\n' "$CHANGED_PATHS" | sed 's/^/  - /'
+              exit 0
+            fi
+            echo "Documentation refresh detected ('$SOURCE_BRANCH'), but the changelog rule applies because of:"
+            printf '%s\n' "${CHANGED_PATHS:-(no change could be read)}" | grep -vxF -e "$REFRESH_PATHS" | sed 's/^/  - /'
+          fi
+
           # A repository counts as a chlog user when it commits a config file OR when it
           # merely carries the fragment directory: the config is optional, and chlog falls
           # back to its built-in defaults when none is found. Testing only for .chlog.yaml

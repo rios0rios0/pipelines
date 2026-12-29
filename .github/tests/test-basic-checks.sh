@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Test script for the changelog validation logic in
-# azure-devops/global/stages/10-code-check/basic-checks.yaml
-# and in global/scripts/shared/changelog-check.sh.
+# Test script for the changelog validation logic of the three basic-checks templates
+# and of global/scripts/shared/changelog-check.sh.
 #
 # Exercises chlog-based (fragment), chlog release/bump (CHANGELOG.md updated),
 # automation-branch (autoupdate's dedupe: a new entry OR one already pending on
-# the target branch), and legacy (direct CHANGELOG.md edit) changelog validation
-# by creating temporary git repos that simulate PR diffs.
+# the target branch), documentation-refresh (branch name AND content), and legacy
+# (direct CHANGELOG.md edit) changelog validation by creating temporary git repos
+# that simulate PR diffs.
 #
-# EVERY fixture is run twice: once against the extracted template logic below,
-# and once against the real `global/scripts/shared/changelog-check.sh` on disk.
-# That second run is the point of the pairing. The rule is implemented four
+# EVERY fixture is run against the three templates' real scripts, extracted from their
+# YAML below, and against the real `global/scripts/shared/changelog-check.sh`.
+# Running all of them is the point. The rule is implemented four
 # times -- once per platform template, plus the standalone script -- because the
 # `quality:basic-checks` job runs in a minimal image with only the consumer's
 # repository on disk and cannot reach the scripts repo (see the comment at the
 # top of `changelog-check.sh`). Four implementations of one rule drift silently:
 # the script was left non-chlog-aware for the whole life of the templates' chlog
 # support, and it therefore FAILED a legitimate fragment-only branch while the
-# three templates passed it. Asserting the same expectation against both here is
+# three templates passed it. Asserting the same expectation against all four here is
 # what makes that divergence loud instead of invisible.
 set -euo pipefail
 
@@ -31,11 +31,6 @@ TESTS_FAILED=0
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-# Create a standalone script that mirrors the changelog validation logic from
-# azure-devops/global/stages/10-code-check/basic-checks.yaml. The script expects
-# TARGET_BRANCH to be set and is executed from the repo root.
-CHANGELOG_SCRIPT="$(mktemp)" || exit 1
-
 # Scratch space for the fixture repositories, from `mktemp -d` so it lands wherever TMPDIR points.
 # It used to be a hardcoded `/tmp/basic-checks-test-<name>`, which assumes both that `/tmp` exists
 # and that this user may write to it. On Termux/Android neither holds -- `/tmp` is owned by another
@@ -43,202 +38,40 @@ CHANGELOG_SCRIPT="$(mktemp)" || exit 1
 # `setup_repo` below. The old cleanup was `rm -rf /tmp/basic-checks-test-*`, an unquoted glob over
 # a directory shared with every other process on the host; this removes only what this run made.
 TEST_TMPDIR="$(mktemp -d)" || { echo "could not create a scratch directory; is TMPDIR writable?" >&2; exit 1; }
-trap 'rm -f "$CHANGELOG_SCRIPT"; rm -rf "$TEST_TMPDIR"' EXIT
+trap 'rm -rf "$TEST_TMPDIR"' EXIT
 
-cat > "$CHANGELOG_SCRIPT" << 'EXTRACTED'
-#!/usr/bin/env bash
-set -euo pipefail
+# The changelog half of each template's script, as the template holds it. On Azure DevOps and GitLab
+# one script does the rebase check first, which has suites of its own, so it is cut at its heading.
+. "$REPO_ROOT/global/scripts/shared/pinned-versions.sh"
+. "$REPO_ROOT/global/scripts/shared/verify-download.sh"
+. "$REPO_ROOT/global/scripts/shared/resolve-yq.sh"
+YQ=""
+resolve_yq "$TEST_TMPDIR/yqbin" || { echo "could not resolve mikefarah/yq, so no case can run" >&2; exit 1; }
 
-# In CI the source branch is provided by the platform; for this test harness we
-# derive it from the checked-out branch when SOURCE_BRANCH is not set.
-SOURCE_BRANCH="${SOURCE_BRANCH:-$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '')}"
+# extract_step <platform> <template> <yq selector of the script>
+extract_step() {
+  "$YQ" eval "$3" "$REPO_ROOT/$2" | sed -n '/=== Changelog Check ===/,$p;/^echo "Checking changelog modifications/,$p' \
+    > "$TEST_TMPDIR/$1.sh"
+  grep -q 'AUTOUPDATE_PREFIX=' "$TEST_TMPDIR/$1.sh" \
+    || { echo "could not extract the changelog check from $2" >&2; exit 1; }
+}
+extract_step github 'github/global/stages/10-code-check/basic-checks/action.yaml' \
+  '.runs.steps[] | select(.name == "Check changelog entries") | .run'
+extract_step azure-devops 'azure-devops/global/stages/10-code-check/basic-checks.yaml' \
+  '.jobs[] | select(.job == "quality_basic_checks") | .steps[] | select(.displayName == "Run basic checks") | .script'
+extract_step gitlab 'gitlab/global/stages/10-code-check/basic-checks.yaml' \
+  '."quality:basic-checks".script[0]'
 
-echo ""
-echo "=== Changelog Check ==="
-
-# The prefix autoupdate names its aggregate branch with: `aggregate_branch_prefix`
-# in autoupdate's own configuration, `chore/autoupdate-` by default. Set
-# AUTOUPDATE_BRANCH_PREFIX in the consumer's CI variables for a repository that
-# customised it.
-AUTOUPDATE_PREFIX="${AUTOUPDATE_BRANCH_PREFIX:-chore/autoupdate-}"
-
-if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; then
-  echo "Detected chlog-based changelog."
-
-  case "$SOURCE_BRANCH" in
-    chore/bump-*|bump/*)
-      # Release/bump PRs run `chlog merge`, which moves the unreleased fragments
-      # into CHANGELOG.md, so the requirement flips to CHANGELOG.md being updated.
-      echo "Release/bump branch detected ('$SOURCE_BRANCH')."
-
-      CHANGELOG_MODIFIED=$(git diff --name-only "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
-      if [ -z "$CHANGELOG_MODIFIED" ]; then
-        echo ""
-        echo "============================================================"
-        echo "  ERROR: Release/bump PR did not update CHANGELOG.md."
-        echo "============================================================"
-        echo ""
-        exit 1
-      fi
-
-      echo "CHANGELOG.md was updated. OK."
-      ;;
-    dependabot/*)
-      # Dependabot never writes an entry and cannot be made to (read-only token on
-      # its branches), and autoupdate cannot take over because it skips SHA pins.
-      echo "Dependency-bot branch detected; changelog fragment not required."
-      ;;
-    "$AUTOUPDATE_PREFIX"*)
-      # autoupdate can legitimately add no fragment. It runs unattended, on a schedule,
-      # against the same repositories, and names every dependency it moves: one it
-      # already named is updated where it is -- the pending fragment is modified, not
-      # added -- and an entry it would restate verbatim is not written again. A run
-      # that moved only transitive dependencies writes nothing while something is
-      # pending, and a summary only when nothing is. Demanding an added fragment
-      # therefore fails a pull request that is right (rios0rios0/autoupdate,
-      # `mergeDependencyChanges` and `RecordObservedDependencyChanges`).
-      #
-      # The other half of that rule IS checkable, and is what is enforced here:
-      # omitting the fragment is acceptable only BECAUSE one is already pending, so
-      # something must be pending. Nothing added and nothing pending means the
-      # change is written down nowhere -- a real miss, or a writer that broke -- and
-      # still fails.
-      echo "Automation branch detected ('$SOURCE_BRANCH')."
-
-      NEW_FRAGMENTS=$(git diff --name-only --diff-filter=A "origin/$TARGET_BRANCH"...HEAD -- '.changes/unreleased/' 2>/dev/null || true)
-      if [ -n "$NEW_FRAGMENTS" ]; then
-        echo "Found changelog fragment(s):"
-        echo "$NEW_FRAGMENTS"
-      else
-        # Only a .yaml/.yml file counts as pending. A .gitkeep holding the directory
-        # open in git is not an entry, and accepting it would wave through every
-        # automation branch in any repository that keeps one.
-        PENDING_FRAGMENTS=$(git ls-tree -r --name-only "origin/$TARGET_BRANCH" -- '.changes/unreleased/' 2>/dev/null | grep -E '[.](yaml|yml)$' | head -1 || true)
-        if [ -z "$PENDING_FRAGMENTS" ]; then
-          echo ""
-          echo "============================================================"
-          echo "  ERROR: No changelog fragment was added, and none is pending."
-          echo ""
-          echo "  An automation branch may omit the fragment only when the"
-          echo "  target branch already records the same statement as pending."
-          echo "  '$TARGET_BRANCH' records none, so this change is written"
-          echo "  down nowhere."
-          echo ""
-          echo "  Run: chlog new --kind <Kind> --body \"<description>\""
-          echo "  See: https://github.com/luizjhonata/chlog"
-          echo "============================================================"
-          echo ""
-          exit 1
-        fi
-        echo "No new fragment, and '$TARGET_BRANCH' already records pending fragment(s):"
-        echo "$PENDING_FRAGMENTS"
-      fi
-      ;;
-    *)
-      echo "Checking for new fragments in '.changes/unreleased/'..."
-
-      NEW_FRAGMENTS=$(git diff --name-only --diff-filter=A "origin/$TARGET_BRANCH"...HEAD -- '.changes/unreleased/' 2>/dev/null || true)
-      if [ -z "$NEW_FRAGMENTS" ]; then
-        echo ""
-        echo "============================================================"
-        echo "  ERROR: No changelog fragment was added."
-        echo "============================================================"
-        echo ""
-        exit 1
-      fi
-
-      echo "Found changelog fragment(s):"
-      echo "$NEW_FRAGMENTS"
-      ;;
+# run_template <platform>: runs that platform's changelog check in the current fixture, in the shell
+# its runner uses.
+run_template() {
+  local shell=(bash --noprofile --norc)
+  case "$1" in
+    github) shell+=(-eo pipefail) ;;
+    gitlab) shell=(sh -e) ;;
   esac
-else
-  echo "Checking CHANGELOG.md modifications against '$TARGET_BRANCH'..."
-
-  CHANGED_FILES=$(git diff --name-only "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
-  if [ -z "$CHANGED_FILES" ]; then
-    # The same exemption the chlog path above makes, for a repository that keeps a
-    # hand-written CHANGELOG.md: autoupdate leaves it untouched when [Unreleased] on
-    # the target branch already records everything the run would have written.
-    case "$SOURCE_BRANCH" in
-      dependabot/*)
-        echo "Dependency-bot branch detected; CHANGELOG.md entry not required."
-        exit 0
-        ;;
-    esac
-
-    PENDING_ENTRIES=''
-    case "$SOURCE_BRANCH" in
-      "$AUTOUPDATE_PREFIX"*)
-        PENDING_ENTRIES=$(git show "origin/$TARGET_BRANCH:CHANGELOG.md" 2>/dev/null | awk '/^##[[:space:]]*\[Unreleased\]/{inside=1;next} /^##[[:space:]]*\[/{inside=0} inside && /^[[:space:]]*[-*][[:space:]]/{print;exit}' || true)
-        ;;
-    esac
-
-    if [ -n "$PENDING_ENTRIES" ]; then
-      echo "Automation branch detected ('$SOURCE_BRANCH')."
-      echo "No CHANGELOG.md change, and [Unreleased] on '$TARGET_BRANCH' already records entries. OK."
-      exit 0
-    fi
-
-    echo ""
-    echo "============================================================"
-    echo "  ERROR: CHANGELOG.md was NOT modified."
-    echo "============================================================"
-    echo ""
-    exit 1
-  fi
-
-  echo "CHANGELOG.md was modified. Validating entry placement..."
-
-  CHANGELOG_CONTENT=$(git show HEAD:CHANGELOG.md 2>/dev/null || true)
-  if [ -z "$CHANGELOG_CONTENT" ]; then
-    echo "WARNING: could not read CHANGELOG.md from HEAD, skipping placement check."
-    exit 0
-  fi
-
-  UNRELEASED_LINE=$(echo "$CHANGELOG_CONTENT" | grep -n '^##[[:space:]]*\[Unreleased\]' | head -1 | cut -d: -f1)
-
-  if [ -z "$UNRELEASED_LINE" ]; then
-    echo ""
-    echo "============================================================"
-    echo "  ERROR: CHANGELOG.md does not contain an [Unreleased] section."
-    echo "============================================================"
-    echo ""
-    exit 1
-  fi
-
-  NEXT_VERSION_LINE=$(echo "$CHANGELOG_CONTENT" | grep -n '^##[[:space:]]*\[' | grep -v '\[Unreleased\]' | head -1 | cut -d: -f1)
-
-  DIFF_LINES=$(git diff "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
-  HUNK_POSITIONS=$(echo "$DIFF_LINES" | grep '^@@' | sed 's/.*+\([0-9]*\).*/\1/' || true)
-
-  HAS_VALID_ENTRIES=false
-  HAS_INVALID_ENTRIES=false
-
-  for HUNK_START in $HUNK_POSITIONS; do
-    if [ "$HUNK_START" -ge "$UNRELEASED_LINE" ]; then
-      if [ -n "$NEXT_VERSION_LINE" ] && [ "$HUNK_START" -ge "$NEXT_VERSION_LINE" ]; then
-        HAS_INVALID_ENTRIES=true
-      else
-        HAS_VALID_ENTRIES=true
-      fi
-    else
-      HAS_VALID_ENTRIES=true
-    fi
-  done
-
-  if [ "$HAS_INVALID_ENTRIES" = true ] && [ "$HAS_VALID_ENTRIES" = false ]; then
-    echo ""
-    echo "============================================================"
-    echo "  ERROR: CHANGELOG.md entries are NOT under [Unreleased]."
-    echo "============================================================"
-    echo ""
-    exit 1
-  fi
-
-  echo "CHANGELOG.md entries are correctly placed under [Unreleased]."
-fi
-EXTRACTED
-chmod +x "$CHANGELOG_SCRIPT"
+  SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$1.sh"
+}
 
 # Helper: create a bare "origin" repo and a working clone with a main branch
 # containing a base CHANGELOG.md. Returns the working repo path.
@@ -293,28 +126,22 @@ CHANGELOG
   echo "$work_dir"
 }
 
-assert_pass() {
-  local description="$1"
-  shift
-  if TARGET_BRANCH=main bash "$CHANGELOG_SCRIPT" >/dev/null 2>&1; then
-    echo -e "${GREEN}PASS${NC} $description"
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-  else
-    echo -e "${RED}FAIL${NC} $description (expected pass, got fail)"
-    TESTS_FAILED=$((TESTS_FAILED + 1))
-  fi
-}
-
-assert_fail() {
-  local description="$1"
-  shift
-  if TARGET_BRANCH=main bash "$CHANGELOG_SCRIPT" >/dev/null 2>&1; then
-    echo -e "${RED}FAIL${NC} $description (expected fail, got pass)"
-    TESTS_FAILED=$((TESTS_FAILED + 1))
-  else
-    echo -e "${GREEN}PASS${NC} $description"
-    TESTS_PASSED=$((TESTS_PASSED + 1))
-  fi
+# assert_pass / assert_fail <description>: the verdict of all three templates.
+assert_pass() { assert_templates pass "$1"; }
+assert_fail() { assert_templates fail "$1"; }
+assert_templates() {
+  local expected="$1" platform verdict
+  for platform in github azure-devops gitlab; do
+    verdict=fail
+    if run_template "$platform" >/dev/null 2>&1; then verdict=pass; fi
+    if [[ "$verdict" == "$expected" ]]; then
+      echo -e "${GREEN}PASS${NC} $platform: $2"
+      TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+      echo -e "${RED}FAIL${NC} $platform: $2 (expected $expected, got $verdict)"
+      TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+  done
 }
 
 # The real shared script, run from the fixture's working tree exactly as a
@@ -755,16 +582,172 @@ assert_fail "chlog repo, human branch bumping a dependency, no fragment"
 assert_script_fail "chlog repo, human branch bumping a dependency, no fragment" \
   "No changelog fragment was added"
 
+# ── the documentation refresh ─────────────────────────────────────────────────
+#
+# config-automation's weekly refresh needs no entry, on its own branch and only for the
+# files it may commit. Anything else on that branch still needs one: a dependency, a
+# workflow or a fix does get pushed onto it.
+#
+# The check prints the paths behind its verdict, so every case asserts the verdict, the
+# message AND the exact paths, in all four implementations.
+
+echo ""
+echo "── documentation refresh (branch name AND content) ──"
+
+REFRESH_BRANCH='chore/config-and-docs-refresh'
+
+# What the refresh may commit: the paths config-automation's own tests accept
+# (`test/domain/fixtures/refresh_paths.go`), the root `.gitignore`, a name git would quote,
+# and directories whose names only start or end like an excluded one.
+REFRESH_ACCEPTED=(
+  README.md CONTRIBUTING.md .github/CONTRIBUTING.md docs/CONTRIBUTING.md .azuredevops/CONTRIBUTING.md
+  .github/copilot-instructions.md .gitignore
+  AGENTS.md CLAUDE.md packages/api/AGENTS.md packages/api/CLAUDE.md .claude/CLAUDE.md
+  'some folder/AGENTS.md' 'criação/AGENTS.md' rebuild/AGENTS.md vendor-tools/CLAUDE.md
+  .claude/agents/reviewer.md .claude/commands/release/check.md .claude/rules/go/testing.md
+  .claude/skills/release/SKILL.md .claude/skills/release/references/usage.md
+  packages/web/.claude/rules/layout.md
+  .github/agents/reviewer.agent.md .github/skills/review/SKILL.md
+  .github/skills/review/references/examples.md .github/instructions/go.instructions.md
+  .github/prompts/check.prompt.md packages/web/.github/instructions/layout.instructions.md
+)
+
+# What it may not: the paths those tests refuse, then the neighbours a looser pattern lets in.
+REFRESH_REFUSED=(
+  .claude/settings.json .mcp.json .claude/skills/release/scripts/run.sh .github/workflows/default.yaml
+  SECURITY.md LICENSE docs/adr/0001-decision.md src/main.go
+  .github/instructions/notes.md .github/prompts/notes.md
+  .github/rules/layout.md .github/commands/check.md .claude/instructions/go.instructions.md
+  .claude/prompts/check.prompt.md .claude/notes.md packages/api/README.md packages/api/CONTRIBUTING.md
+  packages/api/.gitignore packages/api/.github/copilot-instructions.md docs/index.md
+  internal/prompts/refresh.md templates/AGENTS.md.tmpl docs/MY-AGENTS.md
+  my.claude/rules/layout.md my.github/skills/review/SKILL.md
+)
+for excluded in .venv venv node_modules vendor third_party third-party dist build target generated __pycache__; do
+  REFRESH_REFUSED+=("$excluded/AGENTS.md" "packages/$excluded/.claude/rules/layout.md")
+done
+
+# refresh_fixture <name> <chlog|legacy> <branch> [<path> ...]: enters a repository whose branch
+# changes exactly the given paths, not committed yet.
+refresh_fixture() {
+  local name="$1" layout="$2" branch="$3" file
+  shift 3
+  WORK_DIR="$(setup_repo "$name")"
+  cd "${WORK_DIR:?setup_repo returned no fixture path}" || exit 1
+  if [[ "$layout" == 'chlog' ]]; then
+    mkdir -p .changes/unreleased
+    touch .chlog.yaml .changes/unreleased/.gitkeep
+  fi
+  echo "package main" > main.go
+  echo "# Project" > README.md
+  refresh_commit
+  git push origin main >/dev/null 2>&1
+  git checkout -b "$branch" >/dev/null 2>&1
+  for file in "$@"; do
+    mkdir -p "$(dirname "$file")"
+    echo "changed" >> "$file"
+  done
+}
+
+# `--force`: a developer's global gitignore may hide `node_modules/`, `.venv/` and the like.
+refresh_commit() {
+  git add --all --force
+  git commit -m "chore(refresh): refreshed configuration and documentation" >/dev/null 2>&1
+}
+
+# assert_refresh <pass|fail> <message> <description> [<path> ...]: all four implementations give
+# that verdict, print that message, and list exactly those paths.
+assert_refresh() {
+  local expected="$1" message="$2" description="$3" wanted implementation output verdict listed
+  shift 3
+  wanted="$(printf '%s\n' "$@" | LC_ALL=C sort)"
+  for implementation in github azure-devops gitlab changelog-check.sh; do
+    verdict=fail
+    if [[ "$implementation" == 'changelog-check.sh' ]]; then
+      if output="$(sh "$REAL_SCRIPT" main "$(git rev-parse --abbrev-ref HEAD)" 2>&1)"; then verdict=pass; fi
+    elif output="$(run_template "$implementation" 2>&1)"; then
+      verdict=pass
+    fi
+    listed="$(sed -n 's/^  - //p' <<< "$output" | LC_ALL=C sort)"
+    if [[ "$verdict" == "$expected" && "$output" == *"$message"* && "$listed" == "$wanted" ]]; then
+      echo -e "${GREEN}PASS${NC} $implementation: $description"
+      TESTS_PASSED=$((TESTS_PASSED + 1))
+    else
+      echo -e "${RED}FAIL${NC} $implementation: $description (expected $expected with '$message', got $verdict; missing paths are marked -, unexpected ones +)"
+      diff -U0 <(echo "$wanted") <(echo "$listed") | sed '1,3d;s/^/        /' || true
+      TESTS_FAILED=$((TESTS_FAILED + 1))
+    fi
+  done
+}
+
+for layout in chlog legacy; do
+  missing='No changelog fragment was added'
+  [[ "$layout" == 'legacy' ]] && missing='CHANGELOG.md was NOT modified'
+
+  echo ""
+  echo "Test 21 ($layout): refresh branch, only files the refresh may commit -> should pass"
+  refresh_fixture "refresh-docs-$layout" "$layout" "$REFRESH_BRANCH" "${REFRESH_ACCEPTED[@]}"
+  refresh_commit
+  assert_refresh pass 'changelog entry not required for:' "$layout repo, refresh branch, documentation only" \
+    "${REFRESH_ACCEPTED[@]}"
+
+  echo ""
+  echo "Test 22 ($layout): refresh branch that also carries code -> should fail, naming the file"
+  refresh_fixture "refresh-code-$layout" "$layout" "$REFRESH_BRANCH" README.md main.go
+  refresh_commit
+  assert_refresh fail "$missing" "$layout repo, refresh branch, documentation and code" main.go
+
+  echo ""
+  echo "Test 23 ($layout): the same documentation on any other branch -> should fail"
+  for branch in docs/readme "$REFRESH_BRANCH-2" "feat/$REFRESH_BRANCH"; do
+    refresh_fixture "refresh-other-$layout" "$layout" "$branch" "${REFRESH_ACCEPTED[@]}"
+    refresh_commit
+    assert_refresh fail "$missing" "$layout repo, '$branch', documentation only"
+  done
+done
+missing='No changelog fragment was added'
+
+echo ""
+echo "Test 24: refresh branch, documentation and every file the refresh may not commit -> should fail, naming those"
+refresh_fixture refresh-refused chlog "$REFRESH_BRANCH" "${REFRESH_ACCEPTED[@]}" "${REFRESH_REFUSED[@]}"
+refresh_commit
+assert_refresh fail "$missing" "refresh branch, files the refresh may not commit" "${REFRESH_REFUSED[@]}"
+
+echo ""
+echo "Test 25: refresh branch, code renamed to a listed name -> should fail, naming the old name"
+refresh_fixture refresh-rename chlog "$REFRESH_BRANCH"
+git mv main.go AGENTS.md
+refresh_commit
+assert_refresh fail "$missing" "refresh branch, main.go renamed to AGENTS.md" main.go
+
+echo ""
+echo "Test 26: refresh branch whose change is empty or cannot be read -> should fail"
+refresh_fixture refresh-empty chlog "$REFRESH_BRANCH"
+git commit --allow-empty -m "an empty commit" >/dev/null 2>&1
+assert_refresh fail "$missing" "refresh branch, empty diff" '(no change could be read)'
+refresh_fixture refresh-unreadable chlog docs/other-history README.md
+git checkout --orphan "$REFRESH_BRANCH" >/dev/null 2>&1
+refresh_commit
+assert_refresh fail "$missing" "refresh branch, no history in common with the target" '(no change could be read)'
+
+echo ""
+echo "Test 27: refresh branch that does add an entry -> validated like any other"
+refresh_fixture refresh-entry-chlog chlog "$REFRESH_BRANCH" README.md .changes/unreleased/new.yaml
+refresh_commit
+assert_refresh pass 'Found changelog fragment(s)' "chlog repo, refresh branch, fragment added" .changes/unreleased/new.yaml
+refresh_fixture refresh-entry-legacy legacy "$REFRESH_BRANCH" README.md
+sed -i 's/## \[Unreleased\]/## [Unreleased]\n\n### Changed\n\n- changed the documentation/' CHANGELOG.md
+refresh_commit
+assert_refresh pass 'correctly placed under [Unreleased]' "legacy repo, refresh branch, entry added" CHANGELOG.md
+refresh_fixture refresh-entry-misplaced legacy "$REFRESH_BRANCH" README.md CHANGELOG.md
+refresh_commit
+assert_refresh fail 'NOT under [Unreleased]' "legacy repo, refresh branch, entry under a released version" CHANGELOG.md
+
 # ── the four implementations must move together ───────────────────────────────
 #
-# The fixtures above run the rule twice: through the extracted Azure logic and
-# through the real shared script. The GitHub and GitLab templates hold the same
-# rule in their own inline copies and cannot be executed here (a composite
-# action and a GitLab job body are not standalone scripts). This is the cheap
-# tripwire for them: if a future edit drops the chlog branch from any one of the
-# four, one of these fails and names the file. It is deliberately structural --
-# it proves the code path still EXISTS, not that it behaves; behaviour is what
-# the twenty assertions above are for.
+# The fixtures above run all four implementations, so a copy that behaves differently
+# fails there. This is the cheap tripwire for an arm no fixture reaches: if a future
+# edit drops one from any of the four, one of these fails and names the file.
 
 echo ""
 echo "── all four implementations carry the chlog path ──"
@@ -787,8 +770,8 @@ for impl in \
   'gitlab/global/stages/10-code-check/basic-checks.yaml' \
   'azure-devops/global/stages/10-code-check/basic-checks.yaml'; do
   assert_contains "$impl" '.chlog.yaml'
-  # The dependency-bot exemption is the newest of the four-way duplications and
-  # so the easiest to drop from one copy while editing another.
+  # The dependency-bot exemption is one short arm in each copy, so it is easy to
+  # drop from one while editing another.
   assert_contains "$impl" 'dependabot/*)'
   assert_contains "$impl" '.changes/unreleased/'
   # `--diff-filter=A` is the load-bearing half of the fragment rule: without it,
@@ -800,6 +783,21 @@ for impl in \
   # scheduled dependency pull request red.
   assert_contains "$impl" 'AUTOUPDATE_BRANCH_PREFIX'
   assert_contains "$impl" '"$AUTOUPDATE_PREFIX"*)'
+done
+
+# The documentation refresh is one block, the same text in all four, so that its list of
+# paths cannot mean one thing on one platform and another elsewhere. The scripts extracted
+# from the templates have already lost the YAML's indentation.
+refresh_block() { sed -n '/^# The weekly documentation refresh/,/^fi$/p' "$1"; }
+for platform in github azure-devops gitlab; do
+  if [[ -n "$(refresh_block "$REAL_SCRIPT")" ]] \
+    && diff <(refresh_block "$REAL_SCRIPT") <(refresh_block "$TEST_TMPDIR/$platform.sh"); then
+    echo -e "${GREEN}PASS${NC} $platform: the documentation refresh block is changelog-check.sh's"
+    TESTS_PASSED=$((TESTS_PASSED + 1))
+  else
+    echo -e "${RED}FAIL${NC} $platform: the documentation refresh block differs from changelog-check.sh's (diff above)"
+    TESTS_FAILED=$((TESTS_FAILED + 1))
+  fi
 done
 
 echo ""

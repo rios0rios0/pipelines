@@ -2018,7 +2018,7 @@ guarantee is part of a consumer's threat model.
 
 Pinning stops a dependency moving without a decision. It does not tell you when
 to make one -- a pin never announces that it is three CVEs behind. That is what
-`dependency-updates.yaml` is for: it runs **twice a week** (Monday and Thursday,
+`dependency-updates.yaml` is for: it runs **twice a week** (Sunday and Thursday,
 06:00 UTC) and **opens a pull request** that moves every pinned dependency with a
 newer release upstream, from the `chore/dependency-updates` branch. Nothing is
 merged for you: the pull request is how you see the updates and decide.
@@ -2167,7 +2167,7 @@ with `report_only`:
 ```yaml
 on:
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: '0 6 * * 0'
   workflow_dispatch:
 
 jobs:

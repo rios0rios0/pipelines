@@ -168,6 +168,8 @@ echo "4. The scheduled workflow opens a pull request, safely"
 # --------------------------------------------------------------------------- #
 SCHEDULED="$(cat "$WORKFLOW")"
 assert_eq "it runs twice a week" "2" "$(grep -c "cron:" "$WORKFLOW")"
+assert_eq "on Sunday and Thursday, never on Monday, when AutoBump opens the version bumps" \
+  "0 6 * * 0,0 6 * * 4" "$(sed -n "s/^ *- cron: '\(.*\)'$/\1/p" "$WORKFLOW" | paste -sd, -)"
 assert_contains "it applies the updates" "$SCHEDULED" "args='--apply'"
 assert_contains "it provisions Go to build the tool" "$SCHEDULED" "actions/setup-go@"
 assert_contains "the job may push the update branch" "$SCHEDULED" "contents: 'write'"

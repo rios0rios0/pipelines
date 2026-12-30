@@ -44,12 +44,13 @@ name: 'Dependency Updates'
 # of those needs a person in a way a pull request cannot carry.
 on:
   schedule:
-    # Monday and Thursday at 06:00 UTC. Twice a week is the useful cadence: a
-    # daily run mostly reports the same thing and trains people to ignore it,
-    # while weekly can leave a published CVE unnoticed for six days. Both are
-    # well before the working day in UTC+1..+3 so the result is waiting rather
-    # than arriving mid-afternoon.
-    - cron: '0 6 * * 1'
+    # Sunday and Thursday at 06:00 UTC, never Monday: AutoBump opens the version
+    # bumps that day, and the two should not open together. Twice a week is the
+    # useful cadence: a daily run mostly reports the same thing and trains people
+    # to ignore it, while weekly can leave a published CVE unnoticed for six
+    # days. Both are over well before the next working day in UTC+1..+3 so the
+    # result is waiting rather than arriving mid-afternoon.
+    - cron: '0 6 * * 0'
     - cron: '0 6 * * 4'
   workflow_dispatch:
   workflow_call:

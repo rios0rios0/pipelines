@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed `dependency-updates.yaml` to run on Sunday instead of Monday, so that its pull request no longer opens on the day AutoBump opens the version bumps; it still runs twice a week at 06:00 UTC, the other day being Thursday'
+time: '2026-12-30T19:04:44.280606694Z'

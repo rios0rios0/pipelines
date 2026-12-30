@@ -81,7 +81,7 @@ makefiles/             the Makefile targets consumers import
 - **Bumping a tool means three things together**: change its `*_PINNED_VERSION`, replace every `*_SHA256_*` from the upstream checksum manifest (never carry an old digest forward), and run `make test ONLY=supply-chain`.
 - **A weakened gate is worse than a failing one.** Lowering a severity threshold, adding a blanket exclusion, or making a scanner non-blocking silently disables the check for every consuming repository. Reject it unless the pull request argues the case and narrows the scope.
 - **Templates must stay vendor-consistent.** A capability added to the GitHub template but not to the GitLab and Azure DevOps equivalents leaves consumers on those platforms behind — say so explicitly in the review.
-- **Shell scripts run in strangers' CI.** `set -euo pipefail`, quoted expansions, no unvalidated `eval`, and no secret echoed into the log. ShellCheck findings are fixed, not disabled.
+- **Shell scripts run in strangers' CI.** `run.sh` scripts are POSIX `sh` (`#!/usr/bin/env sh`) with `set -e` or `set -eu`, quoted expansions, no unvalidated `eval`, and no secret echoed into the log. ShellCheck findings are fixed, not disabled.
 - **This repository is not an application.** Nothing here builds or runs on its own; validation is `make test` plus running a changed template against an example project.
 
 ### Commands a reviewer should be able to quote

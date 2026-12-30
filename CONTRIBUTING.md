@@ -8,7 +8,7 @@ development practices, refer to the **[Development Guide](https://github.com/rio
 ## Prerequisites
 
 - [Make](https://www.gnu.org/software/make/)
-- [Go](https://go.dev/dl/) 1.25+ (builds and tests the Go helpers, such as the dependency-update checker)
+- [Go](https://go.dev/dl/), at least the root `go.mod`'s `go` directive (builds and tests the Go helpers, such as the dependency-update checker)
 - [chlog](https://github.com/luizjhonata/chlog) (`go install github.com/luizjhonata/chlog@latest`)
 - [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/) v2+
 - [Bash](https://www.gnu.org/software/bash/) 4+

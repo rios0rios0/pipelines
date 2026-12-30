@@ -2996,7 +2996,7 @@ since that is where every lint lands).
 | **terra-test**   | `terraform test` runner over module test suites      | `global/scripts/languages/terraform/terra-test/`      |
 | **validate**     | `terraform validate` over root modules (opt-in)      | `global/scripts/languages/terraform/validate/`        |
 
-`order-check`, `tftest-gen`, `var-catalog` and the terra-test tier's generic coverage report (`terra-test/coverage/`) are standard-library-only Go helpers, built from the pipelines checkout on every run through `global/scripts/shared/go-helper.sh`: they need Go 1.25 or newer, the `go` directive of the root `go.mod`, and nothing else. Every template that runs one provisions that Go (`make test ONLY=go-module-toolchain` holds it per job), `test:structural` included, since a consumer's `tests/structural.sh` is where `var-catalog --check` runs; running one locally -- `run.sh --fix`, the `tftest-gen` generator -- needs Go on `PATH`.
+`order-check`, `tftest-gen`, `var-catalog` and the terra-test tier's generic coverage report (`terra-test/coverage/`) are standard-library-only Go helpers, built from the pipelines checkout on every run through `global/scripts/shared/go-helper.sh`: they need a Go at least as new as the `go` directive of the root `go.mod`, and nothing else. Every template that runs one provisions that Go (`make test ONLY=go-module-toolchain` holds it per job), `test:structural` included, since a consumer's `tests/structural.sh` is where `var-catalog --check` runs; running one locally -- `run.sh --fix`, the `tftest-gen` generator -- needs Go on `PATH`.
 
 **Hadolint blocks the Terra pipeline**, as it blocks the Go one: a Dockerfile finding fails the run
 on GitHub Actions and GitLab CI, and a repository with no Dockerfile passes. Azure DevOps keeps
@@ -3071,7 +3071,7 @@ The provider ranking and path exclusions can be overridden per-repo with an opti
 }
 ```
 
-Only Go 1.25 or newer is required (no Terraform binary): the checker is a Go helper built from the pipelines checkout on every run, and the CI templates provision Go for its job. The `--fix` rewriter is round-trip-safe: it only reorders existing blocks and arguments, and leaves any file or block it cannot parse cleanly untouched (a block whose arguments it cannot read is a warning, not a failure). Dead inputs are the one exception to `--fix` — they are reported but never deleted, since removing content would break that invariant. Moving an argument past one whose value spans several lines changes which attributes `terraform fmt` aligns together, so run the formatter after `--fix`, as above.
+Only a Go at least as new as the root `go.mod`'s `go` directive is required (no Terraform binary): the checker is a Go helper built from the pipelines checkout on every run, and the CI templates provision Go for its job. The `--fix` rewriter is round-trip-safe: it only reorders existing blocks and arguments, and leaves any file or block it cannot parse cleanly untouched (a block whose arguments it cannot read is a warning, not a failure). Dead inputs are the one exception to `--fix` — they are reported but never deleted, since removing content would break that invariant. Moving an argument past one whose value spans several lines changes which attributes `terraform fmt` aligns together, so run the formatter after `--fix`, as above.
 
 ### Usage Examples
 

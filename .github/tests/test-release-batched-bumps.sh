@@ -93,12 +93,18 @@ assert_true "the first step is 'Extract Release Version' and has a script" \
   "[[ -s '$WORK/extract.sh' ]] && grep -qF 'COMMIT_SUBJECT=\"\$(git log -1 --pretty=%B | sed -n' '$WORK/extract.sh'"
 assert_true "the second step creates the tags and has a script" \
   "[[ -s '$WORK/create-tag.sh' ]] && grep -q 'annotatedtags' '$WORK/create-tag.sh'"
-assert_true "the job checks out the whole history, which the walk back to the last tag needs" \
-  "grep -q 'fetchDepth: 0' '$RELEASE'"
+assert_eq "the job checks out the whole history, which the walk back to the last tag needs, unless told less" \
+  "0 1" "$(grep -A2 "name: 'FETCH_DEPTH'" "$RELEASE" | sed -n 's/^ *default: //p') $(grep -c 'fetchDepth: ${{ parameters.FETCH_DEPTH }}$' "$RELEASE")"
 assert_true "...and every tag, which tells it where the last release is" \
   "grep -q 'fetchTags: true' '$RELEASE'"
 assert_true "the tag step still receives its prefix through VERSION_PREFIX" \
   "grep -q 'VERSION_PREFIX: \"\${{ prefix }}\"' '$RELEASE'"
+assert_true "...and the changelog's path through CHANGELOG_PATH" \
+  "grep -qF \"CHANGELOG_PATH: '\\\${{ parameters.CHANGELOG_PATH }}'\" '$RELEASE'"
+assert_eq "a consumer that names neither releases from main, with the notes of CHANGELOG.md" "main CHANGELOG.md" \
+  "$(for name in RELEASE_BRANCH CHANGELOG_PATH; do grep -A2 "name: '$name'" "$RELEASE" | sed -n "s/^ *default: '\(.*\)'$/\1/p"; done | paste -sd' ')"
+assert_true "the job runs on the branch the consumer names" \
+  "grep '^    condition:' '$RELEASE' | grep -qF \"eq(variables['Build.SourceBranch'], 'refs/heads/\\\${{ parameters.RELEASE_BRANCH }}')\""
 
 # render <script> <commit> -- the script with the agent's macros filled in, the way the agent
 # substitutes them into the text before bash runs it. This run is build 500 of definition 7.
@@ -208,7 +214,7 @@ run_release() {
     PATH="$WORK/bin:$PATH" CURL_STUB_DIR="$WORK/stub" \
       CURL_STUB_EXISTING="${CURL_STUB_EXISTING:-}" CURL_STUB_STATUS="${CURL_STUB_STATUS:-}" \
       SKIP_RELEASE="$SKIP" RELEASE_VERSION="$VERSION_SET" BATCHED_RELEASES="$BATCHED" \
-      VERSION_PREFIX="$prefix" bash "$WORK/create-tag.run"
+      VERSION_PREFIX="$prefix" CHANGELOG_PATH="$CHANGELOG" bash "$WORK/create-tag.run"
   ) > "$TAG_OUT" 2>&1
   TAG_EXIT=$?
   REQUESTS="$(jq -r '.name + "@" + .commit' "$WORK/stub/tags.log" | tr '\n' ' ')"
@@ -224,7 +230,10 @@ notes_of() {
 # Fixture repositories. `main` takes every change as a merge commit (`--no-ff`), so the branch's
 # first parent is the chain of merges, as on a server that merges pull requests.
 
-# new_repo <name> -- prints the path of a repository on `main` with an empty CHANGELOG.md.
+# The changelog the fixtures write and the job is told to read.
+CHANGELOG='CHANGELOG.md'
+
+# new_repo <name> -- prints the path of a repository on `main` with an empty changelog.
 new_repo() {
   local dir="$WORK/repos/$1"
   mkdir -p "$dir" || return 1
@@ -234,8 +243,8 @@ new_repo() {
   git -C "$dir" config commit.gpgsign false
   git -C "$dir" config tag.gpgsign false
   git -C "$dir" config core.hooksPath "$dir/.git/no-hooks"
-  printf '# Changelog\n\n## [Unreleased]\n' > "$dir/CHANGELOG.md"
-  git -C "$dir" add CHANGELOG.md || return 1
+  printf '# Changelog\n\n## [Unreleased]\n' > "$dir/$CHANGELOG"
+  git -C "$dir" add "$CHANGELOG" || return 1
   git -C "$dir" commit -q -m 'chore: initial commit' || return 1
   printf '%s' "$dir"
 }
@@ -252,15 +261,15 @@ merge() {
   git -C "$repo" rev-parse HEAD
 }
 
-# bump <repo> <version> <merge message> [branch] -- a bump pull request (a CHANGELOG section for
+# bump <repo> <version> <merge message> [branch] -- a bump pull request (a changelog section for
 # the version, committed as `chore(bump)`) merged into main; prints the merge commit.
 bump() {
   local repo="$1" version="$2" message="$3" branch="${4:-chore/bump-$2}"
   git -C "$repo" checkout -q -b "$branch" main || return 1
   awk -v v="$version" '{ print } /^## \[Unreleased\]$/ { print ""; print "## [" v "] - 2026-01-01"; print ""; print "- notes for " v }' \
-    "$repo/CHANGELOG.md" > "$repo/CHANGELOG.next" || return 1
-  mv -f "$repo/CHANGELOG.next" "$repo/CHANGELOG.md" || return 1
-  git -C "$repo" add CHANGELOG.md || return 1
+    "$repo/$CHANGELOG" > "$repo/CHANGELOG.next" || return 1
+  mv -f "$repo/CHANGELOG.next" "$repo/$CHANGELOG" || return 1
+  git -C "$repo" add "$CHANGELOG" || return 1
   git -C "$repo" commit -q -m "chore(bump): bumped version to $version" || return 1
   git -C "$repo" checkout -q main || return 1
   git -C "$repo" merge -q --no-ff -m "$message" "$branch" || return 1
@@ -530,6 +539,49 @@ assert_eq "HEAD, whose description quotes a bump, is not a bump" "true:" "$SKIP:
 assert_eq "only the real bump below HEAD is collected" "1.1.0=$BUMP_SHA" "$BATCHED"
 assert_eq "...and tagged, on its own commit" "1.1.0@$BUMP_SHA" "$REQUESTS"
 assert_eq "...and both steps succeed" "0 0" "$EXTRACT_EXIT $TAG_EXIT"
+
+echo ""
+echo "=== A fork with a branch and a changelog of its own ==="
+# given: a fork released from `custom`, whose notes are in CHANGELOG_FORK.md beside the upstream
+# project's CHANGELOG.md, with a bump below HEAD and one at HEAD
+CHANGELOG='CHANGELOG_FORK.md'
+R="$(new_repo fork)" || exit 1
+printf '# Changelog\n\n## [Unreleased]\n\n## [9.9.9] - 2026-01-01\n\n- notes of the upstream project\n' > "$R/CHANGELOG.md"
+git -C "$R" add CHANGELOG.md && git -C "$R" commit -q -m 'docs: released 9.9.9'
+PREVIOUS="$(bump "$R" 1.0.0.1 'Merged PR 101: chore(bump): bumped version to 1.0.0.1')" && released "$R" 1.0.0.1
+FIRST="$(bump "$R" 1.0.0.2 'Merge pull request 102 from chore/bump-1.0.0.2 into custom')"
+SECOND="$(bump "$R" 1.0.0.3 'Merge pull request 103 from chore/bump-1.0.0.3 into custom')"
+# when
+run_release "$R" refs/heads/custom "$PREVIOUS"
+# then
+assert_eq "both bumps are tagged, each on its own commit" "1.0.0.2@$FIRST 1.0.0.3@$SECOND" "$REQUESTS"
+assert_eq "the notes are the fork's, below HEAD and at HEAD" "- notes for 1.0.0.2 - notes for 1.0.0.3" \
+  "$(for n in 1 2; do notes_of "$n" | grep .; done | paste -sd' ')"
+CHANGELOG='CHANGELOG.md'
+
+echo ""
+echo "=== A clone of the last commits only ==="
+# given: two bumps since the previous run, cloned with every tag at a depth that reaches it (3) and
+# at one that does not (2)
+R="$(new_repo large-history)" || exit 1
+PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
+FIRST="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+SECOND="$(bump "$R" 1.2.0 'Merged PR 103: chore(bump): bumped version to 1.2.0')"
+for DEPTH in 2 3; do
+  git init -q "$WORK/repos/depth-$DEPTH" \
+    && git -C "$WORK/repos/depth-$DEPTH" fetch -q --tags --depth="$DEPTH" "file://$R" main \
+    && git -C "$WORK/repos/depth-$DEPTH" checkout -q --detach FETCH_HEAD || exit 1
+done
+# when
+run_release "$WORK/repos/depth-3" refs/heads/main "$PREVIOUS"
+# then
+assert_eq "deep enough: both bumps are tagged, each on its own commit" "1.1.0@$FIRST 1.2.0@$SECOND" "$REQUESTS"
+# when
+run_release "$WORK/repos/depth-2" refs/heads/main "$PREVIOUS"
+# then
+assert_eq "too shallow: only the bump at HEAD is tagged" "1.2.0@$SECOND" "$REQUESTS"
+assert_true "...and a warning names the one left out" \
+  "grep '^##\[warning\]' '$EXTRACT_OUT' | grep -qF '1.1.0=$FIRST'"
 
 echo ""
 echo "=== Failures stay loud, and messages stay out of the log ==="

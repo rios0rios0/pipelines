@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `azure-devops/javascript/yarn-library.yaml`, the Azure DevOps pipeline of a JavaScript library built with Yarn 2 or newer: the code check, the security scans and the tests run together, a bump that passes them on `main` is tagged, and the build of that tag publishes the package with `yarn npm publish`, only when the tag is the version in `package.json`, its commit is on `main` and, with a private scope, `package.json` names the registry; a package marked `private` is skipped'
+time: '2026-12-30T20:30:08.157193725Z'

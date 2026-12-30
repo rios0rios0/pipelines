@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the Azure DevOps `report:dependency-track` job of JavaScript projects that use the CycloneDX Yarn plugin, which sent no SBOM: the plugin adds a `sbom` command of its own, which `yarn sbom` ran instead of the project''s script, printing the BOM instead of writing the file; the job now runs `yarn run sbom`'
+time: '2026-12-30T20:30:08.178804568Z'

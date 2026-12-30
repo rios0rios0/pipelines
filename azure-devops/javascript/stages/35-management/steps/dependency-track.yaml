@@ -23,7 +23,9 @@ steps:
     env:
       PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_MANAGEMENT }}
 
-  - script: yarn sbom
+  # `run`, so this is always the project's script: the CycloneDX Yarn plugin adds an `sbom` command of
+  # its own, which `yarn sbom` prefers, and which prints the BOM instead of writing the file sent below.
+  - script: yarn run sbom
     workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
     displayName: 'Generate SBOM'
 

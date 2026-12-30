@@ -14,6 +14,11 @@ parameters:
   - name: 'DEPENDS_ON'
     type: object
     default: ''
+  # A private npm scope the project installs from (without the `@`); see
+  # `abstracts/npm-scope-auth.yaml`. Empty, the default, signs in to nothing.
+  - name: 'NPM_SCOPE'
+    type: 'string'
+    default: ''
 
 stages:
   - stage: 'code_check'
@@ -27,6 +32,10 @@ stages:
       - job: 'style_eslint'
         displayName: 'style:eslint'
         steps:
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
           - template: 'steps/eslint.yaml'
             parameters:
               WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
@@ -50,6 +59,10 @@ stages:
         steps:
           - template: '../../abstracts/corepack-node-no-cache.yaml'
 
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
           - template: 'steps/format.yaml'
             parameters:
               WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
@@ -61,6 +74,10 @@ stages:
         displayName: 'quality:knip'
         steps:
           - template: '../../abstracts/corepack-node-no-cache.yaml'
+
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
 
           # The hook's VALUE is shell, supplied by the consumer's pipeline. Passing it
           # through `env:` and running it with `eval` keeps it DATA at template-expansion

@@ -1,0 +1,31 @@
+# Builds a library and checks what publishing it would ship, with the project's `pack:check`. The
+# delivery stage runs the same script before it publishes; here a pull request learns of a broken
+# package before it merges.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  - script: yarn pack:check
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Build and Check the Package'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}

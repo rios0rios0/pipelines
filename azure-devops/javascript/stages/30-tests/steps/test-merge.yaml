@@ -1,0 +1,41 @@
+# Joins the coverage of the `test:shard` jobs and publishes it under the names `test-all.yaml` uses, so
+# what reads those artifacts does not know the suite was split. It runs no project code, and so
+# installs nothing.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'TEST_SHARDS'
+    type: 'number'
+
+steps:
+  - template: '../../../../global/abstracts/scripts-repo.yaml'
+
+  # No artifact name, so each one lands in a directory of its own.
+  - task: 'DownloadPipelineArtifact@2'
+    inputs:
+      patterns: 'coverage-shard-*/lcov.info'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/shards"
+    displayName: 'Download the Coverage of the Shards'
+
+  - script: $(Scripts.Directory)/global/scripts/languages/javascript/merge-shards/run.sh coverage/shards ${{ parameters.TEST_SHARDS }}
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Merge the Coverage of the Shards'
+
+  - task: 'PublishCodeCoverageResults@2'
+    inputs:
+      summaryFileLocation: "${{ parameters.WORKING_DIRECTORY }}/coverage/cobertura-coverage.xml"
+      failIfCoverageEmpty: true
+    displayName: 'Publish Cobertura XML Results'
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'coverage-cobertura'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/cobertura-coverage.xml"
+    displayName: 'Publish Cobertura File'
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'coverage-lcov'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
+    displayName: 'Publish LCOV File'

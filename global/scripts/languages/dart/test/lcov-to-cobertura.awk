@@ -105,13 +105,23 @@ function write_cobertura(    i, f, k, pkg, npkg, names, j, m, lc, lv, bc, bv) {
     close(OUT)
 }
 
-function write_class(f,    numbers, n, k) {
+function write_class(f,    numbers, n, k, branches) {
     printf "        <class name=%s filename=%s line-rate=\"%s\" branch-rate=\"%s\" complexity=\"0\">\n          <methods/>\n          <lines>\n", xml_quoteattr(py_basename(LCOV_PATH[f])), xml_quoteattr(LCOV_PATH[f]), rate(LCOV_LC[f], LCOV_LV[f]), rate(LCOV_BC[f], LCOV_BV[f]) > OUT
     n = LCOV_NLINES[f]
     for (k = 1; k <= n; k++) numbers[k] = LCOV_LINE[f, k]
     if (LCOV_UNSORTED[f]) sort_numbers(numbers, n)
     # `%.0f` as `fmt_int` would, without its call: a hit count is a sum that
     # starts at +0, so it is never the -0 that `fmt_int` guards against.
-    for (k = 1; k <= n; k++) printf "            <line number=\"%s\" hits=\"%.0f\"/>\n", numbers[k], LCOV_HITS[f, numbers[k]] > OUT
+    for (k = 1; k <= n; k++) {
+        # The branches of the line. Azure DevOps works out its branch coverage
+        # from these, and reads none of the rates above.
+        branches = ""
+        if ((f, numbers[k]) in LCOV_LINE_BV) branches = line_branches(LCOV_LINE_BC[f, numbers[k]], LCOV_LINE_BV[f, numbers[k]])
+        printf "            <line number=\"%s\" hits=\"%.0f\"%s/>\n", numbers[k], LCOV_HITS[f, numbers[k]], branches > OUT
+    }
     printf "          </lines>\n        </class>\n" > OUT
+}
+
+function line_branches(covered, valid) {
+    return sprintf(" branch=\"true\" condition-coverage=\"%.0f%% (%.0f/%.0f)\"", covered / valid * 100, covered, valid)
 }

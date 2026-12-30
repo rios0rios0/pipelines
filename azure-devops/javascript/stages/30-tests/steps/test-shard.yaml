@@ -1,0 +1,49 @@
+# One shard of `test:all`: the part of the suite Jest gives this job, its test results, and its
+# coverage as LCOV, whose paths are relative to the project and whose counts add up across shards.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+  - name: 'JUNIT_RELATIVE_PATH'
+    type: 'string'
+    default: 'junit.xml'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  # A worker per core: Jest leaves one for its own process, which on the two cores of a hosted agent
+  # leaves a single worker.
+  - script: yarn test:coverage --shard=$(System.JobPositionInPhase)/$(System.TotalJobsInPhase) --coverageReporters=lcovonly --maxWorkers=100%
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Tests'
+
+  - task: 'PublishTestResults@2'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.JUNIT_RELATIVE_PATH }}"
+      testRunTitle: 'test:shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase)'
+    displayName: 'Publish JUnit XML Results'
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'coverage-shard-$(System.JobPositionInPhase)'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
+    displayName: 'Publish the Coverage of the Shard'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}

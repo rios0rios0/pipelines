@@ -1,0 +1,68 @@
+# Delivery of a JavaScript library: a bump that reaches `main` is tagged, and the build of that tag
+# publishes the package.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_DELIVERY'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_DELIVERY'
+    type: 'string'
+    default: 'echo "No after script"'
+  - name: 'DEPENDS_ON'
+    type: object
+    default: ''
+  # The private npm scope the package belongs to, or installs from (without the `@`); see
+  # `abstracts/npm-scope-auth.yaml`. Empty, the default, signs in to nothing.
+  - name: 'NPM_SCOPE'
+    type: 'string'
+    default: ''
+
+stages:
+  - stage: 'delivery'
+    displayName: 'delivery'
+    # On `main`, only when every stage it depends on succeeded: the tag it creates is published by a
+    # build that runs none of them. On that tag they are all skipped, and a skipped stage fails
+    # `succeeded()`, so a tag asks only that nothing failed or was cancelled.
+    condition: or(and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main')), and(not(failed()), not(canceled()), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    ${{ if ne(parameters.DEPENDS_ON, '') }}:
+      dependsOn: ${{ parameters.DEPENDS_ON }}
+    jobs:
+      - template: '../../../global/stages/40-delivery/release.yaml'
+
+      - job: 'publish_prod'
+        displayName: 'publish:prod'
+        condition: startsWith(variables['Build.SourceBranch'], 'refs/tags/')
+        steps:
+          # The whole history, which brings `origin/main` with it: the runner publishes only a commit
+          # that is on it.
+          - checkout: 'self'
+            fetchDepth: 0
+
+          - template: '../../../global/abstracts/scripts-repo.yaml'
+
+          - template: '../../abstracts/corepack-node-no-cache.yaml'
+
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+          # Through `env:` and `eval`, for the reason `30-tests/steps/test-all.yaml` gives.
+          - bash: eval "$PIPELINES_HOOK"
+            workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+            displayName: 'Run Before'
+            env:
+              PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_DELIVERY }}
+
+          - script: $(Scripts.Directory)/global/scripts/languages/javascript/publish/run.sh
+            workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+            displayName: 'Publish the Package'
+            env:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+          - bash: eval "$PIPELINES_HOOK"
+            workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+            displayName: 'Run After'
+            env:
+              PIPELINES_HOOK: ${{ parameters.RUN_AFTER_DELIVERY }}

@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added opt-in parameters to the Azure DevOps JavaScript stage templates, each leaving a consumer that does not set it with the jobs it had: `TEST_SHARDS` splits `test:all` across that many jobs and joins their coverage without installing the project; `NPM_SCOPE` signs every job in to a private npm scope on an Azure Artifacts feed with the build''s own identity; `ENABLE_PACKAGE_CHECK` adds `test:package`, which runs `yarn pack:check`; `ENABLE_E2E_TESTS: false` drops `test:e2e`; `JUNIT_RELATIVE_PATH`, `COBERTURA_RELATIVE_PATH` and `LCOV_DOWNLOAD_SUBPATH` reach the steps that already took them'
+time: '2026-12-30T20:30:08.162154333Z'

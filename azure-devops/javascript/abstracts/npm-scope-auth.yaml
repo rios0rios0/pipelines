@@ -1,0 +1,23 @@
+# Signs Yarn 2+ in to a private npm scope on the organisation's own Azure Artifacts feed, with the
+# build's identity. Include it before the first Yarn command of a job; with no scope it adds no step.
+#
+# The project's `.yarnrc.yml` says where the scope lives (`npmRegistryServer`). The token goes in a
+# second `.yarnrc.yml`, one directory above the sources, because Yarn merges every one it finds from
+# the project upwards. There it is never part of the checkout, and it leaves the home directory of a
+# self-hosted agent alone. Yarn reads no `.npmrc`, so `npmAuthenticate@0` would sign in nothing.
+parameters:
+  # The scope without its `@`; empty adds no step.
+  - name: 'NPM_SCOPE'
+    type: 'string'
+    default: ''
+
+steps:
+  - ${{ if ne(parameters.NPM_SCOPE, '') }}:
+      - script: |
+          set -eu
+          umask 077
+          printf 'npmScopes:\n  "%s":\n    npmAuthToken: "%s"\n' "$NPM_SCOPE" "$SYSTEM_ACCESSTOKEN" > "$PIPELINE_WORKSPACE/.yarnrc.yml"
+        displayName: 'Sign in to the private npm scope'
+        env:
+          NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+          SYSTEM_ACCESSTOKEN: $(System.AccessToken)

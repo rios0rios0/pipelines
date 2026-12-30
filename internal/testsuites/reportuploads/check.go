@@ -23,6 +23,7 @@ func deliverables() map[string]bool {
 		// A test shard's coverage, handed to `tests > test:all`, which cannot judge the
 		// coverage without it: refused, it fails the shard where it happened.
 		".github/workflows/yarn.yaml :: job tests-test_all_shards": true,
+		".github/workflows/dart.yaml :: job tests-test_all_shards": true,
 	}
 }
 

@@ -457,7 +457,11 @@ most likely to break, in order of how expensive the mistake was:
     `if:` reads `(!failure() || needs.tests-test_all_shards.result == 'failure')`, so it runs after a
     failed shard and fails in `Verify the shards`. A consumer that opts in requires
     `tests > test:all (merged)` instead. `make test ONLY=yarn-test-shards` holds it; see AGENTS.md,
-    "Sharded `test:all` on the Yarn Workflows".
+    "Sharded `test:all` on the Yarn Workflows". `dart.yaml` has the same three jobs, with
+    `.github/tests/fixtures/dart-test-all.yaml` as the default job's fixture and the split itself in
+    `global/scripts/languages/dart/test/split.sh`, not in the project; there the merged job also runs
+    after shards that ended `cancelled`, which is how a job at its time limit ends. `make test
+    ONLY=dart-test-shards` holds that one.
 15. **Every pipeline ends in `gate`, the one check to require.** The gate of each base workflow, and of
     this repository's own `default.yaml`, needs every other job of its file, so a job added there goes
     into the gate's `needs:` in the same change, a delivery job of `default.yaml` included. Its `if:`

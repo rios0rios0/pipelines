@@ -1,0 +1,44 @@
+# `tests > test:all` of dart.yaml as it was before `test_shards` and `test_files_per_process` existed.
+# The default job must stay this one, but for the two differences `internal/testsuites/darttestshards`
+# names: `&& inputs.test_shards <= 1` in its `if:`, and `test_files_per_process` handed to the action.
+# A deliberate change to the default job updates this file in the same change.
+jobs:
+  tests-test_all:
+    name: 'tests > test:all'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.test_timeout_minutes }}
+    steps:
+      - id: 'tests'
+        uses: 'rios0rios0/pipelines/github/dart/stages/30-tests/all@main'
+        with:
+          flutter_version: ${{ inputs.flutter_version }}
+          dart_sdk_version: ${{ inputs.dart_sdk_version }}
+          toolchain: ${{ inputs.toolchain }}
+          test_args: ${{ inputs.test_args }}
+          coverage_minimum: ${{ inputs.coverage_minimum }}
+          coverage_exclude: ${{ inputs.coverage_exclude }}
+          coverage_diff_base: ${{ github.event.pull_request.base.sha }}
+
+      - name: 'Test Results'
+        if: "always() && hashFiles('build/reports/test-results.json') != ''"
+        continue-on-error: true
+        uses: 'dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525' # v3.3.1
+        with:
+          name: 'Test Results'
+          path: 'build/reports/test-results.json'
+          reporter: "${{ steps.tests.outputs.toolchain == 'flutter' && 'flutter-json' || 'dart-json' }}"
+
+      - name: 'Coverage Summary'
+        if: "always() && hashFiles('build/reports/coverage.md') != ''"
+        run: cat build/reports/coverage.md >> "$GITHUB_STEP_SUMMARY"
+        shell: 'bash'
+
+      - name: 'Coverage Report'
+        if: "always() && github.event_name == 'pull_request' && hashFiles('build/reports/coverage.md') != ''"
+        continue-on-error: true
+        uses: 'marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe' # v4.0.2
+        with:
+          header: 'coverage'
+          path: 'build/reports/coverage.md'
+    needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"

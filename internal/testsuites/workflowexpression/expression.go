@@ -1,4 +1,6 @@
-package main
+// Package workflowexpression evaluates the `if:` conditions of this repository's GitHub Actions
+// workflows, for the suites that hold a job to running, or to being skipped, at the moments that matter.
+package workflowexpression
 
 import (
 	"errors"
@@ -9,8 +11,8 @@ import (
 	"strings"
 )
 
-// A strict evaluator for the part of the GitHub Actions expression language the `if:` conditions of
-// the sharded tests stage are written in: string, number, boolean and null literals, dotted context
+// It is a strict evaluator for the part of the GitHub Actions expression language those conditions are
+// written in: string, number, boolean and null literals, dotted context
 // properties (a segment may hold `-`, as a job id does), `!`, `<`, `<=`, `>`, `>=`, `==`, `!=`, `&&`,
 // `||`, parentheses, the four status functions, and `startsWith`, `endsWith`, `contains` and
 // `hashFiles`. It follows GitHub's rules for them: strings compare ignoring case, values of two
@@ -31,25 +33,25 @@ const (
 	stringKind
 )
 
-// value is the value of an expression.
-type value struct {
+// Value is the value of an expression.
+type Value struct {
 	kind    kind
 	boolean bool
 	number  float64
 	text    string
 }
 
-func booleanValue(boolean bool) value { return value{kind: boolKind, boolean: boolean} }
+func Boolean(boolean bool) Value { return Value{kind: boolKind, boolean: boolean} }
 
-func numberValue(number float64) value { return value{kind: numberKind, number: number} }
+func Number(number float64) Value { return Value{kind: numberKind, number: number} }
 
-func textValue(text string) value { return value{kind: stringKind, text: text} }
+func Text(text string) Value { return Value{kind: stringKind, text: text} }
 
 // jsonNumber is the JSON number grammar, which is the text GitHub reads as a number.
 var jsonNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$`)
 
 // truthy is GitHub's truth value: null, false, 0, NaN and the empty string are false.
-func (v value) truthy() bool {
+func (v Value) truthy() bool {
 	switch v.kind {
 	case nullKind:
 		return false
@@ -66,7 +68,7 @@ func (v value) truthy() bool {
 // toNumber is GitHub's conversion to a number for a comparison across types: null and false are 0,
 // true is 1, the empty string is 0, a string spelling a JSON number is that number, and any other
 // string is NaN.
-func (v value) toNumber() float64 {
+func (v Value) toNumber() float64 {
 	switch v.kind {
 	case nullKind:
 		return 0
@@ -94,7 +96,7 @@ func (v value) toNumber() float64 {
 }
 
 // cast is GitHub's conversion to a string, which the string functions apply to their arguments.
-func (v value) cast() string {
+func (v Value) cast() string {
 	switch v.kind {
 	case nullKind:
 		return ""
@@ -110,7 +112,7 @@ func (v value) cast() string {
 
 // equal is GitHub's `==`: values of one type compare directly, strings ignoring case, and values of
 // two types compare as numbers, NaN equalling nothing.
-func equal(left, right value) bool {
+func equal(left, right Value) bool {
 	if left.kind == right.kind {
 		switch left.kind {
 		case nullKind:
@@ -128,7 +130,7 @@ func equal(left, right value) bool {
 
 // order is GitHub's ordering for `<` and its siblings: two strings compare ignoring case, anything
 // else as numbers. It reports false when NaN leaves the two unordered.
-func order(left, right value) (int, bool) {
+func order(left, right Value) (int, bool) {
 	if left.kind == stringKind && right.kind == stringKind {
 		return strings.Compare(strings.ToUpper(left.text), strings.ToUpper(right.text)), true
 	}
@@ -145,54 +147,54 @@ func order(left, right value) (int, bool) {
 	return 0, true
 }
 
-// scenario is what a condition reads: the context properties it is evaluated with, and the outcome
+// Scenario is what a condition reads: the context properties it is evaluated with, and the outcome
 // of what ran before it, as the status functions report it.
-type scenario struct {
-	properties map[string]value
-	failed     bool // a job this one needs, or a step before this one, failed
-	cancelled  bool // the run was cancelled
-	files      bool // `hashFiles()` finds what it is asked about
+type Scenario struct {
+	Properties map[string]Value
+	Failed     bool // a job this one needs, or a step before this one, failed
+	Cancelled  bool // the run was cancelled
+	Files      bool // `hashFiles()` finds what it is asked about
 }
 
 // property is a context property the scenario models. Every `env.` path resolves to a path, since
 // the conditions here only hand those to `hashFiles()`.
-func (s *scenario) property(path string) (value, error) {
-	if found, ok := s.properties[path]; ok {
+func (s *Scenario) property(path string) (Value, error) {
+	if found, ok := s.Properties[path]; ok {
 		return found, nil
 	}
 	if strings.HasPrefix(path, "env.") {
-		return textValue(path), nil
+		return Text(path), nil
 	}
-	return value{}, fmt.Errorf("reads `%s`, which no scenario of this suite models", path)
+	return Value{}, fmt.Errorf("reads `%s`, which no scenario of this suite models", path)
 }
 
 // node is a parsed expression.
 type node interface {
-	evaluate(context *scenario) (value, error)
+	evaluate(context *Scenario) (Value, error)
 	// status reports whether the expression calls a status function anywhere.
 	status() bool
 }
 
-type literalNode struct{ value value }
+type literalNode struct{ value Value }
 
-func (n literalNode) evaluate(*scenario) (value, error) { return n.value, nil }
+func (n literalNode) evaluate(*Scenario) (Value, error) { return n.value, nil }
 
 func (literalNode) status() bool { return false }
 
 type propertyNode struct{ path string }
 
-func (n propertyNode) evaluate(context *scenario) (value, error) { return context.property(n.path) }
+func (n propertyNode) evaluate(context *Scenario) (Value, error) { return context.property(n.path) }
 
 func (propertyNode) status() bool { return false }
 
 type notNode struct{ operand node }
 
-func (n notNode) evaluate(context *scenario) (value, error) {
+func (n notNode) evaluate(context *Scenario) (Value, error) {
 	operand, err := n.operand.evaluate(context)
 	if err != nil {
-		return value{}, err
+		return Value{}, err
 	}
-	return booleanValue(!operand.truthy()), nil
+	return Boolean(!operand.truthy()), nil
 }
 
 func (n notNode) status() bool { return n.operand.status() }
@@ -204,10 +206,10 @@ type logicalNode struct {
 	left, right node
 }
 
-func (n logicalNode) evaluate(context *scenario) (value, error) {
+func (n logicalNode) evaluate(context *Scenario) (Value, error) {
 	left, err := n.left.evaluate(context)
 	if err != nil {
-		return value{}, err
+		return Value{}, err
 	}
 	if left.truthy() != n.and {
 		return left, nil
@@ -223,24 +225,24 @@ type comparisonNode struct {
 	left, right node
 }
 
-func (n comparisonNode) evaluate(context *scenario) (value, error) {
+func (n comparisonNode) evaluate(context *Scenario) (Value, error) {
 	left, err := n.left.evaluate(context)
 	if err != nil {
-		return value{}, err
+		return Value{}, err
 	}
 	right, err := n.right.evaluate(context)
 	if err != nil {
-		return value{}, err
+		return Value{}, err
 	}
 	switch n.operator {
 	case "==":
-		return booleanValue(equal(left, right)), nil
+		return Boolean(equal(left, right)), nil
 	case "!=":
-		return booleanValue(!equal(left, right)), nil
+		return Boolean(!equal(left, right)), nil
 	}
 	sign, ordered := order(left, right)
 	verdicts := map[string]bool{"<": sign < 0, "<=": sign <= 0, ">": sign > 0, ">=": sign >= 0}
-	return booleanValue(ordered && verdicts[n.operator]), nil
+	return Boolean(ordered && verdicts[n.operator]), nil
 }
 
 func (n comparisonNode) status() bool { return n.left.status() || n.right.status() }
@@ -252,12 +254,12 @@ type callNode struct {
 }
 
 // statusFunctions are the functions that decide whether a condition gets the implicit `success()`.
-func statusFunctions() map[string]func(*scenario) bool {
-	return map[string]func(*scenario) bool{
-		"success":   func(s *scenario) bool { return !s.failed && !s.cancelled },
-		"failure":   func(s *scenario) bool { return s.failed },
-		"cancelled": func(s *scenario) bool { return s.cancelled },
-		"always":    func(*scenario) bool { return true },
+func statusFunctions() map[string]func(*Scenario) bool {
+	return map[string]func(*Scenario) bool{
+		"success":   func(s *Scenario) bool { return !s.Failed && !s.Cancelled },
+		"failure":   func(s *Scenario) bool { return s.Failed },
+		"cancelled": func(s *Scenario) bool { return s.Cancelled },
+		"always":    func(*Scenario) bool { return true },
 	}
 }
 
@@ -273,35 +275,35 @@ func stringFunctions() map[string]func(text, search string) bool {
 	}
 }
 
-func (n callNode) evaluate(context *scenario) (value, error) {
+func (n callNode) evaluate(context *Scenario) (Value, error) {
 	name := strings.ToLower(n.name)
-	arguments := make([]value, 0, len(n.arguments))
+	arguments := make([]Value, 0, len(n.arguments))
 	for _, argument := range n.arguments {
 		evaluated, err := argument.evaluate(context)
 		if err != nil {
-			return value{}, err
+			return Value{}, err
 		}
 		arguments = append(arguments, evaluated)
 	}
 	if outcome, found := statusFunctions()[name]; found {
 		if len(arguments) != 0 {
-			return value{}, fmt.Errorf("%s() takes no argument", n.name)
+			return Value{}, fmt.Errorf("%s() takes no argument", n.name)
 		}
-		return booleanValue(outcome(context)), nil
+		return Boolean(outcome(context)), nil
 	}
 	if compare, found := stringFunctions()[name]; found {
 		if len(arguments) != stringFunctionArity {
-			return value{}, fmt.Errorf("%s() takes two arguments", n.name)
+			return Value{}, fmt.Errorf("%s() takes two arguments", n.name)
 		}
-		return booleanValue(compare(strings.ToUpper(arguments[0].cast()), strings.ToUpper(arguments[1].cast()))), nil
+		return Boolean(compare(strings.ToUpper(arguments[0].cast()), strings.ToUpper(arguments[1].cast()))), nil
 	}
 	if name == "hashfiles" && len(arguments) > 0 {
-		if context.files {
-			return textValue("0123456789abcdef"), nil
+		if context.Files {
+			return Text("0123456789abcdef"), nil
 		}
-		return textValue(""), nil
+		return Text(""), nil
 	}
-	return value{}, fmt.Errorf("calls %s(), which this evaluator does not model", n.name)
+	return Value{}, fmt.Errorf("calls %s(), which this evaluator does not model", n.name)
 }
 
 func (n callNode) status() bool {
@@ -319,14 +321,14 @@ func (n callNode) status() bool {
 // wrappedCondition is a condition written inside `${{ }}`, which a job or step `if:` may be.
 var wrappedCondition = regexp.MustCompile(`(?s)^\$\{\{(.*)\}\}$`)
 
-// holds reports whether a condition lets its job or step run in the scenario: an empty one is
+// Holds reports whether a condition lets its job or step run in the scenario: an empty one is
 // `success()`, and one that calls no status function is `success() && (...)`, as GitHub reads it.
-func holds(condition string, context *scenario) (bool, error) {
+func Holds(condition string, context *Scenario) (bool, error) {
 	condition = strings.TrimSpace(condition)
 	if wrapped := wrappedCondition.FindStringSubmatch(condition); wrapped != nil {
 		condition = strings.TrimSpace(wrapped[1])
 	}
-	success := !context.failed && !context.cancelled
+	success := !context.Failed && !context.Cancelled
 	if condition == "" {
 		return success, nil
 	}
@@ -416,7 +418,7 @@ func nextToken(rest string) (token, int, error) {
 	if found := nameText.FindString(rest); found != "" {
 		return token{kind: nameToken, text: found}, len(found), nil
 	}
-	return token{}, 0, fmt.Errorf("holds %q, which this evaluator does not model", rest)
+	return token{}, 0, fmt.Errorf("Holds %q, which this evaluator does not model", rest)
 }
 
 // stringLiteral reads a single-quoted string, in which a quote of its own is written twice.
@@ -537,10 +539,10 @@ func (p *parser) primary() (node, error) {
 	p.at++
 	switch current.kind {
 	case stringToken:
-		return literalNode{value: textValue(current.text)}, nil
+		return literalNode{value: Text(current.text)}, nil
 	case numberToken:
 		number, err := strconv.ParseFloat(current.text, 64)
-		return literalNode{value: numberValue(number)}, err
+		return literalNode{value: Number(number)}, err
 	case nameToken:
 		return p.named(current.text)
 	case openToken:
@@ -560,7 +562,7 @@ func (p *parser) primary() (node, error) {
 
 // named is a keyword literal, a function call or a context property.
 func (p *parser) named(name string) (node, error) {
-	keywords := map[string]value{"true": booleanValue(true), "false": booleanValue(false), "null": {}}
+	keywords := map[string]Value{"true": Boolean(true), "false": Boolean(false), "null": {}}
 	if literal, found := keywords[name]; found {
 		return literalNode{value: literal}, nil
 	}

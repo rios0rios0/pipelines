@@ -680,6 +680,96 @@ Azure DevOps sharding would take a change to the tests stage template, made when
 needs one. `make test ONLY=yarn-test-shards` holds all of it, the default job included: it must stay
 the job `.github/tests/fixtures/yarn-test-all.yaml` holds, but for that one condition.
 
+#### Running a Large Flutter Suite Faster
+
+`flutter test` starts one tester process per test file. In a large suite, loading the application into
+each of them and reading its coverage back costs about as much as the tests. Two inputs of `dart.yaml`,
+and of every workflow composed on it, take that down; each is opt-in, and they work together:
+
+```yaml
+jobs:
+  default:
+    uses: 'rios0rios0/pipelines/.github/workflows/flutter-artifacts.yaml@main'
+    with:
+      test_files_per_process: 8 # up to 8 test files in one process
+      test_shards: 4            # the suite split across 4 jobs
+      test_timeout_minutes: 60  # each shard's own limit
+```
+
+Both are 1 by default, which runs the suite in one job with one process per file, exactly as before
+they existed. They need `jq` on the runner, are for Flutter projects only (`dart test` already runs
+every file in one process, and a pure Dart project that sets one is refused) and read the `test`
+directory.
+
+**Several files in one process (`test_files_per_process`, from 1 to 64).** The verdict stays the one a
+process per file gives:
+
+- A file that fails beside others is run again, alone, at the end of the job, and that result counts.
+  When it passes there the job passes, with a warning naming the file and those it shared the process
+  with: one of them leaves state behind (a timer, an `HttpOverrides.global`, a static field). Fix it
+  where it leaks. The files of a process that could not be loaded run again the same way.
+- With more than 20 such files nothing is run again, and the job fails.
+- A process that died, or did not run every test it held, fails the job, and nothing is run again:
+  a second run must not hide a crash.
+- Every report names the test file and the test, as before.
+
+Sharing can hide one thing: a file that relies on something it does not set up (a locale, a mock
+handler) and that a file before it did is green beside it, though it would fail alone. Only a failure
+has a second run, so nothing reports it.
+
+Who shares a process depends on the paths and on each file's own text, not on how long a file takes or
+on how many files there are, so a new test file moves a few files next to it and leaves the rest of the
+suite as it was. A file runs alone when sharing would change what it means: its library carries an
+annotation (`@Tags`, `@Timeout`, `@TestOn`, `@Skip`, `@Retry`, `@OnPlatform`), it uses
+`matchesGoldenFile`, it loads a font (`FontLoader`, `loadFontFromList`), which Flutter cannot unload
+again, its `main` is not a plain `void main() {`, or it holds 60 `testWidgets` or more. An annotation is
+therefore also how to keep a file alone, and one is needed where a helper loads the font: only the
+file's own text is read. Widget tests, plain tests and files that start an `HttpServer` never share with
+each other, because the widget test binding is set up for the whole process and answers every HTTP
+request in it with 400. Files under different `flutter_test_config.dart` files never share either.
+
+**Memory is what limits the number.** Flutter's test messenger never lets go of a platform message that
+nobody answered, and with it of the whole widget tree of that test, so a tester grows with every widget
+test it runs. So a process also stops taking files where one more would bring it above 60
+`testWidgets`, and a long process starts with short ones beside it. On a sample of a large application,
+8 files per process with 2 testers at a time used 40% less processor time and 18% less memory at the
+peak than one process per file with 3. With the same number of testers, sharing needs more memory: a
+runner short of it takes a smaller number, or fewer testers (`--concurrency=2` in `test_args`).
+
+The run writes its entry files to `test/.dart_test_processes/`, where `flutter_test_config.dart` still
+applies. The directory exists only while the tests run: it is removed when they end or are cancelled,
+and before the next run when a kill left it. It is hidden from git, and the analyzer and the formatter
+skip hidden directories. A test that walks `test/` itself and does not skip them will see it.
+
+**The suite in shards (`test_shards`, from 1 to 16).** Above 1, `tests > test:all` is SKIPPED, and:
+
+| Job | What it does |
+|-----|--------------|
+| `tests > test:all (shard <i>/<n>)`, one per shard | runs its part of the test files, balanced by size, and uploads the results as the artifact `dart-shard-<i>` |
+| `tests > test:all (merged)` | waits for every shard, joins their results, and publishes the test results, the coverage comment and the `test-results` artifact as `tests > test:all` does |
+
+`tests > test:all (merged)` is the verdict. It fails when a shard failed, ran out of time or left
+nothing, when a test file was run by no shard or by two, and when the coverage of the whole suite is
+below `coverage_minimum`: the floor and `coverage_exclude` apply there, once. When one shard was
+stopped, or no runner took it, "Re-run failed jobs" is enough: the merge reads the other shards'
+results from the first attempt. They are kept for a day; after that, re-run every job.
+
+**A consumer that opts in renames its checks in the same change**: `tests > test:all (merged)` instead
+of `tests > test:all` in the branch's required checks and in `deployment_required_checks`. A required
+check left on `tests > test:all` reads the skipped job, which passes whatever the shards found; `gate`
+needs no change. Every shard checks out, resolves the packages and waits for a runner again, so a short
+suite gains nothing, and as many runners as shards must be free for the full gain.
+
+The covered lines can differ by a few from a run with one process per file, in either direction, and
+only on the declarations of `const` constructors: which of those the compiler reports as run depends
+on which files were compiled before, and two runs of the same command differ in the same way.
+
+On GitLab CI and Azure DevOps the variable `DART_TEST_FILES_PER_PROCESS` does what the input does, and
+so it does for `make test`. The shards are GitHub Actions only, as `yarn.yaml`'s are: a caller of a
+reusable workflow cannot add a job to its tests stage. The runner itself takes `DART_TEST_SHARDS`,
+`DART_TEST_SHARD` (`1` to `n`, or `merged`) and `DART_TEST_SHARDS_RESULT` on any platform, for a
+pipeline that writes those jobs. `make test ONLY=dart-test-shards` holds all of it.
+
 #### CodeQL Fails on Findings, Not on Its Upload (`codeql_upload`)
 
 The `sast:codeql` job fails on every finding the repository's `.codeql-false-positives` does not
@@ -1227,7 +1317,8 @@ on building the real release artifact; this is a check.
 **A bounded test run.** `tests > test:all` is cancelled, and fails, after `test_timeout_minutes`
 (60 by default), because `flutter test --machine` prints nothing until it ends and a stuck suite
 would otherwise hold its runner for GitHub's six hours. Every workflow composed on `dart.yaml`
-forwards the input, so a consumer with a larger suite widens it there.
+forwards the input, so a consumer with a larger suite widens it there. A suite that is slow rather than
+stuck can be made quicker instead: see "Running a Large Flutter Suite Faster".
 
 **A credential for `test_build_command`.** A check that has to read something the job's
 `GITHUB_TOKEN` cannot reach, such as another private repository, takes the optional secret

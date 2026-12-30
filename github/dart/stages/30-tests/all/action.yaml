@@ -44,6 +44,25 @@ inputs:
     required: false
     default: ''
     description: 'Extra arguments appended to `dart test` / `flutter test`.'
+  test_files_per_process:
+    required: false
+    default: '1'
+    description: 'Up to how many test files of a Flutter project one tester process runs, from 1 to 64.'
+  test_shards:
+    required: false
+    default: '1'
+    description: 'How many jobs run the suite of a Flutter project, from 1 to 16.'
+  test_shard:
+    required: false
+    default: ''
+    description: >-
+      Which part of the suite this job runs, from 1 to `test_shards`, leaving its results in
+      `build/reports/shards/<i>/`; or `merged`, for the job that downloads what every
+      `dart-shard-*` artifact holds, joins it and gives the verdict. Empty runs the whole suite.
+  test_shards_result:
+    required: false
+    default: ''
+    description: 'With `test_shard: merged`, the `result` GitHub gave the job that ran the shards.'
 
 outputs:
   toolchain:
@@ -96,6 +115,16 @@ runs:
         key: "dart-${{ runner.os }}-${{ inputs.flutter_version }}-${{ inputs.dart_sdk_version }}-${{ hashFiles('**/pubspec.lock') }}"
         restore-keys: "dart-${{ runner.os }}-${{ inputs.flutter_version }}-${{ inputs.dart_sdk_version }}-"
 
+    # After the checkout, which would clean it away. Each artifact holds one directory named by its
+    # shard, so all of them unpack side by side.
+    - name: 'Download the results of the shards'
+      if: "inputs.test_shard == 'merged'"
+      uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333' # v8.0.2
+      with:
+        pattern: 'dart-shard-*'
+        merge-multiple: true
+        path: 'build/reports/shards/'
+
     # Published as the action's `toolchain` output for the reusable workflow's `Test Results`
     # step, which has to hand `dorny/test-reporter` the parser matching the toolchain: only under
     # `flutter-json` does it read a Flutter failure's real message out of the `print` events and
@@ -123,6 +152,10 @@ runs:
         DART_COVERAGE_DIFF_BASE: "${{ inputs.coverage_diff_base }}"
         DART_REQUIRE_TESTS: "${{ inputs.require_tests }}"
         DART_TEST_ARGS: "${{ inputs.test_args }}"
+        DART_TEST_FILES_PER_PROCESS: "${{ inputs.test_files_per_process }}"
+        DART_TEST_SHARDS: "${{ inputs.test_shards }}"
+        DART_TEST_SHARD: "${{ inputs.test_shard }}"
+        DART_TEST_SHARDS_RESULT: "${{ inputs.test_shards_result }}"
 
     - name: 'Upload Report'
       uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
@@ -134,7 +167,8 @@ runs:
         # Never past the repository's own retention: a longer request is cut to it anyway, with a
         # warning on every run (`.github/tests/test-report-uploads.sh`).
         retention-days: "${{ github.retention_days < 10 && github.retention_days || 10 }}"
-      if: always()
+      # A shard's reports are the merge's to write; its own upload is the workflow's.
+      if: always() && (inputs.test_shard == '' || inputs.test_shard == 'merged')
       # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job:
       # the report is evidence, and the step above already decided pass or fail.
       continue-on-error: true

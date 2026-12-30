@@ -43,6 +43,19 @@ fi
 
 . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh"
 
+# Opt-in: several test files per process, and the suite split across jobs
+# (split.sh). With neither asked for, nothing below but the one `flutter test`
+# or `dart test` this runner has always run.
+DART_TEST_FILES_PER_PROCESS="${DART_TEST_FILES_PER_PROCESS:-1}"
+DART_TEST_SHARDS="${DART_TEST_SHARDS:-1}"
+DART_TEST_SHARD="${DART_TEST_SHARD:-}"
+DART_TEST_SPLIT=''
+if [ "$DART_TEST_FILES_PER_PROCESS/$DART_TEST_SHARDS/$DART_TEST_SHARD" != '1/1/' ]; then
+  DART_TEST_SPLIT='true'
+  . "$SCRIPTS_DIR/global/scripts/languages/dart/test/split.sh"
+  dart_split_validate || exit 1
+fi
+
 dart_prepare_reports "dart-test"
 REPORT_ROOT="$(dart_report_root)"
 mkdir -p "$REPORT_ROOT"
@@ -55,6 +68,11 @@ LCOV_FILE="coverage/lcov.info"
 EVENTS_FILE="$DART_TOOL_REPORT_PATH/test-events.json"
 
 dart_ensure_sdk
+
+if [ -n "$DART_TEST_SPLIT" ] && [ "$DART_TOOLCHAIN" != 'flutter' ]; then
+  dart_split_error "test_shards and test_files_per_process are for Flutter projects: \`dart test\` already runs every file in one process"
+  exit 1
+fi
 
 TEST_DIR="${DART_TEST_DIR:-test}"
 
@@ -75,8 +93,13 @@ if [ ! -d "$TEST_DIR" ]; then
   exit 0
 fi
 
-dart_pub_get
-dart_global_activate junitreport tojunit
+if [ "$DART_TEST_SHARD" != 'merged' ]; then
+  dart_pub_get
+fi
+# A shard hands its events over; the reports are written where they are joined.
+case "$DART_TEST_SHARD" in
+  '' | merged) dart_global_activate junitreport tojunit ;;
+esac
 
 echo ""
 echo "=========================================="
@@ -84,7 +107,15 @@ echo "RUNNING TESTS ($DART_TOOLCHAIN)"
 echo "=========================================="
 
 TEST_EXIT=0
-if [ "$DART_TOOLCHAIN" = "flutter" ]; then
+if [ "$DART_TEST_SHARD" = 'merged' ]; then
+  dart_is_dry_run || dart_split_merge "$EVENTS_FILE" "$REPORT_ROOT" || TEST_EXIT=$?
+elif [ -n "$DART_TEST_SPLIT" ]; then
+  dart_split_tests "$EVENTS_FILE" || TEST_EXIT=$?
+  if [ -n "$DART_TEST_SHARD" ] && ! dart_is_dry_run; then
+    dart_split_hand_off "$TEST_EXIT" "$REPORT_ROOT" || TEST_EXIT=1
+    exit "$TEST_EXIT"
+  fi
+elif [ "$DART_TOOLCHAIN" = "flutter" ]; then
   # `--machine` and `--coverage` compose: the JSON event stream goes to stdout
   # while the tracefile is written to `coverage/lcov.info`.
   # shellcheck disable=SC2086

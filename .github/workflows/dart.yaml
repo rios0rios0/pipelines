@@ -63,11 +63,32 @@ on:
         type: 'number'
         default: 60
         description: |
-          Minutes `tests > test:all` may run before GitHub cancels it, which fails the job. A suite
+          Minutes `tests > test:all` may run before GitHub cancels it, which fails the job. With
+          `test_shards`, each shard has that limit to itself. A suite
           that stops progressing otherwise holds its runner until the platform's six-hour cap, and
           `flutter test --machine` prints nothing until it ends, so a stuck run looks like a slow
           one. 60 leaves headroom over the slowest healthy runs (10 to 30 minutes on a self-hosted
           runner under load); a consumer with a larger suite widens it here.
+      test_files_per_process:
+        required: false
+        type: 'number'
+        default: 1
+        description: |
+          Up to how many test files one tester process runs, from 1 to 64, for a Flutter project.
+          `flutter test` starts a process per file, and in a large suite starting them and reading
+          their coverage costs about as much as the tests. 1 leaves that as it is; 8 is a good first
+          value. A file that fails beside others is run again alone, and that result counts. See
+          README.md, "Running a Large Flutter Suite Faster".
+      test_shards:
+        required: false
+        type: 'number'
+        default: 1
+        description: |
+          How many jobs run the suite of a Flutter project, from 1 to 16. 1 runs it in one,
+          `tests > test:all`. Above 1 that job is skipped, `tests > test:all (shard <i>/<n>)` runs one
+          part of the test files each, and `tests > test:all (merged)` joins them and is the verdict:
+          name it instead of `tests > test:all` in the required checks and in
+          `deployment_required_checks`. See README.md, "Running a Large Flutter Suite Faster".
       coverage_minimum:
         required: false
         type: 'string'
@@ -252,6 +273,7 @@ jobs:
           dart_sdk_version: ${{ inputs.dart_sdk_version }}
           toolchain: ${{ inputs.toolchain }}
           test_args: ${{ inputs.test_args }}
+          test_files_per_process: ${{ inputs.test_files_per_process }}
           coverage_minimum: ${{ inputs.coverage_minimum }}
           coverage_exclude: ${{ inputs.coverage_exclude }}
           # The commit the change is measured against, so the summary can name the coverage of
@@ -334,7 +356,107 @@ jobs:
           header: 'coverage'
           path: 'build/reports/coverage.md'
     needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
-    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/') && inputs.test_shards <= 1"
+
+  # The same suite, one part of the test files per runner, and only when a consumer asks for it with
+  # `test_shards`: `tests > test:all` above is skipped then. Every shard plans the split from its own
+  # checkout (`global/scripts/languages/dart/test/plan.sh`), so nothing has to run before them.
+  # `fail-fast` is off because each shard's failures are its own: one of them must not hide another's.
+  #
+  # The matrix indexes a table, entry n being 1..n, because GitHub's expressions have no range. Its end,
+  # DART_SPLIT_MAX in `split.sh` and the documented range move together.
+  tests-test_all_shards:
+    name: 'tests > test:all (shard ${{ matrix.shard }}/${{ inputs.test_shards }})'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.test_timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: >-
+          ${{ fromJSON('[[],[1],[1,2],[1,2,3],[1,2,3,4],[1,2,3,4,5],[1,2,3,4,5,6],[1,2,3,4,5,6,7],
+          [1,2,3,4,5,6,7,8],[1,2,3,4,5,6,7,8,9],[1,2,3,4,5,6,7,8,9,10],[1,2,3,4,5,6,7,8,9,10,11],
+          [1,2,3,4,5,6,7,8,9,10,11,12],[1,2,3,4,5,6,7,8,9,10,11,12,13],
+          [1,2,3,4,5,6,7,8,9,10,11,12,13,14],[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15],
+          [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]]')[inputs.test_shards] }}
+    steps:
+      - id: 'tests'
+        uses: 'rios0rios0/pipelines/github/dart/stages/30-tests/all@main'
+        with:
+          flutter_version: ${{ inputs.flutter_version }}
+          dart_sdk_version: ${{ inputs.dart_sdk_version }}
+          toolchain: ${{ inputs.toolchain }}
+          test_args: ${{ inputs.test_args }}
+          test_files_per_process: ${{ inputs.test_files_per_process }}
+          test_shards: ${{ inputs.test_shards }}
+          test_shard: ${{ matrix.shard }}
+
+      # The hand-off, not a report, so a refused upload FAILS the shard: `tests > test:all (merged)`
+      # cannot judge the suite without it (`.github/tests/test-report-uploads.sh` lists this job's
+      # upload as a deliverable). After a failed shard too, so the merged report shows its failures.
+      # Kept a day: the merge reads it in the same run. Not named `coverage-shard-` like Yarn's: an
+      # artifact belongs to the whole run, and one run can hold both suites.
+      - name: 'Upload the results of the shard'
+        if: '!cancelled()'
+        uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+        with:
+          name: "dart-shard-${{ matrix.shard }}"
+          path: 'build/reports/shards/'
+          if-no-files-found: 'error'
+          overwrite: 'true'
+          retention-days: "${{ github.retention_days < 1 && github.retention_days || 1 }}"
+    needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/') && inputs.test_shards > 1"
+
+  # The verdict of a sharded run. It runs after a shard that FAILED, or that GitHub cancelled at its
+  # time limit, and the second clause of its `if:` is that: `!failure()` alone would skip this job, and a
+  # skipped job passes a required check, so a pull request whose tests failed would merge. It runs to
+  # fail, in the runner's merge, which also refuses a test file that no shard ran or two did. A failure
+  # further up (a security job) still skips it, as it skips `tests > test:all`: the shards are skipped
+  # then. The floor and the exclusions of the coverage apply here, once, over the whole suite.
+  tests-test_all_merged:
+    name: 'tests > test:all (merged)'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: ${{ inputs.test_timeout_minutes }}
+    steps:
+      - id: 'tests'
+        uses: 'rios0rios0/pipelines/github/dart/stages/30-tests/all@main'
+        with:
+          flutter_version: ${{ inputs.flutter_version }}
+          dart_sdk_version: ${{ inputs.dart_sdk_version }}
+          toolchain: ${{ inputs.toolchain }}
+          test_args: ${{ inputs.test_args }}
+          test_files_per_process: ${{ inputs.test_files_per_process }}
+          test_shards: ${{ inputs.test_shards }}
+          test_shard: 'merged'
+          test_shards_result: ${{ needs.tests-test_all_shards.result }}
+          coverage_minimum: ${{ inputs.coverage_minimum }}
+          coverage_exclude: ${{ inputs.coverage_exclude }}
+          coverage_diff_base: ${{ github.event.pull_request.base.sha }}
+
+      # The three reports `tests > test:all` publishes, step for step: see the reasons there.
+      - name: 'Test Results'
+        if: "always() && hashFiles('build/reports/test-results.json') != ''"
+        continue-on-error: true
+        uses: 'dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525' # v3.3.1
+        with:
+          name: 'Test Results'
+          path: 'build/reports/test-results.json'
+          reporter: "${{ steps.tests.outputs.toolchain == 'flutter' && 'flutter-json' || 'dart-json' }}"
+
+      - name: 'Coverage Summary'
+        if: "always() && hashFiles('build/reports/coverage.md') != ''"
+        run: cat build/reports/coverage.md >> "$GITHUB_STEP_SUMMARY"
+        shell: 'bash'
+
+      - name: 'Coverage Report'
+        if: "always() && github.event_name == 'pull_request' && hashFiles('build/reports/coverage.md') != ''"
+        continue-on-error: true
+        uses: 'marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe' # v4.0.2
+        with:
+          header: 'coverage'
+          path: 'build/reports/coverage.md'
+    needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all_shards' ]
+    if: "!cancelled() && (!failure() || needs.tests-test_all_shards.result == 'failure' || needs.tests-test_all_shards.result == 'cancelled') && !startsWith(github.ref, 'refs/tags/') && inputs.test_shards > 1"
 
   # A SIBLING of `test:all`, not a successor: identical `needs:` and identical `if:`, so the two
   # run in parallel and a pull request gets both verdicts at once.
@@ -430,7 +552,7 @@ jobs:
     name: 'gate'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all', 'tests-test_build', 'tests-test_pyramid' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -481,8 +603,8 @@ jobs:
 #
 # permissions:
 #   contents: 'read'
-#   checks: 'write' # tests-test_all (test results annotations)
-#   pull-requests: 'write' # tests-test_all (coverage report comment)
+#   checks: 'write' # tests-test_all, tests-test_all_merged (test results annotations)
+#   pull-requests: 'write' # tests-test_all, tests-test_all_merged (coverage report comment)
 #
 # There is no `security-events: write` requirement here, unlike the other
 # language workflows: that permission exists for CodeQL, which does not support

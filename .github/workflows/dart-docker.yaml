@@ -62,6 +62,16 @@ on:
         type: 'number'
         default: 60
         description: 'Forwarded to `dart.yaml`: minutes `tests > test:all` may run before it is cancelled and fails.'
+      test_files_per_process:
+        required: false
+        type: 'number'
+        default: 1
+        description: 'Forwarded to `dart.yaml`: up to how many test files of a Flutter project one tester process runs, from 1 to 64.'
+      test_shards:
+        required: false
+        type: 'number'
+        default: 1
+        description: 'Forwarded to `dart.yaml`: how many jobs run the suite of a Flutter project, from 1 to 16. Above 1 the check to require is `tests > test:all (merged)`.'
     secrets:
       test_build_token:
         required: false
@@ -83,6 +93,8 @@ jobs:
       test_build_command: ${{ inputs.test_build_command }}
       test_build_node_version: ${{ inputs.test_build_node_version }}
       test_timeout_minutes: ${{ inputs.test_timeout_minutes }}
+      test_files_per_process: ${{ inputs.test_files_per_process }}
+      test_shards: ${{ inputs.test_shards }}
 
   # fourth stage
   delivery-release:

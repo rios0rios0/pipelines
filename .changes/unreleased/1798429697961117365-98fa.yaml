@@ -1,3 +1,0 @@
-kind: 'Fixed'
-body: 'fixed "command not found" for `terra` and `tflint` in `terra.yaml` on GitHub Actions when `runs_on` names a self-hosted runner whose PATH lacks `~/.local/bin`, where the installers put them: each job that installs one puts the directory on PATH first'
-time: '2026-12-28T03:48:17.961050873Z'

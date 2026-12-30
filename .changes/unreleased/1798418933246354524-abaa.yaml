@@ -1,3 +1,0 @@
-kind: 'Added'
-body: 'added the input `runs_on` to `terra.yaml` on GitHub Actions, the JSON list of runner labels that the Go, JavaScript and Dart workflows already take, so that a Terraform repository can run its whole pipeline on self-hosted runners; without it every job stays on `ubuntu-latest`'
-time: '2026-12-28T00:48:53.246208721Z'

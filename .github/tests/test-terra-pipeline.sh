@@ -18,7 +18,8 @@ set -e
 #
 # Sections 3 and 4 hold two parameter chains of the entry point: the
 # coverage hand-off to the Sonar job, and `POOL`, the agent pool its stages run on.
-# Section 5 holds that every job finds the program it installed.
+# Section 5 holds that every job finds the program it installed, and section 6 that no
+# job needs HashiCorp's list of versions to install Terraform (KI-12).
 #
 # Runs OFFLINE with nothing but bash and grep.
 
@@ -302,6 +303,45 @@ assert_true "GitHub: the workflow installs terra or TFLint, so this section has 
 OFF_PATH="$(installs_off_path "$GITHUB_WORKFLOW")"
 assert_true "GitHub: ~/.local/bin is on PATH before each of its $INSTALLS installs" "[ -z \"\$OFF_PATH\" ]"
 show_findings "$OFF_PATH"
+
+echo ""
+echo "--- 6. Every GitHub job installs Terraform through the terra CLI ---"
+
+# `hashicorp/setup-terraform` reads `releases.hashicorp.com/terraform/index.json`, the list of every
+# version, on each run, also on a runner that has Terraform already. On 2026-12-30 only that file
+# answered 502, for hours, while every archive still arrived: each job with the action was red, and
+# each job with `terra install` was green (KI-12).
+SETUP_ACTIONS="$(grep -rnE '^[^#]*uses:[^#]*hashicorp/setup-' "$SCRIPTS_DIR/.github/workflows" "$SCRIPTS_DIR/github" || true)"
+assert_true "GitHub: no workflow or action uses a setup action of HashiCorp" "[ -z \"\$SETUP_ACTIONS\" ]"
+show_findings "$SETUP_ACTIONS"
+
+# validates_without_terra FILE: prints every job of FILE that runs `validate/run.sh`, which needs
+# `terraform` on PATH, before it has run `terra install`.
+validates_without_terra() {
+  local workflow="$1" line job='' installed=0
+  while IFS= read -r line; do
+    line="${line%%#*}"
+    case "$line" in
+      '  '[a-z]*':')
+        job="${line#  }"
+        job="${job%:}"
+        installed=0
+        ;;
+      '          terra install') installed=1 ;;
+      *'/terraform/validate/run.sh'*)
+        [[ "$installed" -eq 1 ]] || echo "$job runs the validate tier before it has installed Terraform"
+        ;;
+      *) ;;
+    esac
+  done < "$workflow"
+}
+
+VALIDATES="$(grep -cE '^[^#]*/terraform/validate/run\.sh' "$GITHUB_WORKFLOW" || true)"
+assert_true "GitHub: the workflow runs the validate tier, so this section has something to check" \
+  "[ '$VALIDATES' -gt 0 ]"
+WITHOUT_TERRA="$(validates_without_terra "$GITHUB_WORKFLOW")"
+assert_true "GitHub: \`terra install\` runs before the validate tier" "[ -z \"\$WITHOUT_TERRA\" ]"
+show_findings "$WITHOUT_TERRA"
 
 echo ""
 echo "=========================================="

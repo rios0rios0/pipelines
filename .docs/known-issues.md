@@ -273,8 +273,9 @@ privately and fix them.
 ## KI-06 — `terra install` stops when GitHub rate-limits its lookup
 
 - **Where:** the `Install terra CLI` steps of `.github/workflows/terra.yaml`, in jobs
-  `code_check-style_terra_format` (`code-check > style:terra-format`) and `tests-test_all`
-  (`tests > test:all`), and the `terra install` of `gitlab/terra/abstracts/terra.yaml` and
+  `code_check-style_terra_format` (`code-check > style:terra-format`), `tests-test_all`
+  (`tests > test:all`) and, since KI-12, `tests-test_validate` (`tests > test:validate`), and the
+  `terra install` of `gitlab/terra/abstracts/terra.yaml` and
   `azure-devops/terra/abstracts/terra.yaml`, which run it through
   `global/scripts/languages/terraform/terra/install-dependencies.sh`.
 - **What happens:**
@@ -487,3 +488,29 @@ privately and fix them.
   passed, a runner with no Terraform can still stop if both fail at once. The Terraform archive
   itself still comes from `releases.hashicorp.com`.
 - **Status:** Fixed: terra 1.20.1 is pinned.
+
+## KI-12 — `test:validate` stops when HashiCorp's list of versions is down
+
+- **Where:** the `Setup Terraform` step of `.github/workflows/terra.yaml`, in job
+  `tests-test_validate` (`tests > test:validate`). GitLab CI and Azure DevOps were never affected:
+  there the job installs Terraform through the terra CLI, like every other one.
+- **What happens:**
+  - The step used `hashicorp/setup-terraform`, which reads
+    `https://releases.hashicorp.com/terraform/index.json`, the list of every version, on each run.
+    It does so for a pinned version too, and on a runner that has Terraform already.
+  - On 2026-12-30, from about 02:30 UTC, that one file answered HTTP 502 at HashiCorp's European
+    servers, while the archives, their checksums and the providers still arrived. HashiCorp's status
+    page reported no incident. Each run of the job stopped after a second with `Request failed with
+    status code 502`, and the jobs beside it, which run `terra install`, were green.
+- **The fix:** the job installs Terraform like the others, with `terra/install.sh` and
+  `terra install`. That keeps the Terraform a runner has, finds the newest version on GitHub when
+  HashiCorp's version service is down (KI-11), and never reads the list. It also installs
+  Terragrunt, which this tier does not need: a few seconds.
+- **How it is proven:** during the outage, the new steps in an empty container whose
+  `releases.hashicorp.com` was a European server that answered 502 for the list, with the version
+  service down as well: Terraform 1.17.3 was installed after 18 seconds, and three root modules
+  were valid after 54 more. `make test ONLY=terra-pipeline` (section 6) holds that no job uses such
+  an action again.
+- **What is left:** the archive of Terraform and HashiCorp's own providers still come from
+  `releases.hashicorp.com`. When the whole host is down, a runner without them cannot validate.
+- **Status:** Fixed.

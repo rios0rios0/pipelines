@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the `tests > test:validate` job of the GitHub Terraform workflow, `terra.yaml`, which was red for its consumers while HashiCorp''s list of Terraform versions answered HTTP 502 on 2026-12-30: it used `hashicorp/setup-terraform`, which reads that list on every run, even on a runner that has Terraform already. The job now runs `terra install`, like the other jobs of the workflow and like GitLab CI and Azure DevOps: it keeps the Terraform a runner has, or finds the newest version on GitHub and downloads that one archive (KI-12). It installs Terragrunt too, which the job does not need. `make test ONLY=terra-pipeline` (section 6) fails when a workflow uses a setup action of HashiCorp again'
+time: '2026-12-30T03:54:20.892292064Z'

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rios0rios0/pipelines/internal/testsuites/filetext"
+	"github.com/rios0rios0/pipelines/internal/testsuites/workflowexpression"
 	"github.com/rios0rios0/pipelines/internal/testsuites/yamldoc"
 )
 
@@ -108,15 +109,19 @@ func gates() []gate {
 // theirs that read it is reported as reading what no scenario models.
 func (c *checker) checkGates(jobs *yamldoc.Node) {
 	for _, moment := range gates() {
-		properties := map[string]value{
-			"inputs.test_shards": numberValue(moment.shards),
-			"github.ref":         textValue(moment.ref),
+		properties := map[string]workflowexpression.Value{
+			"inputs.test_shards": workflowexpression.Number(moment.shards),
+			"github.ref":         workflowexpression.Text(moment.ref),
 		}
 		if moment.result != "" {
-			properties["needs."+shardsJob+".result"] = textValue(moment.result)
+			properties["needs."+shardsJob+".result"] = workflowexpression.Text(moment.result)
 		}
-		context := &scenario{properties: properties, failed: moment.failed, cancelled: moment.cancelled}
-		runs, err := holds(jobs.Get(moment.job).Get("if").StrOr(""), context)
+		context := &workflowexpression.Scenario{
+			Properties: properties,
+			Failed:     moment.failed,
+			Cancelled:  moment.cancelled,
+		}
+		runs, err := workflowexpression.Holds(jobs.Get(moment.job).Get("if").StrOr(""), context)
 		switch {
 		case err != nil:
 			c.emit("gates", fmt.Sprintf("%s: its `if:` %v", moment.job, err))
@@ -290,11 +295,14 @@ func (c *checker) checkMergedRuns(steps []*yamldoc.Node, remove int) {
 // stepRuns reports whether a step of the merged job runs on a sharded run, after a failed step or
 // not.
 func stepRuns(step *yamldoc.Node, failed bool) (bool, error) {
-	return holds(step.Get("if").StrOr(""), &scenario{files: true, failed: failed, properties: map[string]value{
-		"inputs.test_shards":   numberValue(fourShards),
-		"inputs.e2e_typecheck": booleanValue(true),
-		"inputs.build_env":     textValue("API_URL=https://api.invalid"),
-	}})
+	return workflowexpression.Holds(
+		step.Get("if").StrOr(""),
+		&workflowexpression.Scenario{Files: true, Failed: failed, Properties: map[string]workflowexpression.Value{
+			"inputs.test_shards":   workflowexpression.Number(fourShards),
+			"inputs.e2e_typecheck": workflowexpression.Boolean(true),
+			"inputs.build_env":     workflowexpression.Text("API_URL=https://api.invalid"),
+		}},
+	)
 }
 
 // checkHandoff holds what a shard uploads to what the merged job downloads: the same directory, an

@@ -13,8 +13,8 @@
 #      under `always()`, since a failing gated scan would otherwise skip the upload
 #   2. the Go, JavaScript and Python security stages declare it the same way, forward it to every
 #      shared SAST template they include, and derive their dependency audit job's flag from it
-#   3. the Go, Python and JavaScript Docker entry points declare it and forward it to their
-#      security stage
+#   3. the Go, Python and JavaScript Docker entry points, and the JavaScript library one, declare it
+#      and forward it to their security stage
 #
 # A consumer that does not set the parameter therefore renders the same pipeline as before.
 
@@ -23,10 +23,10 @@ SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 AZURE="$SCRIPTS_DIR/azure-devops"
 SHARED_TOOLS=('semgrep' 'gitleaks' 'codeql' 'hadolint')
 # Each entry: the language stage, the job whose flag it derives from the gate ('' for none), and
-# the Docker entry point that includes the stage.
+# the entry points that include the stage.
 LANGUAGES=(
   'golang/stages/20-security/go.yaml||golang/go-docker.yaml'
-  'javascript/stages/20-security/yarn.yaml|sca_yarn_audit|javascript/yarn-docker.yaml'
+  'javascript/stages/20-security/yarn.yaml|sca_yarn_audit|javascript/yarn-docker.yaml javascript/yarn-library.yaml'
   'python/stages/20-security/pdm.yaml|sca_safety|python/pdm-docker.yaml'
 )
 
@@ -134,20 +134,22 @@ done
 
 # ---------------------------------------------------------------------------
 echo ""
-echo "3. Every Docker entry point forwards the gate to its security stage"
+echo "3. Every entry point forwards the gate to its security stage"
 # ---------------------------------------------------------------------------
 for entry in "${LANGUAGES[@]}"; do
-  IFS='|' read -r _ _ docker <<< "$entry"
-  # given
-  file="$AZURE/$docker"
+  IFS='|' read -r _ _ entry_points <<< "$entry"
+  for entry_point in $entry_points; do
+    # given
+    file="$AZURE/$entry_point"
 
-  # when
-  declared="$(declared_gate "$file")"
-  forwarded="$("$YQ" eval '.stages[] | select(.template == "stages/20-security/*") | .parameters.ENABLE_SECURITY_GATE' "$file" 2> /dev/null)"
+    # when
+    declared="$(declared_gate "$file")"
+    forwarded="$("$YQ" eval '.stages[] | select(.template == "stages/20-security/*") | .parameters.ENABLE_SECURITY_GATE' "$file" 2> /dev/null)"
 
-  # then
-  assert_equals "$docker declares ENABLE_SECURITY_GATE, a boolean defaulting to false" 'boolean|false' "$declared"
-  assert_equals "$docker forwards the gate to its security stage" "$FORWARDED" "$forwarded"
+    # then
+    assert_equals "$entry_point declares ENABLE_SECURITY_GATE, a boolean defaulting to false" 'boolean|false' "$declared"
+    assert_equals "$entry_point forwards the gate to its security stage" "$FORWARDED" "$forwarded"
+  done
 done
 
 echo ""

@@ -673,12 +673,21 @@ consumer that reports to SonarQube keeps `test_shards: 1` for now.
 is GitHub Actions only, like `e2e_typecheck` and `build_env`: a caller of a reusable workflow cannot
 add a job to its tests stage or change what `test:all` runs, which is what the input does for it,
 while a GitLab CI consumer can extend the included `test:all` with `parallel:` (`CI_NODE_INDEX`,
-`CI_NODE_TOTAL`) and add the merge job to the stage itself. The GitLab CI and Azure DevOps JavaScript
-test jobs keep a contract of their own besides -- `yarn test:ci` with a Cobertura report, and
-`yarn test:coverage` with JUnit and Cobertura -- which reads none of the files this merge writes; on
-Azure DevOps sharding would take a change to the tests stage template, made when a consumer of it
-needs one. `make test ONLY=yarn-test-shards` holds all of it, the default job included: it must stay
-the job `.github/tests/fixtures/yarn-test-all.yaml` holds, but for that one condition.
+`CI_NODE_TOTAL`) and add the merge job to the stage itself. The GitLab CI JavaScript test job keeps a
+contract of its own besides -- `yarn test:ci` with a Cobertura report -- which reads none of the files
+this merge writes. `make test ONLY=yarn-test-shards` holds all of it, the default job included: it must
+stay the job `.github/tests/fixtures/yarn-test-all.yaml` holds, but for that one condition.
+
+**On Azure DevOps** the tests stage (`azure-devops/javascript/stages/30-tests/yarn.yaml`) and
+`yarn-library.yaml` take the same option as `TEST_SHARDS`, `1` by default, and ask less of the project:
+it defines no script for it. Above 1, that many `test:shard` jobs each run
+`yarn test:coverage --shard=<i>/<n>` with an LCOV report -- arguments of Jest 28 or newer -- and
+`test:all` waits for them, joins their coverage and publishes it under the names it always had, so the
+SonarQube job reads it as before. The join needs neither Node.js nor the project's dependencies
+(`global/scripts/languages/javascript/merge-shards/run.sh`), and fails naming the shard when one left no
+coverage. A project whose Jest configuration sets a `coverageThreshold` keeps `TEST_SHARDS: 1`: each
+shard would be held to it alone, and the merge does not enforce one.
+`make test ONLY=azure-yarn-library` holds it.
 
 #### Running a Large Flutter Suite Faster
 
@@ -1700,6 +1709,7 @@ Azure DevOps templates are located in the `azure-devops/` directory and use temp
 | **Java**        | `kotlin-gradle.yaml`   | Kotlin/Gradle with Docker         |
 | **Python**      | `pdm-docker.yaml`      | Python PDM with Docker            |
 | **JavaScript**  | `yarn-docker.yaml`     | Node.js Yarn with Docker          |
+| **JavaScript**  | `yarn-library.yaml`    | Yarn library to an npm registry   |
 | **.NET**        | `core.yaml`            | .NET Core pipeline                |
 | **Dart**        | `dart/dart-docker.yaml`  | Dart with Docker delivery       |
 | **Dart**        | `dart/dart-library.yaml` | Dart package to pub.dev         |
@@ -1755,6 +1765,51 @@ the interpreter you release is the one your pipeline tested. The delivery stage 
 `.ci/stages/40-delivery/app.Dockerfile`, whose base image decides the Python inside it; the parameter
 does not change that. The `.venv` cache is keyed on the Python as well, so a move to another one
 never restores a virtualenv the old one made.
+
+#### Usage Example (Yarn Library)
+
+With the `trigger`, `pool`, `variables` and `resources` of the Go example above:
+
+```yaml
+stages:
+  - template: 'azure-devops/javascript/yarn-library.yaml@pipelines'
+    parameters:
+      NPM_SCOPE: 'your-scope'  # Optional: a private npm scope, without the `@`
+      TEST_SHARDS: 2           # Optional: the default is 1
+```
+
+The code check, the security scans and the tests run together. A bump that passes all three on `main` is
+tagged, and the build of that tag publishes the package.
+
+The project uses Yarn 2 or newer, names its version in `packageManager`, and defines these scripts:
+
+| Script          | Run by                    | What it does                                                         |
+|-----------------|---------------------------|----------------------------------------------------------------------|
+| `lint`          | `style:eslint`            | lints the sources                                                    |
+| `test:coverage` | `test:all`, `test:shard`  | writes `junit.xml`, `coverage/lcov.info` and `coverage/cobertura-coverage.xml` |
+| `pack:check`    | `test:package`, `publish:prod` | builds the library and checks what publishing it would ship     |
+| `sonar`         | `report:sonarqube`        | runs the SonarQube scanner                                           |
+| `sbom`          | `report:dependency-track` | writes the CycloneDX BOM to `build/reports/bom.json`                 |
+
+`publish:prod` publishes with `yarn npm publish` only when all of this holds, since a published version
+cannot be replaced:
+
+- the tag is a version, `X.Y.Z` with an optional fourth segment, and is the `version` in `package.json`.
+  A tag that is no version is skipped;
+- the tagged commit is on `main`, where the tests ran;
+- `package.json` does not say `"private": true`. A template repository says so, and only the projects
+  made from it publish;
+- with `NPM_SCOPE`, `package.json` names the registry in `publishConfig.registry`. Without it Yarn would
+  send the package to the public one.
+
+`NPM_SCOPE` signs every job in to a scope on an Azure Artifacts feed with the build's own identity,
+which needs read access to the feed, and the right to publish to it on a tag. The project's
+`.yarnrc.yml` keeps the scope's `npmRegistryServer` and `npmAlwaysAuth`; the token never enters the
+checkout. The stage templates take the parameter too.
+
+Every job that runs one of the scripts installs the project first, with `INSTALL_COMMAND`: by default
+`corepack enable` and `yarn install --immutable --mode=skip-build`, which runs no lifecycle script. A
+project whose dependencies need theirs passes the command without `--mode=skip-build`.
 
 #### Usage Example (Dart / Flutter)
 
@@ -1911,7 +1966,7 @@ ARGOCD_MANIFEST_DIRS='bootstrap' $SCRIPTS_DIR/global/scripts/languages/argocd/sc
 
 On Azure DevOps the security stage is **advisory by default**: Semgrep, Gitleaks, CodeQL and Hadolint run with `continueOnError`, and so do the JavaScript `sca:yarn-audit` and the Python `sca:safety` jobs. A failing scan marks the run `partiallySucceeded` and nothing waits for it, for every Azure toolchain at once (see `AGENTS.md`, "Do not make SAST advisory again"). Go's `sca:govulncheck` already blocks.
 
-A consumer that wants findings to fail its runs, and therefore its pull requests, opts in with `ENABLE_SECURITY_GATE`, a boolean defaulting to `false`. The Go, JavaScript and Python security stages (`golang/stages/20-security/go.yaml`, `javascript/stages/20-security/yarn.yaml`, `python/stages/20-security/pdm.yaml`) declare it, and so do their Docker entry points (`go-docker.yaml`, `yarn-docker.yaml`, `pdm-docker.yaml`), which forward it:
+A consumer that wants findings to fail its runs, and therefore its pull requests, opts in with `ENABLE_SECURITY_GATE`, a boolean defaulting to `false`. The Go, JavaScript and Python security stages (`golang/stages/20-security/go.yaml`, `javascript/stages/20-security/yarn.yaml`, `python/stages/20-security/pdm.yaml`) declare it, and so do their entry points (`go-docker.yaml`, `yarn-docker.yaml`, `yarn-library.yaml`, `pdm-docker.yaml`), which forward it:
 
 ```yaml
 stages:
@@ -3801,6 +3856,19 @@ Three mechanisms guard against this:
    A gap BELOW the newest tag is not a lost release but a superseded one: a bump that failed its gate and was replaced by a later version. Re-pushing its tag starts a tag run like any other, and on a deployment workflow that run would deploy the superseded release to production. `deployment > release-guard` refuses it (see A Tag Older Than the Newest Release Is Not Deployed).
 
 3. **Batched runs (Azure DevOps).** A CI trigger with `batch: true` builds every merge that landed while a run was in progress in one run, at the newest commit, so a bump merged among them is not the commit the run builds, and reading that commit's message alone would never tag it. The release job (`azure-devops/global/stages/40-delivery/release.yaml`) therefore also walks the first-parent history below HEAD, newest first, and tags every bump that is newer than the newest version tag and has no tag yet, each on its own commit with its own `CHANGELOG.md` notes, oldest first. The walk ends at the commit the CI run queued before this one built (read from the builds API with the job's own token): what this run carries is what came after it. A bump at or before it had a run of its own, so a bump whose own run failed its gate is still released only by re-pushing its tag, never by whichever later run passes. The first bump that is already released, or older, also ends the walk, so a superseded bump below the newest tag is never tagged, and when the previous run cannot be read or placed below HEAD the job tags nothing below HEAD and says so in a warning. A run whose HEAD is the bump tags it as before, a run with no new bump and a tag that already exists stay no-ops, a tag run releases only its own tag, and a repository with no version tag yet is left as it was. The job checks out the whole history and every tag (`fetchDepth: 0`, `fetchTags: true`) for the walk. Two bumps in one batch give two tags a few seconds apart, oldest first, so a pipeline that deploys on every tag push starts one deploy per tag; `global/scripts/deploy/release-guard/run.sh` is wired into the GitHub workflows only, so such an Azure DevOps pipeline has to keep the older deploy from finishing last itself. `make test ONLY=release-batched-bumps` holds every case.
+
+The Azure DevOps release job tags what is merged to `main`, with the notes `CHANGELOG.md` holds. A fork that keeps both for the upstream project names its own when it includes the job:
+
+```yaml
+jobs:
+  - template: 'azure-devops/global/stages/40-delivery/release.yaml@pipelines'
+    parameters:
+      RELEASE_BRANCH: 'custom'
+      CHANGELOG_PATH: 'CHANGELOG_FORK.md'
+      FETCH_DEPTH: 50  # Optional, see below
+```
+
+The job clones the whole history. A repository too large for that on every merge sets `FETCH_DEPTH` to a number of commits that reaches the one its previous run built: a bump below what was cloned is not seen.
 
 A bump is read from the merged commit's subject, its first line, in one of three formats -- a branch merge (`Merge branch 'chore/bump-X.Y.Z'`), a conventional commit (`chore(bump): bumped version to X.Y.Z`, which Azure DevOps prefixes with `Merged PR N: `) or a pull request merge (`Merge pull request N from chore/bump-X.Y.Z`, the owner before the branch in a GitHub merge commit) -- and on a tag run from the tag ref. On all three platforms the version may carry a fork's fourth segment, `X.Y.Z.N` or `X.Y.Z-N`, and is released whole. A `1.0.0.1` bump used to be tagged `1.0.0` (from every format on GitHub, from the conventional commit on GitLab and Azure DevOps) or, from a branch merge on GitLab and Azure DevOps, not at all. Nothing below the subject is read: an Azure DevOps merge commit carries the pull request's description there, a squash merge the commits it squashed and a GitHub merge commit the pull request's title, and a description line that read like a bump used to release the merge of a pull request that was not one. A bump pull request merged with a GitHub merge commit is therefore found by its `chore/bump-X.Y.Z` branch, not by its title. On GitHub Actions a tag that names no version (`latest`) releases nothing, where the step used to fail. On GitLab CI the release's description is the newest `CHANGELOG.md` section, and empty in a repository without one, whose request used to be invalid JSON. `make test ONLY=release-bump-formats` runs each platform's step on every format and version shape.
 

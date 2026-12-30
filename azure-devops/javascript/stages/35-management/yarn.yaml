@@ -11,6 +11,16 @@ parameters:
   - name: 'DEPENDS_ON'
     type: object
     default: ''
+  # Where `report:sonarqube` puts the tests stage's `coverage-lcov` artifact, relative to the working
+  # directory. Empty, the default, does not download it.
+  - name: 'LCOV_DOWNLOAD_SUBPATH'
+    type: 'string'
+    default: ''
+  # A private npm scope the project installs from (without the `@`); see
+  # `abstracts/npm-scope-auth.yaml`. Empty, the default, signs in to nothing.
+  - name: 'NPM_SCOPE'
+    type: 'string'
+    default: ''
 
 stages:
   - stage: 'management'
@@ -38,11 +48,16 @@ stages:
 
           - template: '../../abstracts/corepack-node.yaml'
 
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
           - template: 'steps/sonarqube.yaml'
             parameters:
               WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
               RUN_BEFORE_MANAGEMENT: ${{ parameters.RUN_BEFORE_MANAGEMENT }}
               RUN_AFTER_MANAGEMENT: ${{ parameters.RUN_AFTER_MANAGEMENT }}
+              LCOV_DOWNLOAD_SUBPATH: '${{ parameters.LCOV_DOWNLOAD_SUBPATH }}'
         continueOnError: true
 
       - job: 'report_dependency_track'
@@ -64,6 +79,10 @@ stages:
           REPORT_PATH: 'build/reports'
         steps:
           - template: '../../abstracts/corepack-node.yaml'
+
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
 
           - template: 'steps/dependency-track.yaml'
             parameters:

@@ -11,12 +11,39 @@ parameters:
   - name: 'RUN_AFTER_TESTS'
     type: 'string'
     default: 'echo "No after script"'
+  - name: 'JUNIT_RELATIVE_PATH'
+    type: 'string'
+    default: 'junit.xml'
+  - name: 'COBERTURA_RELATIVE_PATH'
+    type: 'string'
+    default: 'cobertura.xml'
   - name: 'LCOV_RELATIVE_PATH'
     type: 'string'
     default: ''
   - name: 'DEPENDS_ON'
     type: object
     default: ''
+  # A private npm scope the project installs from (without the `@`); see
+  # `abstracts/npm-scope-auth.yaml`. Empty, the default, signs in to nothing.
+  - name: 'NPM_SCOPE'
+    type: 'string'
+    default: ''
+  # How many jobs run the test suite. `1`, the default, runs it in `test:all`. Above 1, that many
+  # `test:shard` jobs run a part each and `test:all` joins their coverage into
+  # `coverage/lcov.info` and `coverage/cobertura-coverage.xml`; the two coverage paths above are then
+  # not read. It takes Jest 28 or newer. See README.md, "Splitting `test:all` Across Runners".
+  - name: 'TEST_SHARDS'
+    type: 'number'
+    default: 1
+  # `test:e2e` runs the project's `cy:parallel`; a project without end-to-end tests turns it off.
+  - name: 'ENABLE_E2E_TESTS'
+    type: 'boolean'
+    default: true
+  # `test:package` runs the project's `pack:check`, which builds a library and checks what publishing
+  # it would ship.
+  - name: 'ENABLE_PACKAGE_CHECK'
+    type: 'boolean'
+    default: false
 
 stages:
   - stage: 'tests'
@@ -32,25 +59,80 @@ stages:
         parameters:
           LANGUAGE: 'javascript'
 
-      - job: 'test_all'
-        displayName: 'test:all'
-        steps:
-          - template: 'steps/test-all.yaml'
-            parameters:
-              WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
-              RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
-              RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
-              LCOV_RELATIVE_PATH: ${{ parameters.LCOV_RELATIVE_PATH }}
+      - ${{ if le(parameters.TEST_SHARDS, 1) }}:
+          - job: 'test_all'
+            displayName: 'test:all'
+            steps:
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
 
-      - job: 'test_e2e'
-        displayName: 'test:e2e'
-        continueOnError: true
-        ${{ if ne(parameters.SELF_HOSTED_POOL, '') }}:
-          pool:
-            name: "${{ parameters.SELF_HOSTED_POOL }}"
-        steps:
-          - template: 'steps/test-e2e.yaml'
-            parameters:
-              WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
-              RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
-              RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+              - template: 'steps/test-all.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+                  JUNIT_RELATIVE_PATH: ${{ parameters.JUNIT_RELATIVE_PATH }}
+                  COBERTURA_RELATIVE_PATH: ${{ parameters.COBERTURA_RELATIVE_PATH }}
+                  LCOV_RELATIVE_PATH: ${{ parameters.LCOV_RELATIVE_PATH }}
+
+      - ${{ else }}:
+          - job: 'test_shard'
+            displayName: 'test:shard'
+            strategy:
+              parallel: ${{ parameters.TEST_SHARDS }}
+            steps:
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-shard.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+                  JUNIT_RELATIVE_PATH: ${{ parameters.JUNIT_RELATIVE_PATH }}
+
+          - job: 'test_all'
+            displayName: 'test:all'
+            dependsOn: 'test_shard'
+            steps:
+              - template: 'steps/test-merge.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  TEST_SHARDS: ${{ parameters.TEST_SHARDS }}
+
+      - ${{ if eq(parameters.ENABLE_PACKAGE_CHECK, true) }}:
+          - job: 'test_package'
+            displayName: 'test:package'
+            steps:
+              # The Node.js the library is published with.
+              - template: '../../abstracts/corepack-node-no-cache.yaml'
+
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-package.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+
+      - ${{ if eq(parameters.ENABLE_E2E_TESTS, true) }}:
+          - job: 'test_e2e'
+            displayName: 'test:e2e'
+            continueOnError: true
+            ${{ if ne(parameters.SELF_HOSTED_POOL, '') }}:
+              pool:
+                name: "${{ parameters.SELF_HOSTED_POOL }}"
+            steps:
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-e2e.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}

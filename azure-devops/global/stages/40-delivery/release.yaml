@@ -3,11 +3,27 @@ parameters:
     type: 'object'
     default:
       - ''
+  # The branch whose bump commits are tagged. A fork that keeps `main` for the upstream project
+  # and works on a branch of its own names that branch.
+  - name: 'RELEASE_BRANCH'
+    type: 'string'
+    default: 'main'
+  # The changelog the tag's notes are read from, relative to the repository root. A fork that
+  # leaves `CHANGELOG.md` to the upstream project names its own.
+  - name: 'CHANGELOG_PATH'
+    type: 'string'
+    default: 'CHANGELOG.md'
+  # How many commits the job clones; `0`, the default, is all of them. A repository whose history is
+  # too large for that sets enough to reach the commit its previous run built, where the walk of the
+  # extraction step ends: a bump below what was cloned is not seen.
+  - name: 'FETCH_DEPTH'
+    type: 'number'
+    default: 0
 
 jobs:
   - job: 'release'
     displayName: 'release'
-    # Gate on main-only. The previous `contains()` substring match on
+    # Gate on the release branch only. The previous `contains()` substring match on
     # `Build.SourceVersionMessage` was a false-positive trap — any commit
     # message that happened to include the literal text `chore/bump-` or
     # `chore(bump)` (e.g. `refactor: clarified chore(bump) workflow`) would
@@ -16,18 +32,18 @@ jobs:
     # (its first line), and sets SKIP_RELEASE=true for anything else, so the
     # subsequent tag-creation steps no-op cleanly.
     # Cost of dropping the substring filter is one ~30s job spin-up per merged
-    # commit on main — acceptable for correctness.
-    # Gate on the default branch, OR on a version-tag push so a bump whose main
+    # commit on that branch — acceptable for correctness.
+    # Gate on the release branch, OR on a version-tag push so a bump whose branch
     # run failed the gate can be recovered by (re-)pushing its tag (the version
     # is then taken from the tag ref in the Extract Release Version step).
-    condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/${{ parameters.RELEASE_BRANCH }}'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
     steps:
-      # The whole history and every tag. The extraction step walks HEAD's
+      # The whole history, unless FETCH_DEPTH says less, and every tag. The extraction step walks HEAD's
       # first-parent history back to the newest version tag (see the end of
       # it), which neither a shallow clone -- a new pipeline fetches one commit
       # by default -- nor a clone without tags can answer.
       - checkout: 'self'
-        fetchDepth: 0
+        fetchDepth: ${{ parameters.FETCH_DEPTH }}
         fetchTags: true
 
       - script: |
@@ -195,7 +211,7 @@ jobs:
                 TAG_NAME="$1"
                 TAG_COMMIT="$2"
 
-                # The notes come from CHANGELOG.md (user-controlled) and may
+                # The notes come from the changelog (user-controlled) and may
                 # contain a literal `##vso[...]`/`##[...]` token. Build the request
                 # body with xtrace OFF and POST it from a file (`--data-binary @`)
                 # so the notes are never echoed to the log — neither by a traced
@@ -294,11 +310,11 @@ jobs:
 
               # Bump commits a batched run carries below HEAD (`version=commit`,
               # oldest first; see the extraction step), each tagged on its own
-              # commit with the notes its own CHANGELOG.md holds for that version,
+              # commit with the notes its own changelog holds for that version,
               # before HEAD, which is the newest.
               for BATCHED_RELEASE in ${BATCHED_RELEASES:-}; do
                 { set +x; } 2>/dev/null
-                TAG_NOTES=$(git show "${BATCHED_RELEASE#*=}:CHANGELOG.md" 2>/dev/null | awk '/## \[Unreleased\]/ {skip=1; next} skip && /## \[.*\]/ {found=1; skip=0; next} found && /## \[.*\]/ {exit} found {print}' || true)
+                TAG_NOTES=$(git show "${BATCHED_RELEASE#*=}:$CHANGELOG_PATH" 2>/dev/null | awk '/## \[Unreleased\]/ {skip=1; next} skip && /## \[.*\]/ {found=1; skip=0; next} found && /## \[.*\]/ {exit} found {print}' || true)
                 TAG_NOTES=$(echo "$TAG_NOTES" | jq --raw-input --slurp .)
                 { set -x; } 2>/dev/null
                 create_tag "${VERSION_PREFIX}${BATCHED_RELEASE%%=*}" "${BATCHED_RELEASE#*=}"
@@ -319,8 +335,8 @@ jobs:
               fi
 
               RELEASE_NOTES=""
-              if [ -f CHANGELOG.md ]; then
-                  RELEASE_NOTES=$(awk '/## \[Unreleased\]/ {skip=1; next} skip && /## \[.*\]/ {found=1; skip=0; next} found && /## \[.*\]/ {exit} found {print}' CHANGELOG.md)
+              if [ -f "$CHANGELOG_PATH" ]; then
+                  RELEASE_NOTES=$(awk '/## \[Unreleased\]/ {skip=1; next} skip && /## \[.*\]/ {found=1; skip=0; next} found && /## \[.*\]/ {exit} found {print}' "$CHANGELOG_PATH")
                   RELEASE_NOTES=$(echo "$RELEASE_NOTES" | jq --raw-input --slurp .)
               fi
 
@@ -331,3 +347,4 @@ jobs:
             displayName: "Create Tag w/ Prefix '${{ prefix }}'"
             env:
               VERSION_PREFIX: "${{ prefix }}"
+              CHANGELOG_PATH: '${{ parameters.CHANGELOG_PATH }}'

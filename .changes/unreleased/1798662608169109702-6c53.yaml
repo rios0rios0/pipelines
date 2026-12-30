@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `RELEASE_BRANCH` and `CHANGELOG_PATH` to the Azure DevOps release job (`azure-devops/global/stages/40-delivery/release.yaml`), for a fork that keeps `main` and `CHANGELOG.md` for the upstream project, and `FETCH_DEPTH`, for a repository whose history is too large to clone whole on every merge; the defaults are `main`, `CHANGELOG.md` and the whole history'
+time: '2026-12-30T20:30:08.16882409Z'

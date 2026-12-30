@@ -174,18 +174,21 @@ function lcov_add_line(f, key, hits,    before) {
 
 # lcov_add_branch <file> <branch key> <taken>
 #
-# The same for a `BRDA:` row: the distinct branches (LCOV_NBRANCHES) and those
-# taken at least once (LCOV_BC).
-function lcov_add_branch(f, key, taken,    before) {
+# The same for a `BRDA:` row: the distinct branches and those taken at least
+# once, of the file (LCOV_NBRANCHES, LCOV_BC) and of the line the key starts
+# with (LCOV_LINE_BV, LCOV_LINE_BC).
+function lcov_add_branch(f, key, taken,    before, line, change) {
+    line = substr(key, 1, index(key, ",") - 1)
     if ((f, key) in LCOV_TAKEN) before = LCOV_TAKEN[f, key]
     else {
         before = 0
         LCOV_NBRANCHES[f]++
+        LCOV_LINE_BV[f, line]++
     }
     LCOV_TAKEN[f, key] = before + taken
-    if (before > 0) {
-        if (before + taken <= 0) LCOV_BC[f]--
-    } else if (before + taken > 0) LCOV_BC[f]++
+    change = (before + taken > 0) - (before > 0)
+    LCOV_BC[f] += change
+    LCOV_LINE_BC[f, line] += change
 }
 
 # py_relpath <absolute-path> <absolute-start>

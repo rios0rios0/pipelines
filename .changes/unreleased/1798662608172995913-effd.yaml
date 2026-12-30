@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the Cobertura report the Dart pipeline converts from LCOV to say on each line with branches how many of them ran (`condition-coverage`), which is where Azure DevOps reads branch coverage from'
+time: '2026-12-30T20:30:08.172921965Z'

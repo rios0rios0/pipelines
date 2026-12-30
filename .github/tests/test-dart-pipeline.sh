@@ -551,6 +551,9 @@ assert_true "the merged file has all four of its lines" \
   "grep -c '<line number=' '$WORK_DIR/cobertura.xml' | grep -qx '6'"
 assert_true "a line covered by only the second record counts as covered" \
   "grep -q '<line number=\"2\" hits=\"3\"/>' '$WORK_DIR/cobertura.xml'"
+# Azure DevOps works out its branch coverage from the lines alone.
+assert_true "a line with branches says how many of them ran" \
+  "grep -q '<line number=\"3\" hits=\"5\" branch=\"true\" condition-coverage=\"50% (1/2)\"/>' '$WORK_DIR/cobertura.xml'"
 assert_true "branch coverage is recomputed from the BRDA rows" \
   "grep -q 'branches-covered=\"1\" branches-valid=\"2\"' '$WORK_DIR/cobertura.xml'"
 # The `<package>` branch rate must be AGGREGATED, not hard-coded. A fixed `0.0`
@@ -895,7 +898,8 @@ echo "--- 7d. Report parity with the Python converters these replaced ---"
 
 # Every report below was written by the Python converters this family used
 # until they were rewritten in POSIX sh and awk, from these same inputs, and is
-# asserted byte for byte: whatever reads one -- Azure DevOps and GitLab parse
+# asserted byte for byte, but for the `condition-coverage` of the Cobertura lines
+# that have branches, which the Python one left out: whatever reads one -- Azure DevOps and GitLab parse
 # the Cobertura, a pull request shows the Markdown, `dorny/test-reporter`
 # parses the event stream, the GitLab templates scrape the log -- must see no
 # change. The inputs gather what a rewrite gets wrong: repeated `SF:` records,
@@ -1010,7 +1014,7 @@ cat > "$PARITY/expected/cobertura.xml" <<'EOF'
           <lines>
             <line number="1" hits="1"/>
             <line number="2" hits="3"/>
-            <line number="3" hits="7"/>
+            <line number="3" hits="7" branch="true" condition-coverage="100% (2/2)"/>
             <line number="4" hits="10"/>
             <line number="5" hits="0"/>
             <line number="6" hits="-1"/>

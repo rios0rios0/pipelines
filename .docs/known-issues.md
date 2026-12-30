@@ -513,4 +513,4 @@ privately and fix them.
   an action again.
 - **What is left:** the archive of Terraform and HashiCorp's own providers still come from
   `releases.hashicorp.com`. When the whole host is down, a runner without them cannot validate.
-- **Status:** Fixed.
+- **Status:** Fixed in #893.

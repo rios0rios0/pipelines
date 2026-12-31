@@ -731,6 +731,51 @@ browser and no root. It is GitHub Actions only.
 Locally, `static.mk` gives `make lint` and `make test`; `STATIC_BROWSER=/path/to/chrome make test`
 uses that browser instead of Docker.
 
+#### An Application With Code of Its Own on Two Workers (`yarn-cloudflare.yaml`, `dart-cloudflare.yaml`)
+
+Cloudflare can limit an API token to single Workers, but not to single Pages projects: a token that
+publishes one project can change every other one of the account. These two workflows therefore also
+publish to two Workers, one for staging and one for production, with the guards of
+`static-cloudflare.yaml`:
+
+```yaml
+jobs:
+  default:
+    uses: 'rios0rios0/pipelines/.github/workflows/yarn-cloudflare.yaml@main'
+    with:
+      target: 'workers'
+      staging_worker: 'example-staging'
+      production_worker: 'example'
+      staging_url: 'https://staging.example.com'
+      production_url: 'https://example.com'
+      build_env_vars: |
+        VITE_API_URL=VITE_API_URL
+      worker_vars: 'VITE_API_URL'
+      verify_command: 'node functions/check_site.mjs'
+      rollback_on_failure: true
+    secrets:
+      cloudflare_api_token: '${{ secrets.CLOUDFLARE_API_TOKEN }}'
+      cloudflare_account_id: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'
+```
+
+A caller that names no Worker keeps publishing to Pages, and nothing changes for it. With the two
+Workers, `deployment > cloudflare` does this:
+
+1. It checks the settings before it builds. It refuses an empty setting, a Worker that does not
+   exist, and a token that reaches more than the two Workers.
+2. It builds, and adds `version_file` to the output, with the version and the commit.
+3. It completes the project's own `wrangler.toml`: the name of the Worker, its `workers.dev` address
+   (off, unless that is the address you gave) and the variables `worker_vars` names. They come from
+   the build, so the code and the bundle get the same value. The project's file must not set any of
+   these, nor a route: connect the domain to the Worker once, by hand.
+4. It publishes, and waits until the address answers the new version five times in a row.
+5. It runs `verify_command`. When a production release fails there, `rollback_on_failure` makes the
+   version before it live again. The run stays red.
+
+Create the two Workers first, then the token: Manage account > Account API tokens > Create > Start
+from scratch > scope "Specified Workers" > these two > Editor. Such a token cannot create a Worker or
+touch a domain. `npm-cloudflare.yaml` does not take these inputs. It is GitHub Actions only.
+
 #### Splitting `test:all` Across Runners (`test_shards`)
 
 A JavaScript test suite that takes most of a pipeline's time runs faster split across runners.

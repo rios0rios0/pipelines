@@ -21,6 +21,17 @@ fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 holds() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
 WORK="$(mktemp -d)" || exit 1
+# In a subshell, because the shared scripts set variables of their own.
+YQ="$(
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/pinned-versions.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/verify-download.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/resolve-yq.sh"
+  resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
+)"
+[ -n "$YQ" ] || { echo 'could not resolve mikefarah/yq; cannot run this suite' >&2; exit 1; }
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/site/public"
 
@@ -117,6 +128,60 @@ guard rollback CLOUDFLARE_VERSION_ID=''
 refused 'to go back when there is nothing before' "no earlier version of 'example'"
 guard rollback CLOUDFLARE_VERSION_ID='x' CURL_ANSWER='{"success":false,"errors":[{"message":"nope"}]}'
 refused 'to call a refused rollback done' 'the new version is still live'
+
+# A project with code of its own keeps its `wrangler.toml`; `complete` adds what differs between the two.
+OWN_CONFIG=$'main = \'worker.js\'\n\n[assets]\ndirectory = \'public\'\nbinding = \'ASSETS\'\n\n[observability.logs]\nenabled = true'
+complete() { printf '%s\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"; guard complete "$@"; }
+# toml <jq expression>: a value of the completed file, read by a real TOML parser.
+toml() { "$YQ" -p toml -o json '.' "$WORK/site/wrangler.toml" | jq -c "$1"; }
+
+complete CLOUDFLARE_WORKER_VARS='API_URL NOTE' API_URL='https://api.example.com' NOTE='a "quoted" \ value'
+holds "completes the project's own configuration for production, at no second address" \
+  "[ $CODE -eq 0 ] && [ '$(toml '[.name, .workers_dev, .preview_urls, has("env")]')' = '[\"example\",false,false,false]' ]"
+holds "keeps what the project wrote" \
+  "[ '$(toml '[.main, .assets.binding, .observability.logs.enabled]')' = '[\"worker.js\",\"ASSETS\",true]' ]"
+if [ "$(toml '.vars.API_URL + "|" + .vars.NOTE' | jq -r .)" = 'https://api.example.com|a "quoted" \ value' ]; then
+  pass "gives the code the variables it reads, whatever they hold"
+else
+  fail "gives the code the variables it reads, whatever they hold"
+fi
+holds "prints no value" "! grep -q 'api.example.com' <<< \"\$OUT\""
+complete SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com' CLOUDFLARE_WORKER_VARS='API_URL' API_URL='https://api.example.com'
+holds "completes it for staging, with the variables an environment does not inherit" \
+  "[ '$(toml '[.name, .env.staging.name, .env.staging.vars.API_URL]')' = '[\"example-staging\",\"example-staging\",\"https://api.example.com\"]' ]"
+complete CLOUDFLARE_WORKER_VARS='API_URL' API_URL=''
+refused 'a variable that is empty, naming it' 'worker_vars names API_URL, which is empty'
+complete CLOUDFLARE_WORKER_VARS='API-URL'
+refused 'a name that is no variable' "holds 'API-URL'"
+for taken in "route = 'example.com/*'" "name = 'other'" "vars = { A = 'b' }"; do
+  printf '%s\n%s\n' "$taken" "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
+  guard complete
+  refused "a configuration that sets this itself: $taken" 'sets what this pipeline writes itself'
+done
+for taken in '[vars]' '[env.staging]' '[[routes]]'; do
+  printf '%s\n%s\n' "$OWN_CONFIG" "$taken" > "$WORK/site/wrangler.toml"
+  guard complete
+  refused "a configuration with the table $taken" 'sets what this pipeline writes itself'
+done
+rm -f "$WORK/site/wrangler.toml"
+guard complete
+refused 'a project without a configuration' 'has no wrangler.toml'
+
+wait_for() {
+  guard wait SITE_COMMIT='new' STATIC_VERSION_FILE='assets/version.json' SITE_WAIT_SECONDS='0' SITE_WAIT_ATTEMPTS='9' \
+    SITE_HEADERS=$'X-Fixture: fixture-key-placeholder\n' "$@"
+}
+wait_for CURL_ANSWER='{"commit":"new"}'
+holds "waits until the address answers the new version five times in a row" \
+  "[ $CODE -eq 0 ] && [ \"\$(grep -c 'url = \"https://example.com/assets/version.json\"' '$WORK/curl.stdin')\" -eq 5 ]"
+holds "sends the site its header, off the command line, and follows no redirect" \
+  "grep -qxF 'header = \"X-Fixture: fixture-key-placeholder\"' '$WORK/curl.stdin' && ! grep -q 'fixture-key' '$WORK/curl.argv' && ! grep -q 'location' '$WORK/curl.stdin'"
+wait_for CURL_ANSWER='{"commit":"old"}'
+refused 'an address that keeps the old version' "the last answer named 'old'"
+wait_for CURL_ANSWER='<!doctype html>'
+refused 'an address that answers a page for the file' "the last answer named 'nothing'"
+wait_for CURL_ANSWER='{"commit":"new"}' SITE_URL='https://example.account.workers.dev'
+holds "sends a workers.dev address no key" "[ $CODE -eq 0 ] && ! grep -q 'fixture-key' '$WORK/curl.stdin'"
 
 echo "2. The folder is completed before it is used"
 
@@ -373,6 +438,63 @@ elif [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
 else
   echo "  SKIP: no Chrome here; name one in STATIC_BROWSER"
 fi
+
+echo "7. An application with code of its own, on two Workers"
+
+# steps <workflow> <jq expression>: a value of the workflow. `step` finds a step of the deployment
+# job by its name or its id, and `added` holds the steps only the two Workers have.
+steps() {
+  "$YQ" -o json '.' "$WORKFLOWS/$1-cloudflare.yaml" | jq -r '
+    .jobs["deployment-cloudflare"].steps as $steps
+    | def step($key): first($steps[] | select(.id == $key or .name == $key));
+      [step("worker"), step("Wait for the new version"), step("Run the project\u0027s own check"), step("Go back to the version before")] as $added
+    | '"$2"
+}
+if [ "$(steps yarn '$added')" = "$(steps dart '$added')" ]; then
+  pass "yarn and dart run the same steps"
+else
+  fail "yarn and dart run the same steps"
+fi
+for workflow in yarn dart; do
+  DEFAULTS="$(steps "$workflow" '.on.workflow_call.inputs | [.target.default, .staging_worker.default, .production_worker.default] | tojson')"
+  GUARD="$(steps "$workflow" 'step("worker").if')"
+  BEHIND="$(steps "$workflow" '$added[1:] | all(.if | contains("steps.worker.outputs.environment"))')"
+  if [ "$DEFAULTS $BEHIND" = '["pages","",""] true' ] \
+    && [ "$GUARD" = "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')" ]; then
+    pass "$workflow: a caller that names no Worker gets none of them"
+  else
+    fail "$workflow: a caller that names no Worker gets none of them"
+  fi
+  if [ "$(steps "$workflow" 'step("publish").with.environment')" = '${{ steps.worker.outputs.environment || env.DEPLOY_ENVIRONMENT }}' ]; then
+    pass "$workflow: and is published to the environment it was before"
+  else
+    fail "$workflow: and is published to the environment it was before"
+  fi
+  if [ "$(steps "$workflow" '$added[3].if')" = "failure() && steps.publish.outcome == 'success' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]; then
+    pass "$workflow: goes back on production alone, and never on a rollback asked for"
+  else
+    fail "$workflow: goes back on production alone, and never on a rollback asked for"
+  fi
+  if steps "$workflow" '$added[2].env.SITE_HEADERS' | grep -qF "inputs.staging_url, '.workers.dev') && secrets.smoke_headers || ''"; then
+    pass "$workflow: gives the project's check no key for a workers.dev address"
+  else
+    fail "$workflow: gives the project's check no key for a workers.dev address"
+  fi
+
+  # The end of the build command, as the job runs it, with and without the two Workers.
+  steps "$workflow" 'step("publish").with.build_command | split("${{ inputs.build_command }}")[1]' > "$WORK/tail.sh"
+  mkdir -p "$WORK/app/dist"; printf '%s\n' "$OWN_CONFIG" > "$WORK/app/wrangler.toml"; cp "$WORK/app/wrangler.toml" "$WORK/app.before"
+  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
+  holds "$workflow: leaves the build of a caller without them alone" \
+    "cmp -s '$WORK/app/wrangler.toml' '$WORK/app.before' && [ -z \"\$(ls '$WORK/app/dist')\" ]"
+  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" CLOUDFLARE_STAGING_WORKER='example-staging' \
+    CLOUDFLARE_PRODUCTION_WORKER='example' SITE_ENVIRONMENT='production' SITE_URL='https://example.com' SITE_COMMIT='abc' \
+    SITE_VERSION='1.2.3' STATIC_SITE_DIRECTORY='dist' STATIC_VERSION_FILE='assets/version.json' \
+    bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
+  holds "$workflow: writes the version and the name of the Worker for one with them" \
+    "grep -qx 'name = \"example\"' '$WORK/app/wrangler.toml' && [ \"\$(jq -r .commit '$WORK/app/dist/assets/version.json')\" = 'abc' ]"
+  rm -rf "$WORK/app"
+done
 
 echo ""
 echo "Passed: $PASS"

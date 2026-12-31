@@ -17,6 +17,7 @@ const (
 	guardAction     = "release-guard"
 	gateAction      = "require-checks"
 	rollbackInput   = "allow_rollback"
+	branchInput     = "require_default_branch"
 	// The one condition the check gate may run on: a caller that lists no check has nothing to require.
 	gateCondition = "inputs.deployment_required_checks != ''"
 )
@@ -82,7 +83,8 @@ func workflowFindings(name string, document *yamldoc.Node) ([]string, int) {
 	}
 	guard := guards[0]
 	findings := guardFindings(name, guard, document.Get("jobs").Get(guard))
-	findings = append(findings, inputFindings(name, document)...)
+	findings = append(findings, inputFindings(name, rollbackInput, document)...)
+	findings = append(findings, inputFindings(name, branchInput, document)...)
 	for _, job := range deployers {
 		findings = append(findings, deployerFindings(name, job.Key.Str(), job.Value, guard)...)
 	}
@@ -90,7 +92,7 @@ func workflowFindings(name string, document *yamldoc.Node) ([]string, int) {
 }
 
 // guardFindings hold the guard job to what makes a refusal a skipped deployment: no environment of
-// its own, the rollback input passed through, and its step's verdict handed on unchanged.
+// its own, the workflow's inputs passed through, and its step's verdict handed on unchanged.
 func guardFindings(name, id string, job *yamldoc.Node) []string {
 	var findings []string
 	if job.Has("environment") {
@@ -98,7 +100,8 @@ func guardFindings(name, id string, job *yamldoc.Node) []string {
 			"enters it -- its approvals and its deployment record included", name, id))
 	}
 	step := stepUsing(job, guardAction)
-	findings = append(findings, rollbackFindings(name, id, "the guard", step)...)
+	findings = append(findings, passedFindings(name, id, "the guard", rollbackInput, step)...)
+	findings = append(findings, passedFindings(name, id, "the guard", branchInput, step)...)
 	stepID := step.Get("id").StrOr("")
 	if output := job.Get("outputs").Get("deploy").StrOr(""); stepID == "" || output != guardedOutput(stepID) {
 		findings = append(findings, fmt.Sprintf("%s: job %s outputs deploy %s, not %s", name, id,
@@ -107,26 +110,26 @@ func guardFindings(name, id string, job *yamldoc.Node) []string {
 	return findings
 }
 
-// rollbackFindings hold a step running one of the two gates to taking the workflow's own rollback
-// input. A constant `true` asks for a rollback nobody asked for, and anything else refuses the one
-// somebody did.
-func rollbackFindings(name, id, gate string, step *yamldoc.Node) []string {
-	passed := step.Get("with").Get(rollbackInput).StrOr("")
-	if passed == "${{ inputs."+rollbackInput+" }}" {
+// passedFindings hold a step running one of the two gates to taking the workflow's own `input`. A
+// constant `true` asks for a rollback nobody asked for, and anything else refuses the one somebody
+// did, or leaves the caller's demand for the default branch unheard.
+func passedFindings(name, id, gate, input string, step *yamldoc.Node) []string {
+	passed := step.Get("with").Get(input).StrOr("")
+	if passed == "${{ inputs."+input+" }}" {
 		return nil
 	}
 	return []string{fmt.Sprintf("%s: job %s hands %s %s %s, not the workflow's own input", name, id, gate,
-		rollbackInput, strconv.Quote(passed))}
+		input, strconv.Quote(passed))}
 }
 
-// inputFindings hold the rollback input to a boolean that is off unless a caller turns it on.
-func inputFindings(name string, document *yamldoc.Node) []string {
-	input := document.Get("on").Get("workflow_call").Get("inputs").Get(rollbackInput)
-	defaults := input.Get("default")
-	if input.Get("type").Is("boolean") && defaults.Kind() == yamldoc.Bool && defaults.IsFalseOrNull() {
+// inputFindings hold `input` to a boolean that is off unless a caller turns it on.
+func inputFindings(name, input string, document *yamldoc.Node) []string {
+	declared := document.Get("on").Get("workflow_call").Get("inputs").Get(input)
+	defaults := declared.Get("default")
+	if declared.Get("type").Is("boolean") && defaults.Kind() == yamldoc.Bool && defaults.IsFalseOrNull() {
 		return nil
 	}
-	return []string{fmt.Sprintf("%s: no `%s` input that is a boolean defaulting to false", name, rollbackInput)}
+	return []string{fmt.Sprintf("%s: no `%s` input that is a boolean defaulting to false", name, input)}
 }
 
 // deployerFindings hold a deployment job to waiting for the guard, deploying only on its yes, and
@@ -151,7 +154,7 @@ func deployerFindings(name, id string, job *yamldoc.Node, guard string) []string
 			gateAction))
 	}
 	findings = append(findings, gateFindings(name, id, job, gate)...)
-	return append(findings, rollbackFindings(name, id, "the gate", gate)...)
+	return append(findings, passedFindings(name, id, "the gate", rollbackInput, gate)...)
 }
 
 // gateFindings hold the check gate to deciding the deployment: ahead of every other step, skipped only

@@ -1,5 +1,6 @@
 # Decides whether a tag run may deploy to production: not when the tag is older than the newest
-# SemVer tag in the repository, unless a rollback is asked for on purpose. The rule, and why each
+# SemVer tag in the repository, unless a rollback is asked for on purpose, and, for a caller that
+# asks for it, not when the tagged commit is outside the default branch. The rule, and why each
 # part of it is shaped the way it is, is in `global/scripts/deploy/release-guard/run.sh`.
 #
 # A GATE, not a deployment, so it runs in a job of its own BEFORE the deployment job and declares
@@ -17,6 +18,14 @@ inputs:
     type: 'string'
     required: false
     default: 'false'
+  require_default_branch:
+    description: |
+      `true` refuses a tag whose commit is not in the default branch, whatever the tag is named and
+      a rollback included. It stops mistakes only: whoever can push a branch can change the workflow
+      in it, this check included. Needs `contents: read`.
+    type: 'string'
+    required: false
+    default: 'false'
   rollback_hint:
     description: 'The sentence a refusal ends with, telling its reader how to roll back on purpose.'
     type: 'string'
@@ -25,7 +34,7 @@ inputs:
 
 outputs:
   deploy:
-    description: "'true' when the run may deploy, 'false' when the tag is older than the newest release."
+    description: "'true' when the run may deploy, 'false' when the tag is older than the newest release, or outside a default branch it must be in."
     value: "${{ steps.guard.outputs.deploy }}"
   newest:
     description: 'The newest release tag the run was compared with; empty when nothing was compared.'
@@ -57,3 +66,6 @@ runs:
       env:
         RELEASE_GUARD_ALLOW_ROLLBACK: "${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback || 'false' }}"
         RELEASE_GUARD_ROLLBACK_HINT: "${{ inputs.rollback_hint }}"
+        RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH: "${{ inputs.require_default_branch }}"
+        RELEASE_GUARD_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}"
+        GH_TOKEN: "${{ github.token }}"

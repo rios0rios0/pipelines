@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the input `require_default_branch` to every workflow that deploys from a tag (`static-cloudflare`, `yarn-cloudflare`, `npm-cloudflare`, `dart-cloudflare`, `go-flyio`, `go-render`), off by default: when it is on, `deployment > release-guard` skips the deployment of a tag whose commit is not in the default branch, whatever the tag is named and a rollback included, and fails when GitHub does not answer; it stops mistakes only, since whoever can push a branch can change the workflow in it'
+time: '2026-12-31T22:23:39.599225064Z'

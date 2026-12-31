@@ -13,7 +13,9 @@
 # tag older than the newest SemVer tag unless a rollback is asked for, and passes everything it
 # cannot order, so it changes nothing for a caller whose tags are not SemVer.
 #
-# Four classes of assertion:
+# A caller can also require the tagged commit to be in the default branch, whatever the tag names.
+#
+# Five classes of assertion:
 #
 #   1. PRECEDENCE -- section 11 of the SemVer specification, including the cases a version sort
 #      gets wrong: a release outranks its own pre-releases, a numeric identifier ranks below an
@@ -24,7 +26,10 @@
 #   3. REMOTE -- the same verdicts with the tags listed from a real remote, offline: a bare
 #      fixture repository, so the listing a CI checkout depends on runs for real, reads the
 #      REMOTE's tags rather than the clone's, and reaches no verdict when the remote is gone.
-#   4. WIRING -- every deployment workflow gates its deployment job on the guard, runs the check
+#   4. DEFAULT BRANCH -- the guard asked to require it, against a stub `curl` that answers as
+#      GitHub's compare endpoint does: in it, outside it, a name that is no version, a rollback, no
+#      answer, and the call not made at all by a caller that did not ask.
+#   5. WIRING -- every deployment workflow gates its deployment job on the guard, runs the check
 #      gate (`require-checks`) before anything else in it, and hands that gate the same rollback
 #      input the guard takes, held by the Go check `internal/testsuites/releaseguard`, which is
 #      proven to fire on deliberate violations.
@@ -285,7 +290,102 @@ assert_equals "remote: outside any clone it reaches no verdict either" "1" "$STA
 assert_true "remote: no retry delay asks exactly once" "! grep -q 'asking again' <<< \"\$OUT\""
 echo ""
 
-echo "4. Wiring"
+echo "4. The commit in the default branch"
+
+# A `curl` that answers with $STUB_ANSWER and the status $STUB_STATUS, and records its command line
+# and its configuration, so what was asked, and where the token went, are read rather than assumed.
+STUB_BIN="$WORK_DIR/stub-bin"
+STUB_RECORD="$WORK_DIR/curl-record"
+mkdir -p "$STUB_BIN" "$STUB_RECORD" || exit 1
+cat > "$STUB_BIN/curl" << 'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >> "$STUB_RECORD/argv"
+cat > "$STUB_RECORD/stdin"
+while [ "$#" -gt 0 ]; do
+  [ "$1" = '--output' ] && printf '%s' "$STUB_ANSWER" > "$2"
+  shift
+done
+printf '%s' "$STUB_STATUS"
+STUB
+chmod +x "$STUB_BIN/curl" || exit 1
+
+FIXTURE_SHA='1111111111111111111111111111111111111111'
+# run_branch_guard <tag> <status> <answer> [VAR=value...]: the guard told to require the default
+# branch. A later VAR=value wins over the ones set here.
+run_branch_guard() {
+  local tag="$1" status="$2" answer="$3"
+  shift 3
+  rm -f "$STUB_RECORD/argv" "$STUB_RECORD/stdin"
+  run_guard "$WORK_DIR/plain" PATH="$STUB_BIN:$PATH" STUB_RECORD="$STUB_RECORD" STUB_STATUS="$status" \
+    STUB_ANSWER="$answer" GITHUB_API_RETRY_DELAY=0 GH_TOKEN=fixture-token-placeholder \
+    GITHUB_REPOSITORY=example-org/app GITHUB_SHA="$FIXTURE_SHA" RELEASE_GUARD_DEFAULT_BRANCH=main \
+    RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH=true RELEASE_GUARD_TAG="$tag" \
+    RELEASE_GUARD_TAGS="$INCIDENT_TAGS" "$@"
+}
+
+for relation in identical behind; do
+  run_branch_guard 2.1.2 200 "{\"status\":\"$relation\"}"
+  assert_equals "'$relation': the commit is in the default branch, so the newest tag is deployed" \
+    $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+done
+assert_true "GitHub is asked about the BRANCH, never a tag named like it, and for no changed file" \
+  "grep -qF 'https://api.github.com/repos/example-org/app/compare/refs/heads/main...$FIXTURE_SHA?per_page=1&page=2' '$STUB_RECORD/argv'"
+assert_true "the token goes to curl on stdin, never on its command line" \
+  "grep -qF 'fixture-token-placeholder' '$STUB_RECORD/stdin' && ! grep -qF 'fixture-token-placeholder' '$STUB_RECORD/argv'"
+
+for relation in ahead diverged; do
+  run_branch_guard 2.1.2 200 "{\"status\":\"$relation\"}" GITHUB_ACTIONS=true
+  assert_equals "'$relation': the commit is outside the default branch, so even the newest tag is NOT deployed" \
+    "deploy=false" "$OUTPUTS"
+  assert_equals "'$relation': ...which is a verdict, not a failure" "0" "$STATUS"
+done
+assert_true "outside: the summary and a warning annotation say why" \
+  "grep -q 'is not in \`main\`' <<< \"\$SUMMARY\" && grep -q '^::warning title=Release guard::the tagged commit' <<< \"\$OUT\""
+run_branch_guard release-2026-11 200 '{"status":"diverged"}'
+assert_equals "outside: a tag that names no version is refused too" "deploy=false" "$OUTPUTS"
+run_branch_guard 2.1.0 200 '{"status":"diverged"}' RELEASE_GUARD_ALLOW_ROLLBACK=true
+assert_equals "outside: a rollback asked for on purpose is refused too" "deploy=false" "$OUTPUTS"
+
+run_branch_guard 2.1.0 200 '{"status":"behind"}' RELEASE_GUARD_ALLOW_ROLLBACK=true
+assert_equals "inside: a rollback to an older release of the default branch is deployed" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+run_branch_guard 2.1.0 200 '{"status":"behind"}'
+assert_equals "inside: an older tag is still refused without a rollback" $'deploy=false\nnewest=2.1.2' "$OUTPUTS"
+run_branch_guard release-2026-11 200 '{"status":"behind"}'
+assert_equals "inside: a tag that names no version is deployed as before" "deploy=true" "$OUTPUTS"
+run_branch_guard 2.1.2 200 '{"status":"behind"}' RELEASE_GUARD_DEFAULT_BRANCH=release/next
+assert_true "a slash in the branch's name stays inside its path segment" \
+  "grep -qF 'compare/refs/heads/release%2Fnext...' '$STUB_RECORD/argv'"
+
+# no_verdict <description>: the last run failed and wrote nothing a gate could read as a yes.
+no_verdict() {
+  assert_equals "$1: no verdict, so nothing is deployed" "1:" "$STATUS:$OUTPUTS"
+}
+for status in 000 404 403 500; do
+  run_branch_guard 2.1.2 "$status" '{"message":"fixture"}'
+  no_verdict "GitHub answers $status"
+done
+for answer in '' 'not json' '{}' '[]' '{"status":null}' '{"status":"404"}'; do
+  run_branch_guard 2.1.2 200 "$answer"
+  no_verdict "GitHub's answer is '$answer'"
+done
+for missing in RELEASE_GUARD_DEFAULT_BRANCH GITHUB_REPOSITORY GITHUB_SHA; do
+  run_branch_guard 2.1.2 200 '{"status":"behind"}' "$missing="
+  no_verdict "$missing is empty"
+done
+run_branch_guard 2.1.2 200 '{"status":"behind"}' RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH=ture
+no_verdict "a typo in the flag does not switch it off"
+
+for value in false ''; do
+  run_branch_guard 2.1.2 200 '{"status":"diverged"}' RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH="$value"
+  assert_equals "off ('$value'): a tag outside the default branch is deployed as before" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+  assert_true "off ('$value'): ...and GitHub is not asked" "[[ ! -e '$STUB_RECORD/argv' ]]"
+done
+run_branch_guard '' 200 '{"status":"diverged"}' GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main
+assert_equals "a branch run is deployed as before" "deploy=true" "$OUTPUTS"
+assert_true "a branch run: GitHub is not asked" "[[ ! -e '$STUB_RECORD/argv' ]]"
+echo ""
+
+echo "5. Wiring"
 
 assert_true "the action calls the guard script" "grep -q 'global/scripts/deploy/release-guard/run.sh' '$GUARD_ACTION'"
 assert_true "the action honours a rollback on a workflow_dispatch run only" \
@@ -296,6 +396,14 @@ assert_true "the check gate's action honours a rollback on a workflow_dispatch r
 for action in "$GUARD_ACTION" "$GATE_ACTION"; do
   assert_equals "50-deployment/$(basename "$(dirname "$action")") takes no rollback unless it is told to" "    default: 'false'" \
     "$(awk '/^  [a-z_]+:/ { on = /allow_rollback/ } on && /^    default:/' "$action")"
+done
+assert_equals "the guard's action requires no default branch unless it is told to" "    default: 'false'" \
+  "$(awk '/^  [a-z_]+:/ { on = /require_default_branch/ } on && /^    default:/' "$GUARD_ACTION")"
+# shellcheck disable=SC2016  # GitHub's expressions, matched as they are written
+for wired in 'RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH: "${{ inputs.require_default_branch }}"' \
+  'RELEASE_GUARD_DEFAULT_BRANCH: "${{ github.event.repository.default_branch }}"' \
+  'GH_TOKEN: "${{ github.token }}"'; do
+  assert_equals "the action hands the script ${wired%%:*}" "1" "$(grep -cF "        $wired" "$GUARD_ACTION")"
 done
 assert_true "the action checks the repository out, so its remote can be listed" \
   "grep -q \"uses: 'actions/checkout@\" '$GUARD_ACTION'"
@@ -328,6 +436,10 @@ FOUND="$(mutated environment '1; /^    name: .deployment > release-guard.$/ { pr
 assert_true "a guard job that enters an environment is reported" "grep -q 'declares .environment:.' <<< \"\$FOUND\""
 FOUND="$(mutated default '/^      allow_rollback:$/ { input = 1 } input && /default: false/ { sub(/false/, "true"); input = 0 } 1')"
 assert_true "a rollback input that defaults to on is reported" "grep -q 'no .allow_rollback. input' <<< \"\$FOUND\""
+FOUND="$(mutated branch-default '/^      require_default_branch:$/ { input = 1 } input && /default: false/ { sub(/false/, "true"); input = 0 } 1')"
+assert_true "a default branch required of every caller is reported" "grep -q 'no .require_default_branch. input' <<< \"\$FOUND\""
+FOUND="$(mutated branch-dropped '!/^          require_default_branch:/')"
+assert_true "a guard not told to require the default branch is reported" "grep -q 'hands the guard require_default_branch ..,' <<< \"\$FOUND\""
 # The two gates take the input in a `with:` below their own `uses:`, so each mutation waits for the one it is about.
 FOUND="$(mutated constant '/release-guard@/ { on = 1 } on && sub(/allow_rollback: .*/, "allow_rollback: '\''true'\''") { on = 0 } 1')"
 assert_true "a constant handed to the guard instead of the input is reported" "grep -q 'hands the guard allow_rollback' <<< \"\$FOUND\""

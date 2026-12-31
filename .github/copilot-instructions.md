@@ -456,6 +456,9 @@ most likely to break, in order of how expensive the mistake was:
     carries `needs.deployment-release-guard.outputs.deploy == 'true'` in its `if:`. A tag older than the
     highest SemVer tag in the repository is skipped unless `allow_rollback: true` on a
     `workflow_dispatch` run asks for it; a branch run and a tag that is not SemVer deploy as before.
+    A caller that sets `require_default_branch: true` (off by default) also has every tag refused whose
+    commit is not in the default branch, a rollback included. It stops mistakes, not a person who
+    changes the workflow in a branch, so never write that it protects the secrets.
     Hand `require-checks`, the deployment job's first step, the same `allow_rollback` input: on such
     a run the tag's immutable release, cut on the very commit being deployed, may stand in for a
     required check whose run GitHub has deleted. It proves the checks that block the base workflow,

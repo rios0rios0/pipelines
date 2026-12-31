@@ -235,8 +235,9 @@ on:
         required: false
         default: false
         description: |
-          When the check of a production release fails, make the version that was live before it live
-          again. The run stays red. Off by default, and for production only. Never on
+          When the check of a production release fails, runs out of its time or is cancelled, make the
+          version that was live before it live again. A job that never started, or lost its runner, cannot.
+          The run stays red. Off by default, and for production only. Never on
           a run with `allow_rollback`: the version before is then the one somebody just left.
           It also goes back when the check could not run at all, for example because an image or a
           package did not download. Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only
@@ -421,7 +422,7 @@ jobs:
           SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
 
       - name: 'Go back to the version before'
-        if: "failure() && inputs.rollback_on_failure && github.ref_type == 'tag' && !inputs.allow_rollback"
+        if: "(failure() || cancelled()) && inputs.rollback_on_failure && github.ref_type == 'tag' && !inputs.allow_rollback"
         run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
         shell: 'bash'
         env:

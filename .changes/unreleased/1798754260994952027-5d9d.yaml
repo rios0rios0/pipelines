@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed two faults of the check after a release in `static-cloudflare.yaml`: a header is now compared only on the files a rule of `_headers` names it for, so that a site that sets `Content-Type` for one file no longer fails on every other file, where Cloudflare leaves out the character set and the local server adds it; and `rollback_on_failure` now also goes back when the check runs out of its 30 minutes or is cancelled, which GitHub does not count as a failure'
+time: '2026-12-31T21:57:40.994825324Z'

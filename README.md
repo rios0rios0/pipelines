@@ -664,14 +664,14 @@ then on a local file or a part of a page that is named and does not exist; then 
 phones below 95 for performance or 100 for the rest. The best of three measurements counts. Every
 picture it took is in the `static-site` artifact.
 
-`smoke > deployed site` waits until the address serves the commit it published, which
-`version_file` proves, then repeats those checks there, without Lighthouse. It also compares each
-page with its file (title, text, links, pictures, scripts), and each header with `_headers`, since
-the network in front of a site can change both. A page that answers 403 fails: an error page is
-never taken for the site. Its other inputs are for a real domain: `smoke_user_agent` and the secret
-`smoke_headers` for a firewall that asks for a key, `redirect_addresses` for `www` and plain
-`http`, `check_cache` for a zone that replaces `Cache-Control`, and `verify_command` for
-a check of the project's own.
+`smoke > deployed site` waits until the address serves the commit it published, which `version_file`
+proves, then repeats those checks there, without Lighthouse. It also compares each page with its
+file (title, text, links, pictures, scripts), and each header a rule of `_headers` names for that
+file, since the network in front of a site can change both. A page that answers 403 fails: an error
+page is never taken for the site. Its other inputs are for a real domain: `smoke_user_agent` and the
+secret `smoke_headers` for a firewall that asks for a key, `redirect_addresses` for `www` and plain
+`http`, `check_cache` for a zone that replaces `Cache-Control`, and `verify_command` for a check of
+the project's own.
 
 **Search engines.** `noindex_addresses` lists the addresses that must answer
 `X-Robots-Tag: noindex`; every other checked address must not. While `production_url` is on the
@@ -714,12 +714,14 @@ the `Cache-Control` of a page keeps Cloudflare from changing it, and from compre
 The secrets are repository secrets: those of an environment never reach a workflow of another
 owner's repository.
 
-**Going back.** `rollback_on_failure: true` makes the version that was live before live
-again when the check after a release fails; the run stays red. It does nothing on a run with
-`allow_rollback`, where the version before is the one somebody just left. It also goes back when the
-check could not run at all, for example because an image or a package did not download. Afterwards use
-"Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails every time, because
-the old version is live.
+**Going back.** `rollback_on_failure: true` makes the version that was live before live again when
+the check after a release fails, runs out of its 30 minutes or is cancelled; the run stays red. It
+does nothing on a run with `allow_rollback`, where the version before is the one somebody just left.
+It also goes back when the check could not run at all, for example because an image or a package did
+not download. It cannot when GitHub ends the job without its last steps: the runner is lost,
+somebody forces the cancellation, or the job is cancelled before it starts. Then go back by hand.
+Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails
+every time, because the old version is live.
 
 A site whose folder is made by a command names it in `prepare_command`, which runs before every
 check and before publishing. It reads `SITE_COMMIT` and `SITE_VERSION`: the tag, or `0.0.0-<commit>`

@@ -451,13 +451,32 @@ const checkReferences = async () => {
   }
 };
 
-/** Every header `_headers` names, on every file, as the local server applies it. */
+/**
+ * The rules of `_headers` that name a path, each with the headers it sets. In a path `*` stands for
+ * anything and `:name` for one part. A rule for a whole address is left out: the local server has another.
+ */
+const readRules = (text) => {
+  const rules = [];
+  for (const line of text.split('\n')) {
+    const [, name] = /^\s+([A-Za-z][\w-]*):/u.exec(line) ?? [];
+    if (name) {
+      rules.at(-1)?.names.push(name.toLowerCase());
+    } else if (/^\S/u.test(line) && !line.startsWith('#')) {
+      const path = line.startsWith('/') ? encodeURI(decodeURI(line.trim())) : undefined;
+      const pattern = path?.replace(/[.+?^${}()|[\]\\]/gu, '\\$&').replace(/:[A-Za-z]\w*/gu, '[^/]+').replaceAll('*', '.*');
+      rules.push({ pattern: path && new RegExp(`^${pattern}$`, 'u'), names: [] });
+    }
+  }
+  return rules.filter(({ pattern }) => pattern);
+};
+
+/** Every header `_headers` names, on the files its rule names, as the local server applies it. */
 const checkHeaders = async () => {
   if (!readdirSync(site).includes('_headers')) {
     return;
   }
-  const rules = readFileSync(join(site, '_headers'), 'utf8');
-  const names = new Set([...rules.matchAll(/^[ \t]+([A-Za-z][\w-]*):/gmu)].map(([, name]) => name.toLowerCase()));
+  const rules = readRules(readFileSync(join(site, '_headers'), 'utf8'));
+  const names = new Set(rules.flatMap((rule) => rule.names));
   // Which address says it is another check's question.
   names.delete('x-robots-tag');
   if (!compareCache) {
@@ -472,7 +491,10 @@ const checkHeaders = async () => {
       continue;
     }
     const served = response.headers();
-    for (const name of names) {
+    // The local server sends some headers without a rule, and not always as Cloudflare does: it adds the
+    // character set to `Content-Type`.
+    const ruled = new Set(rules.filter(({ pattern }) => pattern.test(encodeURI(address))).flatMap((rule) => rule.names));
+    for (const name of [...names].filter((wantedName) => ruled.has(wantedName))) {
       const value = wanted.get(name);
       if (value !== null && served[name] !== value) {
         fail(address, `answers ${name}: ${served[name] ?? '(nothing)'}, and _headers asks for ${value}`);

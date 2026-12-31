@@ -1090,7 +1090,10 @@ comments, and reviews — on a fork's pull request only when the caller opts in.
 The `reusable-` prefix marks the definition; the file you add to your own repository is the
 caller below, named without it. Both read the
 `CLAUDE_CODE_OAUTH_TOKEN` secret, set either on the repository or on the organization; without it,
-neither starts Claude, and the job passes with a warning saying so.
+neither starts Claude, and the job passes with a warning saying so. Under a green check nobody
+reads that warning, so a repository where Claude is meant to run sets `require_token: true` under
+`with:`: an empty or missing token then fails the job. A usage limit passes either way, and a token
+that Claude refuses, because it is wrong, revoked or expired, fails either way.
 
 Pass the secret explicitly rather than with `secrets: inherit` — Semgrep's
 `yaml.github-actions.security.secrets-inherit` rule fails `make sast` on the inherited form.

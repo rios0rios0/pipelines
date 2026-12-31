@@ -19,12 +19,21 @@ on:
           autoupdate, which is not reviewed. Mirrors AUTOUPDATE_BRANCH_PREFIX in the
           basic-checks changelog gate, so one repository exempts the same branches from
           both. An empty string reviews them like any other pull request.
+      require_token:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Fail the job when CLAUDE_CODE_OAUTH_TOKEN is empty or not passed. Off by default: the
+          job then passes with a warning, which nobody reads under a green check. Turn it on
+          where Claude is meant to run, so that a missing secret shows. A usage limit passes
+          either way, and a token Claude refuses fails either way.
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
         description: |
           OAuth token used by the Claude Code action. When it is empty or not passed, Claude is
-          not started and the job passes with a warning saying so.
+          not started and the job passes with a warning saying so, or fails with `require_token`.
 
 # ONE review job covering three dimensions -- correctness, security, and software design --
 # in one prompt, posting ONE comment per pull request that later runs update in place. The
@@ -131,6 +140,7 @@ jobs:
         shell: 'bash'
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          REQUIRE_TOKEN: ${{ inputs.require_token }}
         run: |
           set -euo pipefail
           if [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
@@ -138,6 +148,10 @@ jobs:
             exit 0
           fi
           echo 'present=false' >> "${GITHUB_OUTPUT}"
+          if [ "${REQUIRE_TOKEN:-false}" = 'true' ]; then
+            echo '::error title=Claude did not run::CLAUDE_CODE_OAUTH_TOKEN is empty, so Claude was not started, and the caller sets require_token, so this job fails. The caller passes no token, or the secret is not set where this repository can read it.'
+            exit 1
+          fi
           echo '::warning title=Claude did not run::CLAUDE_CODE_OAUTH_TOKEN is empty, so Claude was not started and this job passes. The caller passes no token, or the secret is not set where this repository can read it; set it to turn Claude on.'
 
       - name: 'Checkout repository'

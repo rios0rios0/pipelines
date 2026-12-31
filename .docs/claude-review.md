@@ -241,7 +241,7 @@ failure fails it as before:
 
 | Reason | What the run left | Job |
 |--------|-------------------|-----|
-| `CLAUDE_CODE_OAUTH_TOKEN` empty or not passed | nothing: Claude is not started | passes, with a warning |
+| `CLAUDE_CODE_OAUTH_TOKEN` empty or not passed | nothing: Claude is not started | passes, with a warning; fails when the caller sets `require_token` |
 | A usage or rate limit | a last top-level assistant message whose `error` is `rate_limit` | passes, with a warning in the CLI's words (*"You've hit your weekly limit · resets …"*) |
 | No credit left | a last top-level assistant message whose `error` is `billing_error` | passes, with a warning |
 | Any other `error`: `authentication_failed`, `server_error`, `overloaded`, `unknown` (the 10 above), … | | fails |
@@ -274,7 +274,15 @@ limits (`model_requires_usage_credits`), and the API's own rate limits — and `
 plan"*. An overloaded API is not on the list because it cannot be told apart: the CLI reports
 repeated 529s as `server_error`, the kind of every other 5xx, and a 5xx that never goes away must
 keep failing where someone sees it. A revoked or expired token (`authentication_failed`) is a fault
-someone has to fix; an empty one is a setting.
+someone has to fix; an empty one is a setting, unless the caller says otherwise.
+
+**`require_token`** is how it says so. A limit goes away by itself, and an empty secret does not: a
+repository that calls the review and never got the secret shows a green `claude-review` on every
+pull request, and the warning under it is read by nobody. Only the caller knows whether that is a
+choice, so the input is off by default and changes nothing for a repository without a token. With it
+on, the first step fails on an empty token, and the rest of the table stays as it is: a usage limit
+passes, and a token that Claude refuses already failed. Both workflows have it, because they run the
+same script.
 
 The verdict fails closed. A file it cannot read, a kind it does not know, and a CLI that stops
 setting the field all fail the job, as every failure did before. What the run wrote reaches the log

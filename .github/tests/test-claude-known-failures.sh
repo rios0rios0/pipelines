@@ -5,7 +5,8 @@
 #
 #   `Check the Claude token`   before the action: an empty CLAUDE_CODE_OAUTH_TOKEN skips Claude
 #                              with a warning, where the action would post a tracking comment
-#                              and then fail on the missing credential;
+#                              and then fail on the missing credential. A caller that sets
+#                              `require_token` gets a failed job instead;
 #   `continue-on-error`        on the action's step, the one step allowed to fail;
 #   `Check why Claude failed`  after it, only when it failed: the job passes when the run ended
 #                              on a usage or rate limit (`rate_limit`, every HTTP 429) or on a
@@ -20,7 +21,7 @@
 #      after the token check runs without the token, the action's step is the only one that may
 #      fail, the verdict follows it and reads its execution file, and the token is optional;
 #   2. the token step: an empty or absent token skips Claude with a warning, a set one starts
-#      it, and the token never reaches the log;
+#      it, `require_token` turns the warning into a failure, and the token never reaches the log;
 #   3. the verdict, case by case, run against the execution file a real run wrote when the
 #      weekly limit was reached (`fixtures/claude-usage-limit.json`) and variations of it: the
 #      two known kinds pass with a warning, every other reason fails, and nothing a run wrote
@@ -105,6 +106,10 @@ for workflow in "${WORKFLOWS[@]}"; do
     'bash ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' \
     "$(yq_of "$workflow" "$TOKEN_STEP | .shell") $(yq_of "$workflow" "$TOKEN_STEP | .env.CLAUDE_CODE_OAUTH_TOKEN")"
 
+  assert_eq "...which fails the job on an empty one only for a caller that asks for it" \
+    'boolean false ${{ inputs.require_token }}' \
+    "$(yq_of "$workflow" '.on.workflow_call.inputs.require_token.type') $(yq_of "$workflow" '.on.workflow_call.inputs.require_token.default') $(yq_of "$workflow" "$TOKEN_STEP | .env.REQUIRE_TOKEN")"
+
   # Nothing between the token check and the verdict may run without the token: its `if:` is the
   # token gate, or asks whether an output of a step that is itself gated is 'true' -- a skipped
   # step has no outputs, so the comparison is false. That is how the mention responder's fork
@@ -156,10 +161,10 @@ VERDICT_SCRIPT="$WORK/reusable-claude-review-verdict.sh"
 echo ""
 echo "--- 2. The token ---"
 
-# token <value|<unset>> -- runs the extracted token step; leaves its output in OUT, its status in
-# RC and what it wrote to GITHUB_OUTPUT in STEP_OUTPUT.
+# token <value|<unset>> [require_token] -- runs the extracted token step; leaves its output in OUT,
+# its status in RC and what it wrote to GITHUB_OUTPUT in STEP_OUTPUT.
 token() {
-  local -a variables=(PATH="$PATH" GITHUB_OUTPUT="$WORK/github-output")
+  local -a variables=(PATH="$PATH" GITHUB_OUTPUT="$WORK/github-output" REQUIRE_TOKEN="${2:-false}")
   [[ "$1" == '<unset>' ]] || variables+=(CLAUDE_CODE_OAUTH_TOKEN="$1")
   rm -f "$WORK/github-output"
   RC=0
@@ -180,6 +185,16 @@ assert_eq "a token never passed skips Claude the same way" "0 present=false $SKI
 token 'fixture-token-placeholder'
 assert_eq "a token starts Claude" 'present=true' "$STEP_OUTPUT"
 assert_eq "...and prints nothing, the token least of all" "0 " "$RC $OUT"
+
+REQUIRED='::error title=Claude did not run::CLAUDE_CODE_OAUTH_TOKEN is empty, so Claude was not started, and the caller sets require_token, so this job fails. The caller passes no token, or the secret is not set where this repository can read it.'
+
+for value in '' '<unset>'; do
+  token "$value" true
+  assert_eq "a caller that requires the token fails without one ('$value')" "1 present=false $REQUIRED" "$RC $STEP_OUTPUT $OUT"
+done
+
+token 'fixture-token-placeholder' true
+assert_eq "...and starts Claude with one, printing nothing" "0 present=true " "$RC $STEP_OUTPUT $OUT"
 
 echo ""
 echo "--- 3. The verdict on a failed run ---"

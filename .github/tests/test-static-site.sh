@@ -121,13 +121,24 @@ guard configure
 refused "to replace the project's own configuration" 'has a wrangler.toml of its own'
 rm -f "$WORK/site/wrangler.toml"
 
-guard rollback CLOUDFLARE_VERSION_ID='version-before'
+# The Worker as the run of 1.2.3 left it, and as it is when the run of 1.2.4 came after.
+OURS='{"success":true,"result":{"deployments":[{"annotations":{"workers/message":"1.2.3"},"versions":[{"version_id":"version-ours","percentage":100}]}]}}'
+NEWER="${OURS//1.2.3/1.2.4}"
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS"
 holds "goes back to the version noted before" \
   "[ $CODE -eq 0 ] && grep -qF 'data = \"{\\\"strategy\\\":\\\"percentage\\\",\\\"versions\\\":[{\\\"version_id\\\":\\\"version-before\\\",\\\"percentage\\\":100}]' '$WORK/curl.stdin'"
-guard rollback CLOUDFLARE_VERSION_ID=''
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$NEWER"
+holds "leaves a newer release of another run alone, and says so" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF \"serves '1.2.4' and not '1.2.3'\" <<< \"\$OUT\""
+guard rollback CLOUDFLARE_VERSION_ID='version-before'
+holds "leaves a version without a message alone" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
+guard rollback CLOUDFLARE_VERSION_ID='version-ours' CURL_ANSWER="$OURS"
+holds "takes nothing back when the run published nothing" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'published nothing' <<< \"\$OUT\""
+guard rollback CLOUDFLARE_VERSION_ID='' CURL_ANSWER="$OURS"
 refused 'to go back when there is nothing before' "no earlier version of 'example'"
 guard rollback CLOUDFLARE_VERSION_ID='x' CURL_ANSWER='{"success":false,"errors":[{"message":"nope"}]}'
-refused 'to call a refused rollback done' 'the new version is still live'
+refused 'to change what it could not read' 'nothing was changed: nope'
 
 # A project with code of its own keeps its `wrangler.toml`; `complete` adds what differs between the two.
 OWN_CONFIG=$'main = \'worker.js\'\n\n[assets]\ndirectory = \'public\'\nbinding = \'ASSETS\'\n\n[observability.logs]\nenabled = true'
@@ -330,7 +341,15 @@ holds "no key is sent to a workers.dev address" \
   "grep -E '^ +headers: ' '$WORKFLOWS/static-cloudflare.yaml' | grep -qF \"inputs.staging_url, '.workers.dev') && secrets.smoke_headers\""
 # shellcheck disable=SC2016  # the expression is looked for as it is written
 holds "a rollback somebody asked for is never undone" \
-  "grep -A 1 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF '&& !inputs.allow_rollback'"
+  "[ \"\$(grep -c 'if: .*inputs.rollback_on_failure .*&& !inputs.allow_rollback' '$WORKFLOWS/static-cloudflare.yaml')\" -eq 2 ]"
+STATIC_JOBS="$("$YQ" -o json '.jobs' "$WORKFLOWS/static-cloudflare.yaml")"
+holds "a cancelled run and a broken publication are taken back too" \
+  "jq -e '[.[].steps[]? | select((.run // \"\") | endswith(\"run.sh rollback\")) | .if | startswith(\"(failure() || cancelled()) && \")] == [true, true]' <<< \"\$STATIC_JOBS\" > /dev/null"
+holds "what was published is checked in a cancelled run too" \
+  "jq -e '.[\"smoke-deployed_site\"].if == \"always() && needs.deployment-cloudflare.result == \u0027success\u0027\"' <<< \"\$STATIC_JOBS\" > /dev/null"
+# shellcheck disable=SC2016  # the expression is looked for as it is written
+holds "one Worker gets one deployment at a time" \
+  "jq -e '.[\"deployment-cloudflare\"].concurrency | .[\"cancel-in-progress\"] == false and (.group | startswith(\"cloudflare-worker-\") and contains(\"inputs.production_worker || inputs.staging_worker\"))' <<< \"\$STATIC_JOBS\" > /dev/null"
 
 # A job that runs out of time is cancelled, not failed.
 # shellcheck disable=SC2016  # the expression is looked for as it is written
@@ -470,10 +489,16 @@ for workflow in yarn dart; do
   else
     fail "$workflow: and is published to the environment it was before"
   fi
-  if [ "$(steps "$workflow" '$added[3].if')" = "failure() && steps.publish.outcome == 'success' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]; then
+  if [ "$(steps "$workflow" '$added[3].if')" = "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]; then
     pass "$workflow: goes back on production alone, and never on a rollback asked for"
   else
     fail "$workflow: goes back on production alone, and never on a rollback asked for"
+  fi
+  CONCURRENCY="$("$YQ" -o json '.jobs["deployment-cloudflare"].concurrency' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  if jq -e '.["cancel-in-progress"] == false and (.group | contains("format(\u0027cloudflare-worker-{0}\u0027, github.ref_type == \u0027tag\u0027 && inputs.production_worker || inputs.staging_worker) || format(") and contains("github.run_id"))' <<< "$CONCURRENCY" > /dev/null; then
+    pass "$workflow: one Worker gets one deployment at a time, and a caller without them waits for nobody"
+  else
+    fail "$workflow: one Worker gets one deployment at a time, and a caller without them waits for nobody"
   fi
   if steps "$workflow" '$added[2].env.SITE_HEADERS' | grep -qF "inputs.staging_url, '.workers.dev') && secrets.smoke_headers || ''"; then
     pass "$workflow: gives the project's check no key for a workers.dev address"

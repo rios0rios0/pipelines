@@ -149,8 +149,9 @@ on:
         required: false
         default: false
         description: |
-          When the check after a production release fails, make the version that was live before it live
-          again. The run stays red. Off by default, for the two Workers and for production only, and
+          When a production release fails or is cancelled after it began to publish, make the version
+          that was live before it live again, unless another run published meanwhile. The run stays
+          red. Off by default, for the two Workers and for production only, and
           never on a run with `allow_rollback`: the version before is then the one somebody just left.
       pages_project:
         type: 'string'
@@ -415,6 +416,12 @@ jobs:
     # not entitled to `production` cannot read its secrets, and `production` can refuse every ref
     # that is not a tag.
     environment: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+    # One deployment of a Worker at a time, so two releases cannot check, or take back, each other's
+    # version. GitHub keeps one more waiting: a third one takes its place. Without the two Workers the
+    # group is this job's own, and nothing waits.
+    concurrency:
+      group: "${{ inputs.target == 'workers' && inputs.production_worker != '' && format('cloudflare-worker-{0}', github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker) || format('cloudflare-{0}-{1}-{2}-{3}-{4}-{5}', github.run_id, github.run_attempt, inputs.deployment_environment, inputs.pages_project, inputs.pages_preview_branch, inputs.output_directory) }}"
+      cancel-in-progress: false
     # Only what is used, and only read. A called workflow can never hold more than its caller grants,
     # so requesting anything spare turns a working consumer into a permissions error --
     # `deployments: write` is the one to resist here, since `wrangler` records the deployment with
@@ -699,8 +706,10 @@ jobs:
           # A `workers.dev` address has no firewall in front of it, so no key goes there.
           SITE_HEADERS: "${{ !contains(github.ref_type == 'tag' && inputs.production_url || inputs.staging_url, '.workers.dev') && secrets.smoke_headers || '' }}"
 
+      # Also after a cancelled run and after a publication that failed: `wrangler deploy` makes the new
+      # version live first and does the rest afterwards. The script finds out what is live.
       - name: 'Go back to the version before'
-        if: "failure() && steps.publish.outcome == 'success' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback"
+        if: "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback"
         run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
         shell: 'bash'
         env:

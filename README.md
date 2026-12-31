@@ -715,12 +715,15 @@ The secrets are repository secrets: those of an environment never reach a workfl
 owner's repository.
 
 **Going back.** `rollback_on_failure: true` makes the version that was live before live again when
-the check after a release fails, runs out of its 30 minutes or is cancelled; the run stays red. It
-does nothing on a run with `allow_rollback`, where the version before is the one somebody just left.
-It also goes back when the check could not run at all, for example because an image or a package did
-not download. It cannot when GitHub ends the job without its last steps: the runner is lost,
-somebody forces the cancellation, or the job is cancelled before it starts. Then go back by hand.
-Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails
+the check after a release fails, runs out of its 30 minutes or is cancelled, and when the
+publication itself fails or is cancelled halfway; the run stays red. It goes back only from the
+version this run published: when another run published meanwhile, that version stays. Two deployments
+of one Worker never run at the same time; of those that wait, GitHub keeps the newest and cancels the
+others. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
+just left. It also goes back when the check could not run at all, for example because an image or a
+package did not download. It cannot when GitHub ends the job without its last steps: the runner is
+lost, somebody forces the cancellation, or the job is cancelled before it starts. Then go back by
+hand. Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails
 every time, because the old version is live.
 
 A site whose folder is made by a command names it in `prepare_command`, which runs before every
@@ -769,8 +772,17 @@ Workers, `deployment > cloudflare` does this:
    the build, so the code and the bundle get the same value. The project's file must not set any of
    these, nor a route: connect the domain to the Worker once, by hand.
 4. It publishes, and waits until the address answers the new version five times in a row.
-5. It runs `verify_command`. When a production release fails there, `rollback_on_failure` makes the
-   version before it live again. The run stays red.
+5. It runs `verify_command`. When a production release fails or is cancelled after it began to publish,
+   `rollback_on_failure` makes the version before it live again, unless another run published
+   meanwhile. The run stays red.
+
+One Worker gets one deployment at a time; of those that wait, GitHub keeps the newest and cancels the
+others.
+
+**A release from before the move.** The tag of a release made while the site was on Pages holds the
+workflow of that day, so `allow_rollback` on it publishes to Pages, which the address no longer shows,
+and the run can be green. Go back to such a release with a build made by hand, or in the dashboard
+under the Worker's "Deployments".
 
 Create the two Workers first, then the token: Manage account > Account API tokens > Create > Start
 from scratch > scope "Specified Workers" > these two > Editor. Such a token cannot create a Worker or

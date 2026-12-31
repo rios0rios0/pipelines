@@ -16,14 +16,16 @@
 #                      the Worker, its second addresses and the variables CLOUDFLARE_WORKER_VARS names.
 #   run.sh wait        after publishing: return when SITE_URL answers the version file of SITE_COMMIT,
 #                      five times in a row, because Cloudflare mixes old and new answers for a while.
-#   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again.
+#   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again, when the live
+#                      one is the one this run published. It leaves the Worker alone when this run
+#                      published nothing, or when somebody published another version meanwhile.
 #
 # Variables: SITE_ENVIRONMENT (`staging` or `production`), CLOUDFLARE_STAGING_WORKER,
 # CLOUDFLARE_PRODUCTION_WORKER; for `check` and `configure` SITE_URL, the address of that environment;
-# for `check` and `rollback` CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; for `check` SITE_VERSION
-# and, optionally, SITE_HEADERS (`Name: value` lines); for `configure` STATIC_SITE_DIRECTORY; for
-# `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell, separated by spaces or lines; for
-# `wait` SITE_URL, SITE_COMMIT, STATIC_VERSION_FILE and, optionally, SITE_HEADERS and SITE_USER_AGENT.
+# for `check` and `rollback` CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; for the same two
+# SITE_VERSION, the message of the deployment; for `check`, optionally, SITE_HEADERS (`Name: value`
+# lines); for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of
+# variables of this shell, separated by spaces or lines; for `wait` SITE_URL, SITE_COMMIT, STATIC_VERSION_FILE and, optionally, SITE_HEADERS and SITE_USER_AGENT.
 
 set -eu
 CLOUDFLARE_API_URL="${CLOUDFLARE_API_URL:-https://api.cloudflare.com/client/v4}"
@@ -69,6 +71,11 @@ api() {
       printf 'header = "Content-Type: application/json"\ndata = "%s"\n' "$(printf '%s' "$body" | sed 's/"/\\"/g')"
     fi
   } | curl --config -
+}
+
+# live_version <answer of `api GET`>: the version most visitors get, empty when there is none.
+live_version() {
+  printf '%s' "$1" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
 }
 
 # refusal <answer>: what Cloudflare says about a request it refused.
@@ -125,8 +132,7 @@ check() {
 
   echo "The Worker '$worker' exists, and this token reaches only the Workers it was made for."
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'version_id=%s\n' \
-      "$(printf '%s' "$answer" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty')" >> "$GITHUB_OUTPUT"
+    printf 'version_id=%s\n' "$(live_version "$answer")" >> "$GITHUB_OUTPUT"
   fi
 }
 
@@ -232,6 +238,21 @@ wait_for_version() {
 }
 
 rollback() {
+  require SITE_VERSION 'the version'
+  answer="$(api GET)" || fail "Cloudflare did not answer; '$worker' may still serve the version of this run"
+  [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
+    || fail "could not read which version of '$worker' is live, so nothing was changed: $(refusal "$answer")"
+  if [ "$(live_version "$answer")" = "${CLOUDFLARE_VERSION_ID:-}" ]; then
+    echo "This run published nothing to '$worker', so there is nothing to take back."
+    return 0
+  fi
+  # `wrangler deploy --message` leaves the version there. Another one is a release of another run, or
+  # what somebody published by hand: that one is not for this run to judge.
+  published="$(printf '%s' "$answer" | jq -r '.result.deployments[0].annotations["workers/message"] // empty')"
+  if [ "$published" != "$SITE_VERSION" ]; then
+    echo "::warning::'$worker' serves '${published:-a version without a message}' and not '$SITE_VERSION' of this run, so it was left as it is."
+    return 0
+  fi
   [ -n "${CLOUDFLARE_VERSION_ID:-}" ] || fail "there is no earlier version of '$worker' to go back to"
   body="$(jq --null-input --compact-output --arg id "$CLOUDFLARE_VERSION_ID" \
     '{strategy: "percentage", versions: [{version_id: $id, percentage: 100}],

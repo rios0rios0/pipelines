@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the way back of `static-cloudflare.yaml`, which could replace a newer release of another run: it now goes back only from the version its own run published, also after a cancelled run and after a publication that failed halfway, and one Worker gets one deployment at a time'
+time: '2026-12-31T22:09:38.040042529Z'

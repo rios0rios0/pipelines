@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the SonarQube report of JavaScript projects on Azure DevOps and GitLab CI, which failed whenever the server was briefly away: nothing retried `yarn sonar`, which now runs through `global/scripts/tools/sonarqube/retry.sh`, the retry `sonar-scanner` already had, taken out of `run.sh` and taught how the npm scanner reports a 5xx answer and a connection that is refused, reset, timed out or never resolved; for every language, a 5xx that the scanner engine reports as `HTTP code 503`, on the report upload, the task status or the quality gate, is now retried too'
+time: '2026-12-31T06:22:45.528968345Z'

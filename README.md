@@ -2678,10 +2678,13 @@ The ignore rules are written as `sonar.issue.ignore.multicriteria.fp<N>` entries
 server.
 
 **A server that is briefly away.** A SonarQube server that is restarting fails whichever call the scanner
-makes next, and the scanner exits with the same code a broken analysis gets. The runner therefore reads the
-scanner's output and runs it again only when an `ERROR` or `Caused by` line names a refused or reset
-connection, a timeout or a 5xx answer (Cloudflare's `521` included), and never once the quality gate has
-given its verdict. Any other failure fails at once, with the scanner's exit code.
+makes next, and the scanner exits with the same code a broken analysis gets. The runner therefore starts it
+through `global/scripts/tools/sonarqube/retry.sh`, which reads the scanner's output and runs it again only
+when an `ERROR` or `Caused by` line names a refused or reset connection, a timeout, a host name that does not
+resolve or a 5xx answer (Cloudflare's `521` included), and never once the quality gate has given its verdict.
+Any other failure fails at once, with the scanner's exit code. The JavaScript templates of Azure DevOps and
+GitLab CI run the project's own `sonar` script, which starts the npm scanner (`sonarqube-scanner`), through
+the same script: `retry.sh yarn sonar`.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|

@@ -49,7 +49,9 @@ steps:
     env:
       PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_MANAGEMENT }}
 
-  - script: yarn sonar
+  # `retry.sh` runs the project's `sonar` script again when the server was only briefly away.
+  - template: '../../../../global/abstracts/scripts-repo.yaml'
+  - script: $(Scripts.Directory)/global/scripts/tools/sonarqube/retry.sh yarn sonar
     workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
     displayName: 'Run SonarQube'
     # Explicit mapping so the secret `$(SONAR_TOKEN)` reaches the shell as

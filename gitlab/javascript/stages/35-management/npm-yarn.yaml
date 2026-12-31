@@ -16,7 +16,13 @@ report:sonarqube:
       - 'node_modules'
   script:
     - 'sed -i "s/\"extends\": \"\.\.\/\.\.\/tsconfig\.json\",/ /g" tsconfig.json'
-    - yarn && yarn sonar
+    # A `!reference` brings the checkout's lines without the two variables they read. They are filled in
+    # here because, declared on the job, they would outrank the ones a project sets at the top of its
+    # `.gitlab-ci.yml` to pin these scripts.
+    - export PIPELINES_REF="${PIPELINES_REF:-main}" PIPELINES_REPO="${PIPELINES_REPO:-https://github.com/rios0rios0/pipelines.git}"
+    - !reference [ .scripts-repo, before_script ]
+    # `retry.sh` runs the project's `sonar` script again when the server was only briefly away.
+    - yarn && $SCRIPTS_DIR/global/scripts/tools/sonarqube/retry.sh yarn sonar
   tags:
     - 'dev-gitlab-runner-onprem'
   rules: # TODO: this could be not duplicated using !reference

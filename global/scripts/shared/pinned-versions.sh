@@ -499,7 +499,7 @@ NETLIFY_CLI_SPEC="${NETLIFY_CLI_SPEC:-netlify-cli@27}"
 # dates the cooldown reads. No advisory database indexes the image's versions;
 # the image itself is scanned against the one it replaces before it moves.
 # Reviewing a bump: a new scanner CLI can reword the messages that
-# `global/scripts/tools/sonarqube/run.sh` reads to tell a server that was away
+# `global/scripts/tools/sonarqube/retry.sh` reads to tell a server that was away
 # from a broken analysis, which `make test ONLY=sonarqube-auto-derive` pins one shape at a time.
 # Tags have disappeared before (`6.2.1`, which these pipelines once pulled, no
 # longer exists); should the pinned one go, its lookup fails, and with it the

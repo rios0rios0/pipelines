@@ -211,12 +211,12 @@ CODEQL_BUNDLE_SHA256_LINUX64="3305b7323394d5a0e31b1804bdb6869ecb79417d14b8a7d1ae
 # upstream: github-release google/osv-scanner
 # osv: Go github.com/google/osv-scanner/v2
 # checksums: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_SHA256SUMS
-OSV_SCANNER_PINNED_VERSION="2.8.0"
+OSV_SCANNER_PINNED_VERSION="2.8.1"
 OSV_SCANNER_VERSION="${OSV_SCANNER_VERSION:-${OSV_SCANNER_PINNED_VERSION}}"
 # asset: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_amd64
-OSV_SCANNER_SHA256_AMD64="8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494"
+OSV_SCANNER_SHA256_AMD64="57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"
 # asset: https://github.com/google/osv-scanner/releases/download/v{version}/osv-scanner_linux_arm64
-OSV_SCANNER_SHA256_ARM64="ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63"
+OSV_SCANNER_SHA256_ARM64="883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc"
 
 # Checkov, the IaC misconfiguration scanner. It ships no binary -- it is a PyPI
 # package -- so it is written as a pinned version with a digest rather than as a
@@ -227,10 +227,10 @@ OSV_SCANNER_SHA256_ARM64="ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509
 # digest the way it does for any release binary. The wheel's dependencies are
 # resolved by pip within the ranges the wheel declares, binary-only.
 # upstream: pypi checkov
-CHECKOV_PINNED_VERSION="3.4.15"
+CHECKOV_PINNED_VERSION="3.4.16"
 CHECKOV_VERSION="${CHECKOV_VERSION:-${CHECKOV_PINNED_VERSION}}"
 # asset: https://files.pythonhosted.org/packages/py3/c/checkov/checkov-{version}-py3-none-any.whl
-CHECKOV_SHA256="a317eefbf599a08d832dfce6bab33d38bcc229f1abdd3a818b6eccc3ffeb06f0"
+CHECKOV_SHA256="a95ac79cca034a6c96a6a3e12607103e4d3380dd169c4ed02e1d6bf443fb1a38"
 
 # --- Language tooling --------------------------------------------------------
 
@@ -418,12 +418,12 @@ KUBERNETES_JSON_SCHEMA_VERSION="${KUBERNETES_JSON_SCHEMA_VERSION:-${KUBERNETES_J
 # upstream: github-release superfly/flyctl
 # osv: Go github.com/superfly/flyctl
 # checksums: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_checksums.txt
-FLYCTL_PINNED_VERSION="0.5.38"
+FLYCTL_PINNED_VERSION="0.5.41"
 FLYCTL_VERSION="${FLYCTL_VERSION:-${FLYCTL_PINNED_VERSION}}"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_x86_64.tar.gz
-FLYCTL_SHA256_X86_64="14803c114f6fa127b84040e674bb59c59a0b02a6c4b028de522a6a7530ed3940"
+FLYCTL_SHA256_X86_64="dc28468e4c998e3c2f40dbd20cb76ab78a00e79300617706eb4f5bbd25abd303"
 # asset: https://github.com/superfly/flyctl/releases/download/v{version}/flyctl_{version}_Linux_arm64.tar.gz
-FLYCTL_SHA256_ARM64="4cc1a32741acc4cb566857b9d7edb2c852040fd969a3d12119b67bdde9de74c4"
+FLYCTL_SHA256_ARM64="77c9b1c8e19fecb04d59cad74dfa7d3a2be8a94a430f9d940cda6c1f603ca813"
 
 # crane, from google/go-containerregistry. The Fly.io deploy copies the image
 # the pipeline already delivered into registry.fly.io with it -- registry to
@@ -589,7 +589,7 @@ CYCLONEDX_GOMOD_VERSION="${CYCLONEDX_GOMOD_VERSION:-${CYCLONEDX_GOMOD_PINNED_VER
 # underneath a consumer afterwards.
 #
 # upstream: pypi pdm
-PDM_SPEC="${PDM_SPEC:-pdm==2.29.8}"
+PDM_SPEC="${PDM_SPEC:-pdm==2.30.0}"
 # PDM does not pin its own dependencies, and `unearth` 0.19.0 (2026-10-27) breaks
 # PDM 2.29.2 at install (`super(type, obj): obj (instance of PDMPyPIClient) is
 # not an instance or subtype of type (Client)`), so it is installed beside PDM in
@@ -613,4 +613,4 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 # upstream: rubygems debride
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
-KNIP_SPEC="${KNIP_SPEC:-knip@6.57.0}"
+KNIP_SPEC="${KNIP_SPEC:-knip@6.58.0}"

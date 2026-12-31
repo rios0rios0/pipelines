@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the end-to-end options of the Azure DevOps JavaScript tests stage to the Yarn library pipeline (`azure-devops/javascript/yarn-library.yaml`), which left `test:e2e` out for every library: `ENABLE_E2E_TESTS`, `E2E_RUNNER`, `E2E_SHARDS`, `E2E_VM_IMAGE` and `ENABLE_E2E_GATE` now reach the stage with its own defaults, except that `ENABLE_E2E_TESTS` is `false`, so a library that sets none of them keeps the jobs it had'
+time: '2026-12-31T19:59:05.598388976Z'

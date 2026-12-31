@@ -1801,8 +1801,20 @@ The project uses Yarn 2 or newer, names its version in `packageManager`, and def
 | `lint`          | `style:eslint`            | lints the sources                                                    |
 | `test:coverage` | `test:all`, `test:shard`  | writes `junit.xml`, `coverage/lcov.info` and `coverage/cobertura-coverage.xml` |
 | `pack:check`    | `test:package`, `publish:prod` | builds the library and checks what publishing it would ship     |
+| `e2e`           | `test:e2e`, when turned on | runs `playwright test`                                              |
 | `sonar`         | `report:sonarqube`        | runs the SonarQube scanner                                           |
 | `sbom`          | `report:dependency-track` | writes the CycloneDX BOM to `build/reports/bom.json`                 |
+
+A library whose screens are tested in a browser turns `test:e2e` on, which is off by default:
+
+```yaml
+      ENABLE_E2E_TESTS: true
+      E2E_RUNNER: 'playwright'
+      ENABLE_E2E_GATE: true  # Optional: a failing test keeps a bump from being tagged
+```
+
+`E2E_SHARDS` and `E2E_VM_IMAGE` are there too. The next section says what each option does and where the
+job reads its reports.
 
 `publish:prod` publishes with `yarn npm publish` only when all of this holds, since a published version
 cannot be replaced:

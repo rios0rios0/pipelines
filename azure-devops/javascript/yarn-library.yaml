@@ -12,6 +12,30 @@ parameters:
   - name: 'TEST_SHARDS'
     type: 'number'
     default: 1
+  # Whether `test:e2e` runs the project's end-to-end tests. `false`, the default, adds no job. The four
+  # options after it are the tests stage's, with its defaults, and change nothing while this is `false`.
+  - name: 'ENABLE_E2E_TESTS'
+    type: 'boolean'
+    default: false
+  # `cypress`, the default, runs the project's `cy:parallel`; `playwright` runs its `e2e`, on Chromium.
+  - name: 'E2E_RUNNER'
+    type: 'string'
+    default: 'cypress'
+    values: [ 'cypress', 'playwright' ]
+  # How many jobs share the Playwright tests. `cy:parallel` splits its own run, so Cypress ignores it.
+  - name: 'E2E_SHARDS'
+    type: 'number'
+    default: 1
+  # The Microsoft-hosted image `test:e2e` runs on, for a browser that does not support the pipeline's
+  # own yet. Empty, the default, keeps the pipeline's pool.
+  - name: 'E2E_VM_IMAGE'
+    type: 'string'
+    default: ''
+  # Whether a failing end-to-end test fails the tests stage, and so keeps a bump from being tagged.
+  # `false`, the default, keeps the job advisory.
+  - name: 'ENABLE_E2E_GATE'
+    type: 'boolean'
+    default: false
   # Runs first in every job that runs one of the project's scripts. Without lifecycle scripts, as
   # everywhere in this library; a project that needs them drops `--mode=skip-build`.
   - name: 'INSTALL_COMMAND'
@@ -47,7 +71,11 @@ stages:
       COBERTURA_RELATIVE_PATH: 'coverage/cobertura-coverage.xml'
       LCOV_RELATIVE_PATH: 'coverage/lcov.info'
       TEST_SHARDS: ${{ parameters.TEST_SHARDS }}
-      ENABLE_E2E_TESTS: false
+      ENABLE_E2E_TESTS: ${{ parameters.ENABLE_E2E_TESTS }}
+      E2E_RUNNER: ${{ parameters.E2E_RUNNER }}
+      E2E_SHARDS: ${{ parameters.E2E_SHARDS }}
+      E2E_VM_IMAGE: ${{ parameters.E2E_VM_IMAGE }}
+      ENABLE_E2E_GATE: ${{ parameters.ENABLE_E2E_GATE }}
       ENABLE_PACKAGE_CHECK: true
       NPM_SCOPE: ${{ parameters.NPM_SCOPE }}
       DEPENDS_ON: []

@@ -15,12 +15,14 @@ type canary struct {
 }
 
 // The step each of the two gates runs in, as every deployment workflow writes it: both take the
-// workflow's own rollback input.
+// workflow's own rollback input, and the guard its default-branch one too.
 const (
 	rollbackWiring = "        with: { allow_rollback: '${{ inputs.allow_rollback }}' }\n"
-	guardStep      = "        uses: '" + deploymentStage + guardAction + "@main'\n" + rollbackWiring
-	gateStep       = "      - uses: '" + deploymentStage + gateAction + "@main'\n" + rollbackWiring
-	deployStep     = "      - uses: '" + deploymentStage + "flyio@main'\n"
+	branchWiring   = ", require_default_branch: '${{ inputs.require_default_branch }}'"
+	guardStep      = "        uses: '" + deploymentStage + guardAction + "@main'\n" +
+		"        with: { allow_rollback: '${{ inputs.allow_rollback }}'" + branchWiring + " }\n"
+	gateStep   = "      - uses: '" + deploymentStage + gateAction + "@main'\n" + rollbackWiring
+	deployStep = "      - uses: '" + deploymentStage + "flyio@main'\n"
 )
 
 // guardedWorkflow is a deployment workflow wired the way every one here must be. The deployment
@@ -31,6 +33,7 @@ func guardedWorkflow(condition string) string {
 		"  workflow_call:",
 		"    inputs:",
 		"      allow_rollback: { type: 'boolean', required: false, default: false }",
+		"      require_default_branch: { type: 'boolean', required: false, default: false }",
 		"jobs:",
 		"  base: { uses: 'rios0rios0/pipelines/.github/workflows/go-docker.yaml@main' }",
 		"  deployment-release-guard:",
@@ -75,6 +78,10 @@ func canaries() []canary {
 		{"the guard in an environment", strings.Replace(guarded, "    name: 'deployment > release-guard'",
 			"    name: 'deployment > release-guard'\n    environment: 'production'", 1), 1},
 		{"a rollback on by default", strings.Replace(guarded, "default: false", "default: true", 1), 1},
+		{"a default branch required of every caller", strings.Replace(guarded,
+			"require_default_branch: { type: 'boolean', required: false, default: false",
+			"require_default_branch: { type: 'boolean', required: false, default: true", 1), 1},
+		{"a guard not told to require the default branch", strings.Replace(guarded, branchWiring, "", 1), 1},
 		{"a constant rollback", constant(guardStep), 1},
 		{"a constant rollback handed to the check gate", constant(gateStep), 1},
 		{"a check gate handed no rollback",

@@ -3544,6 +3544,7 @@ the run's tag with the highest [SemVer](https://semver.org/) tag in the reposito
 | older than the newest release | **no**: the deployment job is skipped, and the guard's job summary and a warning annotation say why |
 | older, on a `workflow_dispatch` run with `allow_rollback: true` | yes: a rollback, on purpose |
 | a name that is not a SemVer version (`release-2026`, `app/1.2.3`), or the repository has no SemVer tag | yes, exactly as before |
+| any, on a commit that is not in the default branch, when the caller sets `require_default_branch: true` | **no**, a rollback included |
 | none: a branch run | yes, exactly as before |
 
 Precedence is SemVer's own (section 11): `1.0.0` outranks `1.0.0-rc.1`, which `sort -V` and a plain
@@ -3558,6 +3559,30 @@ entered, no protection rule asks anyone to approve a rollback nobody requested, 
 had happened, or skip the remaining steps and leave a deployment record saying the old tag shipped.
 On a branch run the guard runs no step and answers yes; it runs there at all because `require-checks`
 wants every job the deployment `needs:` to have finished `success`.
+
+**Only commits of the default branch.** A tag can be put on any commit, also on one that was never
+reviewed or merged, and its run deploys that commit. `require_default_branch: true` refuses it:
+
+```yaml
+jobs:
+  default:
+    uses: 'rios0rios0/pipelines/.github/workflows/go-flyio.yaml@main'
+    with:
+      require_default_branch: true
+```
+
+The guard asks GitHub to compare the default branch with the tagged commit, and deploys only when
+the branch holds it. It judges every tag, one that names no version included, and a rollback too: an
+older release of the default branch is still in it. When GitHub does not answer there is no verdict,
+the guard's job fails and nothing is deployed. The jobs before the guard run as before, so
+`go-flyio.yaml` and `go-render.yaml` still push the tag's image to the registry. It is off by
+default, because a repository that releases from a maintenance branch tags commits the default
+branch never holds.
+
+It stops **mistakes**, not a person who means to get around it. Whoever can push a branch can change
+the workflow in that branch, take the input out, tag the commit, and still read the secrets the run
+can read. Only GitHub's own rules close that: an environment that limits who and what may deploy, and
+protected tags. A private repository has them only on a paid plan.
 
 **Rolling back on purpose.** Declare a dispatch input and pass it through. The guard honours it on a
 `workflow_dispatch` run only, so a constant `true` wired by mistake cannot reopen the hole:
@@ -3624,13 +3649,14 @@ stood in for, and so does a warning on the run.
 check runs, which may be gone by then as well, and it changes nothing while they are still there.
 
 The verdict comes from `global/scripts/deploy/release-guard/run.sh`, which reads the run's tag the
-way GitHub Actions, GitLab CI and Azure DevOps each name it, so any of the three can call it. Only the
-five GitHub deployment workflows run it. The GitLab CI and Azure DevOps hosting templates deploy on
+way GitHub Actions, GitLab CI and Azure DevOps each name it, so any of the three can call it
+(`require_default_branch` alone asks GitHub, and works there only). Only the
+six GitHub deployment workflows run it. The GitLab CI and Azure DevOps hosting templates deploy on
 the default branch, or wherever a consumer includes them. The infrastructure deployments that do run
 on a tag (GitLab CI's `k8s-deployment` and `sam` `deployment:prod`, Azure DevOps' Go and JavaScript
 `deployment` stages) deploy to environments their consumers name, and adding the guard to them is
 those consumers' decision. `make test ONLY=release-guard` holds the precedence, every verdict above,
-the remote listing (against a fixture remote, offline) and the wiring of every deployment workflow.
+the remote listing (against a fixture remote, offline), the default branch and the wiring of every deployment workflow.
 
 ### Credentials
 

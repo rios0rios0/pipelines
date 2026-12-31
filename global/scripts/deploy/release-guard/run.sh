@@ -20,6 +20,13 @@
 # branch, a tag that names no SemVer version, a repository whose tags name
 # none. Those behave exactly as they did before this guard existed.
 #
+# A caller can ask for one thing more: that the tagged commit is IN the default
+# branch. A tag can be put on any commit, one no review or check of the default
+# branch ever saw included, and its run deploys that commit. It is off unless
+# asked for, and it stops MISTAKES only: whoever can push a branch can change the
+# workflow in it, and with it this check, and still reach the secrets. Protected
+# tags and an environment that names who may deploy are what close that.
+#
 # The rule and why each part of it is shaped this way:
 #
 #   - The newest release is read from the REMOTE (`git ls-remote`), not from the
@@ -34,6 +41,10 @@
 #   - A guard that cannot read the tags reaches NO verdict and exits 1. Waving
 #     the deploy through would make the outage this guard is least able to see
 #     the one in which it approves a rollback.
+#   - The default branch is judged first and for EVERY tag, one that names no
+#     version and a rollback included: neither is a reason to deploy a commit
+#     from outside it, and an old release of the default branch is still in it.
+#   - GitHub is asked, not the clone, which holds one commit and no history.
 #
 # Environment:
 #
@@ -59,6 +70,17 @@
 #   RELEASE_GUARD_ROLLBACK_HINT   The sentence telling a reader of a refusal how
 #                                 to roll back on purpose, since that depends on
 #                                 how the caller wired this guard.
+#   RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH
+#                                 `true` refuses a tag whose commit is not in the
+#                                 default branch. Empty or `false` does not ask;
+#                                 anything else is an error, since a typo must
+#                                 not switch a check off in silence. It asks
+#                                 GitHub, so it works on GitHub Actions only.
+#   RELEASE_GUARD_DEFAULT_BRANCH  The branch it must be in, by name. Read only
+#                                 with the flag above, as are the next three.
+#   GITHUB_REPOSITORY, GITHUB_SHA The repository, and the commit being deployed.
+#   GITHUB_API_URL                The API (default `https://api.github.com`).
+#   GH_TOKEN                      A token with `contents: read`.
 #
 # The verdict is `deploy=true` or `deploy=false`, with `newest=<tag>` when the
 # tag was compared: printed, written to `$REPORT_PATH/verdict.txt`, and on
@@ -72,6 +94,7 @@ fi
 TOOL_NAME="release-guard" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
 . "$SCRIPTS_DIR/global/scripts/deploy/common.sh"
 . "$SCRIPTS_DIR/global/scripts/shared/semver.sh"
+. "$SCRIPTS_DIR/global/scripts/shared/github-api.sh"
 
 RG_REMOTE="${RELEASE_GUARD_REMOTE:-origin}"
 RG_HINT="${RELEASE_GUARD_ROLLBACK_HINT:-To roll back on purpose, run the workflow by hand on this tag with \`allow_rollback\` set to \`true\`.}"
@@ -122,6 +145,59 @@ if [ -z "$RG_TAG" ]; then
   echo "Not a tag run: there is no release to compare, so the deploy goes ahead as before."
   rg_verdict 'true'
 fi
+
+# rg_no_answer <why>: the default branch could not be judged, so nothing is.
+rg_no_answer() {
+  echo "ERROR: $1" >&2
+  echo "Whether the tagged commit is in the default branch is not known. No verdict was reached, so nothing is deployed." >&2
+  exit 1
+}
+
+# rg_require_default_branch
+#
+# Returns when the commit being deployed is in the default branch, and records a
+# refusal when it is not. GitHub compares the branch with the commit: `identical`
+# and `behind` say the commit has nothing the branch lacks, `ahead` and `diverged`
+# that it has. The base is spelled `refs/heads/`, so a tag named like the branch
+# cannot stand in for it, and the second page of one commit each leaves the
+# changed files, which only the first page carries, out of the answer.
+rg_require_default_branch() {
+  [ -n "${RELEASE_GUARD_DEFAULT_BRANCH:-}" ] || rg_no_answer "RELEASE_GUARD_DEFAULT_BRANCH is empty."
+  [ -n "${GITHUB_REPOSITORY:-}" ] || rg_no_answer "GITHUB_REPOSITORY is empty: this check asks GitHub, so it runs on GitHub Actions only."
+  [ -n "${GITHUB_SHA:-}" ] || rg_no_answer "GITHUB_SHA is empty."
+  command -v jq > /dev/null 2>&1 || rg_no_answer "'jq' is required to read GitHub's answer but is not installed."
+
+  _rg_answer="$REPORT_PATH/compare.json"
+  _rg_base="refs/heads/$(github_api_tag_path "$RELEASE_GUARD_DEFAULT_BRANCH")"
+  _rg_status="$(github_api GET \
+    "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/compare/$_rg_base...$GITHUB_SHA?per_page=1&page=2" \
+    "$_rg_answer")"
+  [ "$_rg_status" = '200' ] ||
+    rg_no_answer "GitHub answered HTTP $_rg_status when asked to compare $GITHUB_SHA with '$RELEASE_GUARD_DEFAULT_BRANCH': $(github_api_excerpt "$_rg_answer")"
+
+  _rg_relation="$(jq -r '.status? // empty' "$_rg_answer" 2> /dev/null)"
+  case "$_rg_relation" in
+    identical | behind)
+      echo "The commit $GITHUB_SHA is in '$RELEASE_GUARD_DEFAULT_BRANCH', the default branch."
+      ;;
+    ahead | diverged)
+      echo "The commit $GITHUB_SHA is not in '$RELEASE_GUARD_DEFAULT_BRANCH', the default branch: the tag is NOT deployed."
+      echo "Merge the commit first, then tag the commit that is in the branch."
+      if [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
+        echo "::warning title=Release guard::the tagged commit $GITHUB_SHA is not in the default branch, so it was not deployed"
+      fi
+      rg_summary "**Release guard:** the tagged commit \`$GITHUB_SHA\` is not in \`$RELEASE_GUARD_DEFAULT_BRANCH\`, the default branch, so it is **not deployed**. Merge the commit first, then tag the commit that is in the branch."
+      rg_verdict 'false'
+      ;;
+    *) rg_no_answer "GitHub's comparison of $GITHUB_SHA with '$RELEASE_GUARD_DEFAULT_BRANCH' holds no status this guard knows." ;;
+  esac
+}
+
+case "${RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH:-false}" in
+  true) rg_require_default_branch ;;
+  false) ;;
+  *) rg_no_answer "RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH must be 'true' or 'false'." ;;
+esac
 
 # A name that is not a version cannot be ordered, and guessing an order for it
 # would refuse deploys that have always worked. It deploys exactly as before.

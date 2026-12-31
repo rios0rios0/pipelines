@@ -220,6 +220,26 @@ on:
           proves the checks that block the toolchain workflow it waited for, not one that only
           reports (a job-level `continue-on-error`), so roll back only to a release that has
           already run in production.
+      require_default_branch:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Deploy a tag only when its commit is in the repository's default branch. Off by default,
+          and it changes nothing on a branch run.
+
+          A tag can be put on any commit, also on one that was never reviewed or merged, and its run
+          deploys that commit. When this is on, `deployment > release-guard` asks GitHub whether the
+          default branch holds the tagged commit, and skips the deployment when it does not. It
+          fails, and nothing is deployed, when GitHub does not answer. It holds for every tag, one
+          that names no version included, and for `allow_rollback` too: an older release of the
+          default branch is still in it. The jobs before the guard run as before.
+
+          It stops MISTAKES, not a person who means to get around it. Whoever can push a branch can
+          change the workflow in that branch, take this input out, tag the commit, and still read
+          the secrets the run can read. Only GitHub's own rules close that: an environment that
+          limits who and what may deploy, and protected tags. A private repository has them only on
+          a paid plan.
     secrets:
       sonar_token:
         description: 'SonarQube authentication token'
@@ -308,6 +328,7 @@ jobs:
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
         with:
           allow_rollback: "${{ inputs.allow_rollback }}"
+          require_default_branch: "${{ inputs.require_default_branch }}"
     needs: [ 'yarn' ]
     if: "!cancelled() && !failure() && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"
 

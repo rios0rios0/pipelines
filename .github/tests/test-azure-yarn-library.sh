@@ -73,6 +73,12 @@ declared() {
   NAME="$name" "$YQ" eval '.parameters[] | select(.name == strenv(NAME)) | .type + "|" + (.default | tostring)' "$file"
 }
 
+# parameter <file> <parameter> -- all it declares, on one line, the values it accepts included.
+parameter() {
+  local file="$1" name="$2"
+  NAME="$name" "$YQ" eval '.parameters[] | select(.name == strenv(NAME)) | @json' "$file"
+}
+
 # step_script <file> <display name> -- the script of a step, wherever in the file it is.
 step_script() {
   local file="$1" name="$2"
@@ -113,6 +119,13 @@ done
 TESTS_STAGE="$JAVASCRIPT/stages/30-tests/yarn.yaml"
 assert_equals "the suite runs in one job unless the consumer asks for more" 'number|1' "$(declared "$TESTS_STAGE" TEST_SHARDS)"
 assert_equals "...with the end-to-end tests" 'boolean|true' "$(declared "$TESTS_STAGE" ENABLE_E2E_TESTS)"
+assert_equals "...which a library has only when it says so" 'boolean|false' "$(declared "$ENTRY_POINT" ENABLE_E2E_TESTS)"
+for parameter in ENABLE_E2E_TESTS E2E_RUNNER E2E_SHARDS E2E_VM_IMAGE ENABLE_E2E_GATE; do
+  assert_equals "$parameter reaches the library's tests" "\${{ parameters.$parameter }}" \
+    "$(NAME="$parameter" "$YQ" eval '.stages[] | select(.template == "stages/30-tests/*") | .parameters[strenv(NAME)]' "$ENTRY_POINT")"
+  [[ "$parameter" == 'ENABLE_E2E_TESTS' ]] || assert_equals "...declared as the tests stage declares it" \
+    "$(parameter "$TESTS_STAGE" "$parameter")" "$(parameter "$ENTRY_POINT" "$parameter")"
+done
 assert_equals "...and without the package check" 'boolean|false' "$(declared "$TESTS_STAGE" ENABLE_PACKAGE_CHECK)"
 for parameter in JUNIT_RELATIVE_PATH COBERTURA_RELATIVE_PATH LCOV_RELATIVE_PATH; do
   assert_equals "$parameter defaults to what the step it is forwarded to always read" \

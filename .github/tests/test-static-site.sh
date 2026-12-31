@@ -46,6 +46,7 @@ printf '%s\n' "$asked" >> "$WORK/curl.stdin"
 case "$asked" in
   *'/accounts/fixture-account/pages/projects"'*) printf '%s' "$PAGES_STATUS" ;;
   *'/accounts/fixture-account/workers/subdomain"'*) printf '%s' "$WORKERS_STATUS" ;;
+  *'"https://example.com/"'*) printf '%s' "${SITE_STATUS:-200}" ;;
   *) printf '%s' "$CURL_ANSWER" ;;
 esac
 STUB
@@ -135,6 +136,22 @@ holds "leaves a version without a message alone" "[ $CODE -eq 0 ] && ! grep -q '
 guard rollback CLOUDFLARE_VERSION_ID='version-ours' CURL_ANSWER="$OURS"
 holds "takes nothing back when the run published nothing" \
   "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'published nothing' <<< \"\$OUT\""
+KEY='X-Fixture: fixture-key-placeholder'
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403'
+holds "keeps a release its check could not see, because the firewall refused the machine" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'saw the firewall and not the page' <<< \"\$OUT\""
+for answered in 200 404 500 000; do
+  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS="$answered"
+  holds "goes back from a broken page that answers $answered" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
+done
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403'
+refused 'to publish what the check afterwards could not see' 'nothing was published'
+holds "shows the site its key on stdin alone" \
+  "grep -qxF 'header = \"$KEY\"' '$WORK/curl.stdin' && ! grep -q 'fixture-key' '$WORK/curl.argv'"
+guard check SITE_HEADERS="$KEY" SITE_STATUS='404'
+holds "publishes to an address that shows nothing yet" "[ $CODE -eq 0 ]"
+guard check SITE_STATUS='403'
+holds "asks no firewall that was given no key" "[ $CODE -eq 0 ]"
 guard rollback CLOUDFLARE_VERSION_ID='' CURL_ANSWER="$OURS"
 refused 'to go back when there is nothing before' "no earlier version of 'example'"
 guard rollback CLOUDFLARE_VERSION_ID='x' CURL_ANSWER='{"success":false,"errors":[{"message":"nope"}]}'
@@ -340,13 +357,17 @@ holds "a deployment requires only checks that exist (unknown:$unknown)" "[ -z '$
 holds "no key is sent to a workers.dev address" \
   "grep -E '^ +headers: ' '$WORKFLOWS/static-cloudflare.yaml' | grep -qF \"inputs.staging_url, '.workers.dev') && secrets.smoke_headers\""
 # shellcheck disable=SC2016  # the expression is looked for as it is written
+for workflow in yarn dart static; do
+  holds "$workflow: every way back can ask the firewall" \
+    "[ \"\$(grep -A14 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml' | grep -c 'SITE_HEADERS:')\" -eq \"\$(grep -c 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml')\" ]"
+done
 holds "a rollback somebody asked for is never undone" \
   "[ \"\$(grep -c 'if: .*inputs.rollback_on_failure .*&& !inputs.allow_rollback' '$WORKFLOWS/static-cloudflare.yaml')\" -eq 2 ]"
 STATIC_JOBS="$("$YQ" -o json '.jobs' "$WORKFLOWS/static-cloudflare.yaml")"
 holds "a cancelled run and a broken publication are taken back too" \
   "jq -e '[.[].steps[]? | select((.run // \"\") | endswith(\"run.sh rollback\")) | .if | startswith(\"(failure() || cancelled()) && \")] == [true, true]' <<< \"\$STATIC_JOBS\" > /dev/null"
 holds "what was published is checked in a cancelled run too" \
-  "jq -e '.[\"smoke-deployed_site\"].if == \"always() && needs.deployment-cloudflare.result == \u0027success\u0027\"' <<< \"\$STATIC_JOBS\" > /dev/null"
+  "jq -e '.[\"smoke-deployed_site\"].if == \"(!cancelled() && needs.deployment-cloudflare.result == \u0027success\u0027) || (cancelled() && needs.deployment-cloudflare.result == \u0027success\u0027)\"' <<< \"\$STATIC_JOBS\" > /dev/null"
 # shellcheck disable=SC2016  # the expression is looked for as it is written
 holds "one Worker gets one deployment at a time" \
   "jq -e '.[\"deployment-cloudflare\"].concurrency | .[\"cancel-in-progress\"] == false and (.group | startswith(\"cloudflare-worker-\") and contains(\"inputs.production_worker || inputs.staging_worker\"))' <<< \"\$STATIC_JOBS\" > /dev/null"

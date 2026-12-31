@@ -719,7 +719,9 @@ the check after a release fails, runs out of its 30 minutes or is cancelled, and
 publication itself fails or is cancelled halfway; the run stays red. It goes back only from the
 version this run published: when another run published meanwhile, that version stays. Two deployments
 of one Worker never run at the same time; of those that wait, GitHub keeps the newest and cancels the
-others. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
+others. When the site's firewall refuses the machine although it shows the key in `smoke_headers`, the
+check saw no page, so the release stays. The same question is asked before publishing, and then nothing
+is published. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
 just left. It also goes back when the check could not run at all, for example because an image or a
 package did not download. It cannot when GitHub ends the job without its last steps: the runner is
 lost, somebody forces the cancellation, or the job is cancelled before it starts. Then go back by

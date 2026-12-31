@@ -716,6 +716,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
           CLOUDFLARE_VERSION_ID: "${{ steps.worker.outputs.version_id }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
     needs: [ 'yarn', 'deployment-release-guard' ]
     # `!failure()` rather than `success()` so a skipped upstream job does not take the deploy with
     # it -- on a tag every job inside `yarn.yaml` skips, and a bare `needs:` would stop production

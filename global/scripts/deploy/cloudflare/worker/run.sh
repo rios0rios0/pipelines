@@ -18,14 +18,15 @@
 #                      five times in a row, because Cloudflare mixes old and new answers for a while.
 #   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again, when the live
 #                      one is the one this run published. It leaves the Worker alone when this run
-#                      published nothing, or when somebody published another version meanwhile.
+#                      published nothing, when somebody published another version meanwhile, or when the
+#                      site's firewall refuses this machine, whose check then says nothing about the page.
 #
 # Variables: SITE_ENVIRONMENT (`staging` or `production`), CLOUDFLARE_STAGING_WORKER,
-# CLOUDFLARE_PRODUCTION_WORKER; for `check` and `configure` SITE_URL, the address of that environment;
-# for `check` and `rollback` CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; for the same two
-# SITE_VERSION, the message of the deployment; for `check`, optionally, SITE_HEADERS (`Name: value`
-# lines); for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of
-# variables of this shell, separated by spaces or lines; for `wait` SITE_URL, SITE_COMMIT, STATIC_VERSION_FILE and, optionally, SITE_HEADERS and SITE_USER_AGENT.
+# CLOUDFLARE_PRODUCTION_WORKER; SITE_URL, the address of that environment; for `check` and `rollback`
+# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SITE_VERSION (the message of the deployment) and,
+# optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
+# separated by spaces or lines; for `wait` SITE_COMMIT, STATIC_VERSION_FILE and, optionally,
+# SITE_HEADERS and SITE_USER_AGENT.
 
 set -eu
 CLOUDFLARE_API_URL="${CLOUDFLARE_API_URL:-https://api.cloudflare.com/client/v4}"
@@ -104,6 +105,27 @@ is_workers_dev() {
   esac
 }
 
+# site_request <path>: one request to the site as its firewall knows our checks, as curl reads it. No
+# redirect is followed, and a `workers.dev` address has no firewall, so no key goes there.
+site_request() {
+  printf 'url = "%s/%s"\n' "${SITE_URL%/}" "$1"
+  printf 'proto = "=https"\nsilent\nmax-time = 20\n'
+  if [ -n "${SITE_USER_AGENT:-}" ]; then
+    printf 'user-agent = "%s"\n' "$SITE_USER_AGENT"
+  fi
+  if ! is_workers_dev; then
+    printf '%s\n' "${SITE_HEADERS:-}" | sed -n 's/^[[:space:]]*\([^:[:space:]][^:]*:.*\)$/header = "\1"/p'
+  fi
+}
+
+# refused_by_firewall: whether what stands in front of the site refuses this machine although it shows
+# its key. Without a key nobody promised that the site answers, so the question means nothing.
+refused_by_firewall() {
+  [ -n "${SITE_URL:-}" ] && [ -n "${SITE_HEADERS:-}" ] && ! is_workers_dev || return 1
+  site_status="$({ site_request ''; printf 'output = "/dev/null"\nwrite-out = "%%{http_code}"\n'; } | curl --config - || true)"
+  [ "$site_status" = '403' ]
+}
+
 check() {
   require CLOUDFLARE_API_TOKEN 'cloudflare_api_token'
   require CLOUDFLARE_ACCOUNT_ID 'cloudflare_account_id'
@@ -121,6 +143,12 @@ check() {
   # after the deployment finds a wrong one, because the new version never answers there.
   if is_workers_dev; then
     [ "${host%%.*}" = "$worker" ] || fail "$host is not the address of the Worker '$worker'"
+  fi
+
+  # Asked before anything is published: the check afterwards could not see the page, and a good release
+  # would be taken for a broken one.
+  if refused_by_firewall; then
+    fail "$SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so nothing was published: the key is wrong, or the firewall no longer knows it"
   fi
 
   answer="$(api GET)" || fail 'Cloudflare did not answer'
@@ -199,19 +227,9 @@ preview_urls = false
   echo "wrangler.toml publishes to '$worker', with the variables: ${CLOUDFLARE_WORKER_VARS:-none}"
 }
 
-# published_commit: the commit the version file of the address names, empty when it names none. No
-# redirect is followed, and a `workers.dev` address has no firewall, so no key goes there.
+# published_commit: the commit the version file of the address names, empty when it names none.
 published_commit() {
-  {
-    printf 'url = "%s/%s"\n' "${SITE_URL%/}" "$STATIC_VERSION_FILE"
-    printf 'proto = "=https"\nsilent\nfail\nmax-time = 20\n'
-    if [ -n "${SITE_USER_AGENT:-}" ]; then
-      printf 'user-agent = "%s"\n' "$SITE_USER_AGENT"
-    fi
-    if ! is_workers_dev; then
-      printf '%s\n' "${SITE_HEADERS:-}" | sed -n 's/^[[:space:]]*\([^:[:space:]][^:]*:.*\)$/header = "\1"/p'
-    fi
-  } | curl --config - 2> /dev/null | jq -r '.commit // empty' 2> /dev/null || true
+  { site_request "$STATIC_VERSION_FILE"; printf 'fail\n'; } | curl --config - 2> /dev/null | jq -r '.commit // empty' 2> /dev/null || true
 }
 
 wait_for_version() {
@@ -251,6 +269,10 @@ rollback() {
   published="$(printf '%s' "$answer" | jq -r '.result.deployments[0].annotations["workers/message"] // empty')"
   if [ "$published" != "$SITE_VERSION" ]; then
     echo "::warning::'$worker' serves '${published:-a version without a message}' and not '$SITE_VERSION' of this run, so it was left as it is."
+    return 0
+  fi
+  if refused_by_firewall; then
+    echo "::warning::'$worker' keeps '$SITE_VERSION': $SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so the check saw the firewall and not the page. Look at the page yourself."
     return 0
   fi
   [ -n "${CLOUDFLARE_VERSION_ID:-}" ] || fail "there is no earlier version of '$worker' to go back to"

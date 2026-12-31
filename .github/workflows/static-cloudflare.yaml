@@ -390,6 +390,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
           SITE_HEADERS: "${{ secrets.smoke_headers }}"
+          SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
 
       - id: 'publish'
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
@@ -420,6 +421,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
           CLOUDFLARE_VERSION_ID: "${{ steps.worker.outputs.version_id }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
+          SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
     needs: [ 'static', 'deployment-release-guard' ]
     # A skipped upstream job does not take the deployment with it (on a tag every check skips), a
     # failed or cancelled one does. Unlike an application's, this one leaves out a run started by
@@ -472,8 +475,11 @@ jobs:
           CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
           CLOUDFLARE_VERSION_ID: "${{ needs.deployment-cloudflare.outputs.previous_version }}"
           SITE_ENVIRONMENT: 'production'
+          SITE_URL: "${{ inputs.production_url }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
+          SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
           SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
     needs: [ 'deployment-cloudflare' ]
     # Behind every deployment that happened, in a cancelled run too: the new version is live, and
     # nothing else checks it. A skipped one leaves nothing new to check.
-    if: "always() && needs.deployment-cloudflare.result == 'success'"
+    if: "(!cancelled() && needs.deployment-cloudflare.result == 'success') || (cancelled() && needs.deployment-cloudflare.result == 'success')"

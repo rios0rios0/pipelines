@@ -1,0 +1,128 @@
+name: 'Static Site Browser Checks'
+description: |
+  Checks a static site in a real browser: the folder of this commit, or an address that is already
+  deployed. What it checks is written in `global/scripts/languages/static/browser/check.mjs`.
+  The runner needs Docker, and no browser.
+
+inputs:
+  site_directory:
+    description: 'The folder that is published.'
+    required: false
+    default: 'public'
+  prepare_command:
+    description: 'See `prepare_command` in static.yaml.'
+    required: false
+    default: ''
+  site_url:
+    description: 'A deployed address to check. Empty serves the folder on the runner and checks that.'
+    required: false
+    default: ''
+  production_url:
+    description: 'The site''s public address.'
+    required: false
+    default: ''
+  noindex_addresses:
+    description: 'See static.yaml.'
+    required: false
+    default: ''
+  allowed_cookies:
+    description: 'Names of the cookies a deployed address may set.'
+    required: false
+    default: ''
+  lighthouse_floors:
+    description: 'See static.yaml.'
+    required: false
+    default: ''
+  redirect_addresses:
+    description: 'See static-cloudflare.yaml.'
+    required: false
+    default: ''
+  compare_cache:
+    description: 'Whether to compare `Cache-Control` on a deployed address with the folder''s `_headers`.'
+    required: false
+    default: 'true'
+  version_file:
+    description: 'The file that proves which version a deployed address serves.'
+    required: false
+    default: ''
+  user_agent:
+    description: 'The browser''s name for a deployed address; empty keeps its own.'
+    required: false
+    default: ''
+  headers:
+    description: '`Name: value` lines sent to the deployed address only. Pass a secret.'
+    required: false
+    default: ''
+  node_version:
+    description: 'Node.js version handed to actions/setup-node.'
+    required: false
+    default: '24'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Checkout code'
+      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+
+    - name: 'Setup Node.js'
+      uses: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' # v7.2.0
+      with:
+        node-version: "${{ inputs.node_version }}"
+
+    # `$/` keeps the scripts on the same exact commit as this action.
+    - name: 'Get Scripts'
+      uses: '$/github/global/abstracts/scripts-repo'
+
+    - name: 'Prepare the site'
+      shell: 'bash'
+      env:
+        STATIC_SITE_DIRECTORY: "${{ inputs.site_directory }}"
+        STATIC_PREPARE_COMMAND: "${{ inputs.prepare_command }}"
+        STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+        SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+        SITE_COMMIT: "${{ github.sha }}"
+      run: $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
+
+    - name: 'Execute'
+      shell: 'bash'
+      env:
+        STATIC_SITE_DIRECTORY: "${{ inputs.site_directory }}"
+        STATIC_SITE_URL: "${{ inputs.site_url }}"
+        STATIC_PRODUCTION_URL: "${{ inputs.production_url }}"
+        STATIC_NOINDEX_ADDRESSES: "${{ inputs.noindex_addresses }}"
+        STATIC_ALLOWED_COOKIES: "${{ inputs.allowed_cookies }}"
+        STATIC_LIGHTHOUSE_FLOORS: "${{ inputs.lighthouse_floors }}"
+        STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+        STATIC_REDIRECT_ADDRESSES: "${{ inputs.redirect_addresses }}"
+        STATIC_COMPARE_CACHE: "${{ inputs.compare_cache }}"
+        STATIC_USER_AGENT: "${{ inputs.user_agent }}"
+        STATIC_HEADERS: "${{ inputs.headers }}"
+        STATIC_COMMIT: "${{ github.sha }}"
+      run: $SCRIPTS_DIR/global/scripts/languages/static/browser/run.sh
+
+    # The upload below is `continue-on-error`, so it cannot be what fails a check that exited 0
+    # without writing its report. This step keeps that failure.
+    - name: 'Verify Report'
+      shell: 'bash'
+      env:
+        REPORT_DIR: 'build/reports/static-site'
+      run: |
+        if [ -z "$(find "$REPORT_DIR" -type f -print -quit 2> /dev/null)" ]; then
+          echo "::error::The check exited 0 without writing a report to $REPORT_DIR/"
+          exit 1
+        fi
+
+    - name: 'Upload Report'
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+      with:
+        name: "static-site${{ inputs.site_url != '' && '-deployed' || '' }}"
+        path: 'build/reports/static-site/'
+        if-no-files-found: 'warn'
+        overwrite: 'true'
+        # Never past the repository's own retention: a longer request is cut to it anyway, with a
+        # warning on every run (`.github/tests/test-report-uploads.sh`).
+        retention-days: "${{ github.retention_days < 10 && github.retention_days || 10 }}"
+      if: always()
+      # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job:
+      # the report is evidence, and the step above already decided pass or fail.
+      continue-on-error: true

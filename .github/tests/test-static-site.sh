@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # OUT is read inside the conditions `holds` evaluates
+
+# Regression test for the pipeline of a site made of plain files: `static.yaml`,
+# `static-cloudflare.yaml` and the scripts they run.
+#
+# Offline, like every suite here: Cloudflare, npm and Docker are stubs. What needs a browser is
+# proven against a real page, not here; what is held here is what decides whether a site is
+# published at all, and that no key ever reaches a command line.
+
+SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+export SCRIPTS_DIR
+WORKFLOWS="$SCRIPTS_DIR/.github/workflows"
+STATIC="$SCRIPTS_DIR/global/scripts/languages/static"
+WORKER="$SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh"
+
+PASS=0
+FAIL=0
+pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
+fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
+holds() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+
+WORK="$(mktemp -d)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/bin" "$WORK/home" "$WORK/site/public"
+
+echo "1. The guard of the Worker"
+
+# Answers what CURL_ANSWER holds, and records its arguments and what it read.
+cat > "$WORK/bin/curl" <<'STUB'
+#!/usr/bin/env sh
+printf '%s\n' "$*" >> "$WORK/curl.argv"
+asked="$(cat)"
+printf '%s\n' "$asked" >> "$WORK/curl.stdin"
+case "$asked" in
+  *'/accounts/fixture-account/pages/projects"'*) printf '%s' "$PAGES_STATUS" ;;
+  *'/accounts/fixture-account/workers/subdomain"'*) printf '%s' "$WORKERS_STATUS" ;;
+  *) printf '%s' "$CURL_ANSWER" ;;
+esac
+STUB
+chmod +x "$WORK/bin/curl"
+
+LIVE='{"success":true,"result":{"deployments":[{"versions":[{"version_id":"version-live","percentage":100}]},{"versions":[{"version_id":"version-older","percentage":100}]}]}}'
+
+# guard <subcommand> [NAME=value]...: runs the script, leaves OUT, CODE and $WORK/output.
+guard() {
+  local subcommand="$1"; shift
+  rm -f "$WORK/curl.argv" "$WORK/curl.stdin" "$WORK/site/wrangler.json"; : > "$WORK/output"
+  OUT="$(cd "$WORK/site" && env WORK="$WORK" PATH="$WORK/bin:$PATH" GITHUB_OUTPUT="$WORK/output" CURL_ANSWER="$LIVE" \
+    PAGES_STATUS='403' WORKERS_STATUS='403' \
+    CLOUDFLARE_API_TOKEN='fixture-token-placeholder' CLOUDFLARE_ACCOUNT_ID='fixture-account' \
+    CLOUDFLARE_STAGING_WORKER='example-staging' CLOUDFLARE_PRODUCTION_WORKER='example' STATIC_SITE_DIRECTORY='public' \
+    SITE_URL='https://example.com' SITE_ENVIRONMENT='production' SITE_VERSION='1.2.3' \
+    "$@" "$WORKER" "$subcommand" 2>&1)"
+  CODE=$?
+}
+refused() { if [ "$CODE" -ne 0 ] && grep -qF -- "$2" <<< "$OUT"; then pass "refuses $1"; else fail "refuses $1"; fi; }
+
+guard check
+holds "accepts a Worker and a token limited to it" "[ $CODE -eq 0 ] && grep -q '/workers/scripts/example/deployments' '$WORK/curl.stdin'"
+holds "notes the version that is live before" "grep -qx 'version_id=version-live' '$WORK/output'"
+holds "keeps the token off the command line" \
+  "! grep -q 'fixture-token' '$WORK/curl.argv' && grep -q 'fixture-token' '$WORK/curl.stdin'"
+guard check SITE_ENVIRONMENT='staging' SITE_VERSION='0.0.0-abc' SITE_URL='https://example-staging.account.workers.dev'
+holds "asks for the staging Worker on staging" "[ $CODE -eq 0 ] && grep -q '/workers/scripts/example-staging/deployments' '$WORK/curl.stdin'"
+guard check CURL_ANSWER='{"success":true,"result":{"deployments":[]}}'
+holds "accepts a Worker nothing was published to yet" "[ $CODE -eq 0 ] && grep -qx 'version_id=' '$WORK/output'"
+
+guard check CLOUDFLARE_API_TOKEN=''
+refused 'an empty token, naming it' 'cloudflare_api_token is empty'
+guard check CLOUDFLARE_ACCOUNT_ID=''
+refused 'an empty account, naming it' 'cloudflare_account_id is empty'
+guard check CLOUDFLARE_STAGING_WORKER=''
+refused 'an empty staging Worker, naming it' 'staging_worker is empty'
+guard check CLOUDFLARE_PRODUCTION_WORKER=''
+refused 'an empty production Worker, naming it' 'production_worker is empty'
+guard check CLOUDFLARE_STAGING_WORKER='example'
+refused 'one Worker for both' "are both 'example'"
+guard check SITE_URL=''
+refused 'an empty address, naming it' 'production_url is empty'
+guard check SITE_HEADERS='X-Fixture: '
+refused 'a header without its value, naming it' 'X-Fixture without a value'
+guard check SITE_VERSION='nightly'
+refused 'a production release that is no version' "'nightly' is not one"
+guard check CURL_ANSWER='{"success":false,"errors":[{"message":"This Worker does not exist on your account."}]}'
+refused 'a Worker that does not exist' 'This Worker does not exist'
+guard check PAGES_STATUS='200'
+refused 'a token that opens Pages, saying how to make the right one' "too wide: it opens every Pages project of the account, and must change nothing but 'example-staging' and 'example'. Make another one: "
+guard check WORKERS_STATUS='200'
+refused 'a token that opens every Worker' 'too wide: it opens the Workers of the whole account'
+guard check PAGES_STATUS='500'
+refused 'a token it could not judge' 'Cloudflare answered HTTP 500 for pages/projects'
+guard check SITE_ENVIRONMENT='staging' SITE_URL='https://other.account.workers.dev'
+refused 'the address of another Worker' "is not the address of the Worker 'example-staging'"
+guard check SITE_URL='https://example.account.workers.dev'
+holds "accepts a site whose address is the Worker's own" "[ $CODE -eq 0 ]"
+
+guard configure
+holds "publishes production from its folder, at no second address and with the 404 page" \
+  "jq -e '.name == \"example\" and .workers_dev == false and .preview_urls == false and .assets.directory == \"./public\" and .assets.not_found_handling == \"404-page\"' '$WORK/site/wrangler.json' > /dev/null"
+holds "names no route and no domain" "! grep -qE 'route|domain|pattern' '$WORK/site/wrangler.json'"
+guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com'
+holds "publishes staging to its own Worker, at its own host alone" \
+  "jq -e '.name == \"example-staging\" and .env.staging.name == \"example-staging\" and .env.staging.workers_dev == false' '$WORK/site/wrangler.json' > /dev/null"
+guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://example-staging.account.workers.dev'
+holds "and at its workers.dev address when that is the one named" \
+  "jq -e '.env.staging.workers_dev and .workers_dev' '$WORK/site/wrangler.json' > /dev/null"
+rm -f "$WORK/site/wrangler.json"; : > "$WORK/site/wrangler.toml"
+guard configure
+refused "to replace the project's own configuration" 'has a wrangler.toml of its own'
+rm -f "$WORK/site/wrangler.toml"
+
+guard rollback CLOUDFLARE_VERSION_ID='version-before'
+holds "goes back to the version noted before" \
+  "[ $CODE -eq 0 ] && grep -qF 'data = \"{\\\"strategy\\\":\\\"percentage\\\",\\\"versions\\\":[{\\\"version_id\\\":\\\"version-before\\\",\\\"percentage\\\":100}]' '$WORK/curl.stdin'"
+guard rollback CLOUDFLARE_VERSION_ID=''
+refused 'to go back when there is nothing before' "no earlier version of 'example'"
+guard rollback CLOUDFLARE_VERSION_ID='x' CURL_ANSWER='{"success":false,"errors":[{"message":"nope"}]}'
+refused 'to call a refused rollback done' 'the new version is still live'
+
+echo "2. The folder is completed before it is used"
+
+prepare() {
+  rm -f "$WORK/site/public/version.json"
+  OUT="$(cd "$WORK/site" && env STATIC_VERSION_FILE='version.json' SITE_VERSION='1.2.3' SITE_COMMIT='abc' \
+    "$@" "$STATIC/prepare/run.sh" 2>&1)"
+  CODE=$?
+}
+prepare
+holds "writes the version and the commit" \
+  "[ $CODE -eq 0 ] && [ \"\$(jq -r '.version + \" \" + .commit' '$WORK/site/public/version.json')\" = '1.2.3 abc' ]"
+prepare STATIC_PREPARE_COMMAND='printf "{\"commit\":\"%s\",\"own\":true}" "$SITE_COMMIT" > public/version.json'
+holds "keeps the version file the project wrote" "[ $CODE -eq 0 ] && jq -e '.own' '$WORK/site/public/version.json' > /dev/null"
+prepare STATIC_PREPARE_COMMAND='echo "{}" > public/version.json'
+holds "refuses a version file without this commit" "[ $CODE -ne 0 ]"
+prepare STATIC_PREPARE_COMMAND='false'
+holds "stops when the project's command fails" "[ $CODE -ne 0 ] && [ ! -f '$WORK/site/public/version.json' ]"
+prepare STATIC_SITE_DIRECTORY='built' STATIC_PREPARE_COMMAND='mkdir -p built'
+holds "takes a folder the project's command creates" "[ $CODE -eq 0 ] && [ -f '$WORK/site/built/version.json' ]"
+prepare STATIC_SITE_DIRECTORY='missing'
+holds "refuses a folder that does not exist" "[ $CODE -ne 0 ] && grep -q \"'missing' does not exist\" <<< \"\$OUT\""
+
+# A branch or a pull request ("123/merge") is no version, and its slash breaks a file name or an address.
+SITE_VERSIONS="$(cd "$SCRIPTS_DIR" && grep -rhoE 'SITE_VERSION: .*' .github/workflows/static*.yaml github/static)"
+VERSION_EXPRESSION="SITE_VERSION: \"\${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}\""
+holds "every job names the version the same way: the tag, or 0.0.0 and the commit" \
+  "[ \"\$(sort -u <<< \"\$SITE_VERSIONS\")\" = \"\$VERSION_EXPRESSION\" ]"
+
+echo "3. The browser gets its settings without showing them"
+
+cat > "$WORK/bin/docker" <<'STUB'
+#!/usr/bin/env sh
+printf '%s\n' "$@" >> "$WORK/docker.argv"
+if [ "$1" = 'create' ]; then
+  printf '%s' "$STATIC_HEADERS" > "$WORK/docker.headers"
+  echo 'fixture-container'
+fi
+[ "$1" != 'start' ] || exit 7
+STUB
+cat > "$WORK/bin/npm" <<'STUB'
+#!/usr/bin/env sh
+mkdir -p "$3/node_modules"
+printf '%s\n' "$*" > "$WORK/npm.argv"
+STUB
+chmod +x "$WORK/bin/docker" "$WORK/bin/npm"
+(cd "$WORK/site" && env -u GITHUB_ACTIONS -u STATIC_BROWSER -u XDG_CACHE_HOME WORK="$WORK" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
+  STATIC_SITE_URL='https://example.com' STATIC_HEADERS='X-Fixture: fixture-key-placeholder' "$STATIC/browser/run.sh") > "$WORK/browser.out" 2>&1
+CODE=$?
+holds "runs the pinned image" "grep -qE '^mcr.microsoft.com/playwright:v[0-9.]+-[a-z]+@sha256:[0-9a-f]{64}\$' '$WORK/docker.argv'"
+holds "passes the headers through the environment" "[ \"\$(cat '$WORK/docker.headers')\" = 'X-Fixture: fixture-key-placeholder' ]"
+holds "never writes them on a command line or in the log" "! grep -q 'fixture-key' '$WORK/docker.argv' '$WORK/browser.out'"
+holds "mounts nothing: a daemon may not see the folders of the job" "! grep -qE '^(-v|--volume|--mount)' '$WORK/docker.argv'"
+holds "answers with the browser's own exit code" "[ $CODE -eq 7 ]"
+holds "removes the container, which holds the headers" "tail -n 3 '$WORK/docker.argv' | tr '\n' ' ' | grep -qx 'rm --force fixture-container '"
+holds "installs its tools without lifecycle scripts" "grep -q -- '--ignore-scripts' '$WORK/npm.argv'"
+# shellcheck source=/dev/null
+image_version="$(sed -n 's/^FROM .*playwright:v\([0-9.]*\)-.*/\1/p' "$STATIC/browser/Dockerfile")"
+library_version="$(unset PLAYWRIGHT_SPEC; . "$SCRIPTS_DIR/global/scripts/shared/pinned-versions.sh"; echo "${PLAYWRIGHT_SPEC##*@}")"
+holds "drives the browser its library was made for" "[ '$image_version' = '$library_version' ]"
+
+MASKED="$(cd "$WORK/site" && env -u STATIC_BROWSER -u XDG_CACHE_HOME WORK="$WORK" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
+  GITHUB_ACTIONS='true' STATIC_HEADERS="$(printf 'X-Fixture:  fixture-50%%-placeholder \nX-Empty:')" \
+  "$STATIC/browser/run.sh" 2>&1 | grep -n '')"
+holds "hides each value alone on GitHub, before anything else is printed" \
+  "[ \"\$(grep 'add-mask' <<< \"\$MASKED\")\" = '1:::add-mask::fixture-50%25-placeholder' ]"
+
+echo "4. The Lighthouse floors"
+
+cat > "$WORK/floors.mjs" <<'SCRIPT'
+import assert from 'node:assert/strict';
+const { missedFloors, readFloors } = await import(process.argv[2]);
+const report = (seo, failing) => ({
+  categories: Object.fromEntries(['performance', 'accessibility', 'best-practices', 'seo'].map((name) => [name, {
+    score: name === 'seo' ? seo : 1,
+    auditRefs: name === 'seo' ? [{ id: 'is-crawlable', weight: 4 }, { id: 'meta-description', weight: 1 }] : [],
+  }])),
+  audits: Object.fromEntries(['is-crawlable', 'meta-description'].map((id) => [id, { score: failing.includes(id) ? 0 : 1 }])),
+});
+const floors = readFloors('');
+assert.equal(floors.performance, 95);
+assert.equal(readFloors('performance=80').performance, 80);
+assert.throws(() => readFloors('speed=80'));
+assert.throws(() => readFloors('performance=fast'));
+assert.equal(missedFloors(report(1, []), floors, false).length, 0);
+assert.equal(missedFloors(report(0.69, ['is-crawlable']), floors, true).length, 0);
+assert.equal(missedFloors(report(0.69, ['is-crawlable']), floors, false).length, 1);
+assert.equal(missedFloors(report(0.6, ['is-crawlable', 'meta-description']), floors, true).length, 1);
+SCRIPT
+holds "excuse the one SEO audit of a closed site, and nothing else" \
+  "node '$WORK/floors.mjs' '$STATIC/browser/lighthouse.mjs'"
+
+echo "5. The two workflows agree"
+
+inputs_of() { awk '/^    inputs:/ { on = 1; next } on && /^    [a-z]/ { exit } on && /^      [a-z_]+:$/ { sub(/:/, ""); print $1 }' "$1"; }
+missing=''
+while IFS= read -r name; do
+  # shellcheck disable=SC2016  # the expression is looked for as it is written
+  grep -qF "      $name: \${{ inputs.$name }}" "$WORKFLOWS/static-cloudflare.yaml" || missing="$missing $name"
+done < <(inputs_of "$WORKFLOWS/static.yaml")
+holds "static-cloudflare.yaml passes every input of static.yaml on (missing:$missing)" "[ -z '$missing' ]"
+
+unknown=''
+while IFS= read -r name; do
+  grep -qF "name: '$name'" "$WORKFLOWS/static.yaml" || unknown="$unknown [$name]"
+done < <(awk '/deployment_required_checks:/ { on = 1 } on && /description:/ { exit } on && / > / { sub(/^ +/, ""); print }' "$WORKFLOWS/static-cloudflare.yaml")
+holds "a deployment requires only checks that exist (unknown:$unknown)" "[ -z '$unknown' ]"
+
+# shellcheck disable=SC2016  # the expression is looked for as it is written
+holds "no key is sent to a workers.dev address" \
+  "grep -E '^ +headers: ' '$WORKFLOWS/static-cloudflare.yaml' | grep -qF \"inputs.staging_url, '.workers.dev') && secrets.smoke_headers\""
+# shellcheck disable=SC2016  # the expression is looked for as it is written
+holds "a rollback somebody asked for is never undone" \
+  "grep -A 1 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF '&& !inputs.allow_rollback'"
+
+echo "6. Hosts that misbehave, in a real browser"
+
+# Two hosts: ours, which misbehaves, and another, which must never see the key.
+cat > "$WORK/hosts.mjs" <<'SCRIPT'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+const [mode, folder] = process.argv.slice(2);
+const listen = (name, answer) => new Promise((resolve) => {
+  const server = createServer((request, response) => {
+    appendFileSync(`${folder}/${name}.log`, `${request.url} key=${request.headers['x-fixture'] ?? 'none'}\n`);
+    answer(request, response);
+  });
+  server.listen(0, '127.0.0.1', () => resolve(server.address().port));
+});
+const page = (response, status, file) => {
+  const policy = mode === 'running' ? "script-src 'unsafe-inline'" : "default-src 'self'";
+  response.writeHead(status, { 'content-type': 'text/html', 'content-security-policy': policy });
+  let html = readFileSync(`${folder}/public/${file}`, 'utf8');
+  if (['script', 'running'].includes(mode)) {
+    html = html.replace('</body>', '<script>console.log("added by the network")</script></body>');
+  }
+  if (mode === 'running' && status === 404) {
+    html = html.replace('home', 'elsewhere');
+  }
+  response.end(html);
+};
+let asked = false;
+const another = await listen('another', (request, response) => response.end('another host'));
+const ours = await listen('ours', (request, response) => {
+  // The check first asks once for every file and goes on when it has them all: that request is answered.
+  const isWaiting = request.url === '/' && !asked;
+  asked ||= isWaiting;
+  if (!isWaiting && mode === 'redirect' && request.url === '/') {
+    response.writeHead(302, { location: `http://127.0.0.1:${another}/elsewhere` }).end();
+  } else if (request.url === '/fonts/a.woff2') {
+    response.end('a font');
+  } else if (mode === 'keep' && request.url.startsWith('/fonts/')) {
+    response.writeHead(404, { 'cache-control': 'public, max-age=31536000, immutable' }).end();
+  } else if (isWaiting || mode !== 'hang' || request.url !== '/') {
+    page(response, request.url === '/' ? 200 : 404, request.url === '/' ? 'index.html' : '404.html');
+  }
+});
+writeFileSync(`${folder}/address`, `http://127.0.0.1:${ours}`);
+SCRIPT
+
+CHROME="${STATIC_BROWSER:-$(command -v google-chrome || command -v chromium || true)}"
+
+# misbehave <mode>: checks a host that misbehaves that way, leaves OUT, CODE, REPORT and the hosts' logs.
+misbehave() {
+  local mode="$1" folder="$WORK/$1" hosts
+  mkdir -p "$folder/public/fonts"
+  echo 'a font' > "$folder/public/fonts/a.woff2"
+  echo '<!DOCTYPE html><html lang="en"><title>Fixture</title><body><h1>Fixture</h1><a href="/">home</a></body></html>' \
+    | tee "$folder/public/index.html" > "$folder/public/404.html"
+  : > "$folder/another.log"
+  node "$WORK/hosts.mjs" "$mode" "$folder" & hosts=$!
+  for _ in $(seq 50); do [ -s "$folder/address" ] && break; sleep 0.1; done
+  OUT="$(cd "$folder" && env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
+    STATIC_HEADERS='X-Fixture: fixture-key-placeholder' STATIC_ANSWER_TIMEOUT=1500 \
+    timeout 300 "$STATIC/browser/run.sh" 2>&1)"
+  CODE=$?
+  kill "$hosts"; wait "$hosts" 2> /dev/null
+  REPORT="$folder/build/reports/static-site/faults.json"
+}
+
+if [ -n "$CHROME" ]; then
+  misbehave redirect
+  holds "our host gets the key" "grep -q '^/ key=fixture-key-placeholder' '$WORK/redirect/ours.log'"
+  holds "the browser follows a redirect to another host, which gets no key" \
+    "grep -q '^/elsewhere key=none' '$WORK/redirect/another.log' && ! grep -q 'fixture-key' '$WORK/redirect/another.log'"
+  holds "and the redirect is a fault" "[ $CODE -eq 1 ] && grep -q 'request to another host' '$REPORT'"
+  misbehave keep
+  holds "a missing file whose answer a browser keeps is a fault" \
+    "grep -qF '/fonts/no-such-file.woff2: does not exist, and a browser keeps that answer (public, max-age=31536000, immutable)' '$REPORT'"
+  holds "and one it does not keep is none" "! grep -q '/no-such-file.html' '$REPORT'"
+  holds "a page that names no character set is a fault" "grep -q '/: names nothing as its character set' '$REPORT'"
+  misbehave script
+  holds "a script the network adds to the 404 page, and its policy refuses, is a notice" \
+    "grep -q '^::notice::404.html: the network added a script' <<< \"\$OUT\" && ! grep -E '\"404.html[ :]' '$REPORT' | grep -qE 'script|policy|console'"
+  holds "on any other page it is a fault" \
+    "grep -q '\"/: the page got a script on the way' '$REPORT' && grep -q '\"/ (.*policy blocked inline' '$REPORT' && grep -q '\"/ (.*console error' '$REPORT'"
+  misbehave running
+  holds "one the 404 page's policy lets run is a fault, and so is what it writes" \
+    "grep -q '\"404.html: the page got a script on the way' '$REPORT' && grep -q '\"404.html (.*console log: added by the network' '$REPORT'"
+  holds "changed text on the 404 page is a fault" "grep -q '\"404.html: its text changed on the way' '$REPORT'"
+  misbehave hang
+  holds "an address that never answers is a fault, in the report too" \
+    "[ $CODE -eq 1 ] && grep -q '\"/: does not answer' '$REPORT' && grep -q 'FAILED: ' <<< \"\$OUT\""
+  holds "and its error never prints the key" "! grep -q 'fixture-key' <<< \"\$OUT\" && ! grep -q 'fixture-key' '$REPORT'"
+elif [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
+  fail "a Chrome to run this section with"
+else
+  echo "  SKIP: no Chrome here; name one in STATIC_BROWSER"
+fi
+
+echo ""
+echo "Passed: $PASS"
+echo "Failed: $FAIL"
+[ "$FAIL" -eq 0 ]

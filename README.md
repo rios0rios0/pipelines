@@ -91,6 +91,7 @@ pipelines/
 │   │   │   ├── codeql/        # SAST security scanning (CodeQL)
 │   │   │   ├── gitleaks/      # Secret scanning
 │   │   │   ├── hadolint/      # Dockerfile linting
+│   │   │   ├── actionlint/    # GitHub Actions workflow linting
 │   │   │   ├── checkov/       # IaC misconfiguration scanning (Terraform)
 │   │   │   ├── semgrep/       # Static analysis
 │   │   │   ├── sonarqube/     # Code quality
@@ -100,6 +101,7 @@ pipelines/
 │   │   │   ├── dart/          # Dart/Flutter scripts (setup, format, analyze,
 │   │   │   │                  #   test, unused, sca, build, publish)
 │   │   │   ├── argocd/        # Argo CD scripts (helm-lint, render, schema)
+│   │   │   ├── static/        # Sites of plain files (html, css, browser, prepare)
 │   │   │   └── python/        # Python scripts (cyclonedx)
 │   │   ├── deploy/            # MVP hosting providers (50-deployment stage)
 │   │   │   ├── cloudflare/    # Cloudflare Pages + Workers
@@ -122,6 +124,7 @@ pipelines/
 │   ├── javascript.mk          # JavaScript/Yarn targets (lint, test)
 │   ├── dotnet.mk              # .NET/C# targets (lint, test)
 │   ├── dart.mk                # Dart/Flutter targets (lint, test, sca, build)
+│   ├── static.mk              # Static site targets (lint, test)
 │   ├── terraform.mk           # Terraform targets (lint, test)
 │   └── terra.mk               # Terra CLI targets (lint, test)
 ├── .docs/                      # Documentation and examples
@@ -223,6 +226,8 @@ GitHub Actions workflows are located in `.github/workflows/` and can be used as 
 | `dart-cloudflare.yaml`       | Dart/Flutter deployed to Cloudflare        | Dart/Flutter  |
 | `dart-library.yaml`          | Dart package published to pub.dev          | Dart          |
 | `flutter-artifacts.yaml`     | Flutter web bundle and Android APK/AAB     | Flutter       |
+| `static.yaml`                | HTML and CSS checks and browser tests of a site without a build | HTML/CSS |
+| `static-cloudflare.yaml`     | A site without a build deployed to Cloudflare | HTML/CSS   |
 | `terra.yaml`                 | Terra CLI quality, security, and tests     | Terraform/HCL |
 | `checks.yaml`                | Rebase and changelog gate for a repository with no build | any |
 | `checks-library.yaml`        | The changelog gate, then a tag and GitHub Release from a bump commit, for a repository with no build | any |
@@ -605,6 +610,124 @@ The race detector (`go test -race -count=1 ./...`), the suite on Windows, or pac
 run does not reach are the uses it was added for. `go.yaml` takes the three inputs, and so does
 every workflow composed on it. It is GitHub Actions only: on GitLab CI and Azure DevOps a consumer
 adds its own job to the tests stage.
+
+#### A Site Without a Build (`static-cloudflare.yaml`)
+
+A landing page of plain HTML and CSS has no `package.json` to hang a pipeline on. This workflow
+takes the folder as it is:
+
+```yaml
+on:
+  push:
+    branches: [ 'main' ]
+    tags: [ '*' ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      allow_rollback: { type: 'boolean', default: false }
+
+permissions:
+  actions: 'write'           # starts the run of the release tag
+  checks: 'read'
+  contents: 'write'          # tags the release
+  pull-requests: 'read'
+  security-events: 'write'   # CodeQL, when it is on
+
+jobs:
+  default:
+    uses: 'rios0rios0/pipelines/.github/workflows/static-cloudflare.yaml@main'
+    with:
+      site_directory: 'public'
+      staging_worker: 'example-staging'
+      production_worker: 'example'
+      staging_url: 'https://staging.example.com'
+      production_url: 'https://example.com'
+      noindex_addresses: 'staging.example.com'
+      promote_release: true
+      allow_rollback: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback }}
+    secrets:
+      cloudflare_api_token: '${{ secrets.CLOUDFLARE_API_TOKEN }}'
+      cloudflare_account_id: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'
+```
+
+| Event | What runs |
+|-------|-----------|
+| a pull request | HTML (html-validate), CSS (stylelint), workflow files (actionlint), shell scripts, the change note; Semgrep and Gitleaks; `tests > test:all` in a real browser |
+| a merge to `main` | the same, then `staging`, then `smoke > deployed site` at `staging_url`; the merge of a version bump also tags the release |
+| a version tag | `production`, then `smoke > deployed site` at `production_url` |
+
+`tests > test:all` serves the folder with Cloudflare's own local server, so `_headers` and
+`404.html` apply. It opens every page at 360, 768, 1280 and 1920 px in the light and the dark theme
+and fails on sideways scrolling, cut text, a picture that did not load, a console message, a
+request to another host, anything the page's own policy blocks, a cookie, or a fault axe finds;
+then on a local file or a part of a page that is named and does not exist; then on Lighthouse for
+phones below 95 for performance or 100 for the rest. The best of three measurements counts. Every
+picture it took is in the `static-site` artifact.
+
+`smoke > deployed site` waits until the address serves the commit it published, which
+`version_file` proves, then repeats those checks there, without Lighthouse. It also compares each
+page with its file (title, text, links, pictures, scripts), and each header with `_headers`, since
+the network in front of a site can change both. A page that answers 403 fails: an error page is
+never taken for the site. Its other inputs are for a real domain: `smoke_user_agent` and the secret
+`smoke_headers` for a firewall that asks for a key, `redirect_addresses` for `www` and plain
+`http`, `check_cache` for a zone that replaces `Cache-Control`, and `verify_command` for
+a check of the project's own.
+
+**Search engines.** `noindex_addresses` lists the addresses that must answer
+`X-Robots-Tag: noindex`; every other checked address must not. While `production_url` is on the
+list the folder itself is held to it. Opening a site is therefore one change with two parts, the
+header and the list, and the tests fail while only one is done.
+
+**What is refused before anything is published:** an empty setting, by its name; a production run
+whose tag is no version; a Worker that does not exist or that the token may not use. A domain that is
+connected to another Worker is found only by the check afterwards, because a limited token cannot read
+it.
+
+**Set up once per site, by hand**, in Cloudflare's dashboard:
+
+1. The two Workers: Workers & Pages > Create > "Upload your static files" > a zip of the folder > a
+   name > Deploy. Once for staging, once for production.
+2. The zone: SSL/TLS > Edge Certificates > "Minimum TLS Version" 1.2 and "Always Use HTTPS" on. Unlike
+   Pages, a Worker neither refuses TLS 1.0 nor sends `http://` to `https://` by itself. Name the
+   `http://` address in `redirect_addresses`, which proves the second one.
+3. The site's domain, connected to the production Worker, and a host such as `staging.example.com`,
+   connected to the other one: only there do the zone's settings apply, as they do in production.
+4. The API token: Manage account > Account API tokens > Create > "Start from scratch" > scope
+   "Specified Workers" > the two Workers > "Editor" > an end date.
+
+[Such a token](https://developers.cloudflare.com/workers/authorization/) can publish and go back. It
+cannot create a Worker, touch a domain or reach another site. A token that opens more, the Pages
+projects or the Workers of the whole account, is refused before publishing.
+
+**`_headers`.** Cloudflare applies the rules in the alphabetical order of their patterns, not in the
+order of the file, and joins the values when two rules set the same header. For `X-Robots-Tag` that is
+harmless, and for `Cache-Control` it gives contradictory values: write `! Cache-Control` in the later
+rule first. The local server of the checks does the same.
+A rule also applies to a missing file below its pattern: with `/fonts/*` and a long life, a browser
+keeps the 404 of a file it asked for in the moment of a release. Name the files, or give an hour at
+most; the tests fail otherwise.
+
+**The 404 page.** Cloudflare may add a script of its own to it. When the page's policy refuses that
+script, the check after a deployment only notes it. On any other page it is a fault; `no-transform` in
+the `Cache-Control` of a page keeps Cloudflare from changing it, and from compressing it.
+
+The secrets are repository secrets: those of an environment never reach a workflow of another
+owner's repository.
+
+**Going back.** `rollback_on_failure: true` makes the version that was live before live
+again when the check after a release fails; the run stays red. It does nothing on a run with
+`allow_rollback`, where the version before is the one somebody just left. It also goes back when the
+check could not run at all, for example because an image or a package did not download. Afterwards use
+"Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails every time, because
+the old version is live.
+
+A site whose folder is made by a command names it in `prepare_command`, which runs before every
+check and before publishing. It reads `SITE_COMMIT` and `SITE_VERSION`: the tag, or `0.0.0-<commit>`
+when no tag runs. A project's own tests go in `extra_test_command`. The runner needs Docker for the browser (the Playwright image, about 1 GB to download once per Docker store), and no
+browser and no root. It is GitHub Actions only.
+
+Locally, `static.mk` gives `make lint` and `make test`; `STATIC_BROWSER=/path/to/chrome make test`
+uses that browser instead of Docker.
 
 #### Splitting `test:all` Across Runners (`test_shards`)
 
@@ -2815,7 +2938,7 @@ Every pipeline includes **basic checks** that run in parallel with linting durin
 
 ### Test Pyramid
 
-Every pipeline with a test stage runs a **test-pyramid check** on pull requests: `tests > test:pyramid`
+Every pipeline with a test stage, except that of a site without a build, runs a **test-pyramid check** on pull requests: `tests > test:pyramid`
 on GitHub Actions, `test:pyramid` on GitLab CI (merge requests) and Azure DevOps. It answers one
 question: **does this pull request worsen the shape of the test suite?** Every test case of the
 target branch (the merge base) and of the pull request is put in a tier — unit, integration,
@@ -3040,6 +3163,17 @@ fails the check rather than passing it unexamined.
 
 Run it before pushing with `make migration-order` (`golang.mk`); `TARGET_BRANCH=<branch>` compares
 with a branch other than the remote's default one.
+
+#### Static Site Tools
+
+| Tool               | Purpose                                              | Script Location                             |
+|--------------------|------------------------------------------------------|---------------------------------------------|
+| **html-validate**  | Invalid HTML                                         | `global/scripts/languages/static/html/`     |
+| **stylelint**      | Unknown properties and values, invalid CSS           | `global/scripts/languages/static/css/`      |
+| **browser checks** | Every page in Chromium, axe, Lighthouse for phones   | `global/scripts/languages/static/browser/`  |
+| **actionlint**     | Mistakes in GitHub Actions workflow files            | `global/scripts/tools/actionlint/`          |
+
+A project's own `.htmlvalidate.json` or `.stylelintrc.json` replaces the default configuration.
 
 #### JavaScript / TypeScript Tools
 
@@ -3675,6 +3809,7 @@ Available language files:
 | `javascript.mk` | JavaScript (Yarn) | `prettier --write` + `yarn lint` + unused-code scan | `yarn test`   |
 | `dotnet.mk`     | .NET/C#           | `dotnet format`                       | `dotnet test`                   |
 | `dart.mk`       | Dart / Flutter    | `dart format --fix` + `dart analyze` + unused-code scan | `dart`/`flutter test` + coverage → JUnit, Cobertura, LCOV |
+| `static.mk`     | HTML/CSS          | html-validate + stylelint + actionlint | every page in a real browser + Lighthouse |
 | `terraform.mk`  | Terraform         | `terraform fmt` + `validate`          | `terraform plan`                |
 | `terra.mk`      | Terra CLI         | `terra format` + git diff check       | unified `test-all` runner (`terraform test` on all modules + Terratest suite when present) |
 
@@ -3840,7 +3975,7 @@ The tag is pushed from the release job's own checkout and so points at `github.s
 
 `promote_release: true` closes that gap. `workflow_dispatch` is the one event GitHub exempts from the rule, so the release job dispatches the **calling** workflow on `refs/tags/X.Y.Z` with the same token (`global/scripts/shared/promote-release.sh`). The run that starts has `github.ref_type == 'tag'` -- the deploy resolves `production`, `require-checks` verifies the tagged commit, the quality jobs skip as on any tag -- and differs from a pushed tag's run only in `github.event_name`, which every gate here already accepts.
 
-Available on the workflows that deploy on a tag or feed one that does: `yarn-cloudflare.yaml`, `npm-cloudflare.yaml` and `dart-cloudflare.yaml` (which now carry `delivery > release` as the `*-docker.yaml` family does), `go-docker.yaml`, `go-flyio.yaml` and `go-render.yaml`. Off by default. The caller needs three things:
+Available on the workflows that deploy on a tag or feed one that does: `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `dart-cloudflare.yaml` and `static-cloudflare.yaml` (which now carry `delivery > release` as the `*-docker.yaml` family does), `go-docker.yaml`, `go-flyio.yaml` and `go-render.yaml`. Off by default. The caller needs three things:
 
 ```yaml
 on:

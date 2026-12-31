@@ -160,6 +160,11 @@ case "$CLOUDFLARE_TARGET" in
       set -- "$@" --env "$DEPLOY_ENVIRONMENT"
     fi
 
+    # Shown beside the version in the dashboard, where somebody looks for the one to go back to.
+    if [ -n "${CLOUDFLARE_DEPLOY_MESSAGE:-}" ]; then
+      set -- "$@" --message "$CLOUDFLARE_DEPLOY_MESSAGE"
+    fi
+
     DEPLOY_TARGET="${CLOUDFLARE_WORKER_NAME:-$(basename "$(pwd)")}"
     ;;
 

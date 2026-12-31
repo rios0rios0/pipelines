@@ -177,6 +177,17 @@ SHELLCHECK_SHA256_AARCH64="ce1d8583a588c1065afc6808ee2d80746d463228323281e625300
 # asset: https://github.com/koalaman/shellcheck/releases/download/v{version}/shellcheck-v{version}.linux.armv6hf.tar.xz
 SHELLCHECK_SHA256_ARMV6HF="ebefe1e1ec65f38e6679d8158e3f67bb5554415e8b2ff1e8252e5265bd7b2bef"
 
+# actionlint, the linter of GitHub Actions workflow files.
+# upstream: github-release rhysd/actionlint
+# osv: Go github.com/rhysd/actionlint
+# checksums: https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_checksums.txt
+ACTIONLINT_PINNED_VERSION="1.7.12"
+ACTIONLINT_VERSION="${ACTIONLINT_VERSION:-${ACTIONLINT_PINNED_VERSION}}"
+# asset: https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_linux_amd64.tar.gz
+ACTIONLINT_SHA256_AMD64="8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+# asset: https://github.com/rhysd/actionlint/releases/download/v{version}/actionlint_{version}_linux_arm64.tar.gz
+ACTIONLINT_SHA256_ARM64="325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
+
 # v2.15.1 also RENAMED the release assets from `hadolint-Linux-x86_64` to
 # `hadolint-linux-x86_64` (lower-case "l"). The previous installer resolved
 # "latest" and then composed the old capitalised name, so every run since that
@@ -614,3 +625,21 @@ BUNDLER_AUDIT_SPEC="${BUNDLER_AUDIT_SPEC:-bundler-audit:0.9.3}"
 DEBRIDE_SPEC="${DEBRIDE_SPEC:-debride:1.15.2}"
 # upstream: npm knip
 KNIP_SPEC="${KNIP_SPEC:-knip@6.58.0}"
+
+# What checks a site made of plain files (`global/scripts/languages/static/`).
+#
+# upstream: npm html-validate
+HTML_VALIDATE_SPEC="${HTML_VALIDATE_SPEC:-html-validate@11.30.0}"
+# upstream: npm stylelint
+STYLELINT_SPEC="${STYLELINT_SPEC:-stylelint@18.2.0}"
+# upstream: npm stylelint-config-recommended
+STYLELINT_CONFIG_SPEC="${STYLELINT_CONFIG_SPEC:-stylelint-config-recommended@19.1.0}"
+# upstream: npm axe-core
+AXE_CORE_SPEC="${AXE_CORE_SPEC:-axe-core@4.14.1}"
+# upstream: npm lighthouse
+LIGHTHOUSE_SPEC="${LIGHTHOUSE_SPEC:-lighthouse@13.9.1}"
+# The library drives only the browser build its own release was made for, so the image that brings
+# the browser (`static/browser/Dockerfile`) follows this pin.
+# upstream: npm playwright-core
+# image: mcr.microsoft.com/playwright
+PLAYWRIGHT_SPEC="${PLAYWRIGHT_SPEC:-playwright-core@1.66.0}"

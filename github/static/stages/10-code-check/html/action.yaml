@@ -1,0 +1,73 @@
+name: 'Static Site HTML'
+description: 'Validates every HTML file of a static site.'
+
+inputs:
+  site_directory:
+    description: 'The folder that is published.'
+    required: false
+    default: 'public'
+  prepare_command:
+    description: 'See `prepare_command` in static.yaml.'
+    required: false
+    default: ''
+  node_version:
+    description: 'Node.js version handed to actions/setup-node.'
+    required: false
+    default: '24'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Checkout code'
+      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+
+    - name: 'Setup Node.js'
+      uses: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' # v7.2.0
+      with:
+        node-version: "${{ inputs.node_version }}"
+
+    # `$/` keeps the scripts on the same exact commit as this action.
+    - name: 'Get Scripts'
+      uses: '$/github/global/abstracts/scripts-repo'
+
+    - name: 'Prepare the site'
+      shell: 'bash'
+      env:
+        STATIC_SITE_DIRECTORY: "${{ inputs.site_directory }}"
+        STATIC_PREPARE_COMMAND: "${{ inputs.prepare_command }}"
+        SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+        SITE_COMMIT: "${{ github.sha }}"
+      run: $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
+
+    - name: 'Execute'
+      shell: 'bash'
+      env:
+        STATIC_SITE_DIRECTORY: "${{ inputs.site_directory }}"
+      run: $SCRIPTS_DIR/global/scripts/languages/static/html/run.sh
+
+    # The upload below is `continue-on-error`, so it cannot be what fails a check that exited 0
+    # without writing its report. This step keeps that failure.
+    - name: 'Verify Report'
+      shell: 'bash'
+      env:
+        REPORT_DIR: 'build/reports/html-validate'
+      run: |
+        if [ -z "$(find "$REPORT_DIR" -type f -print -quit 2> /dev/null)" ]; then
+          echo "::error::The check exited 0 without writing a report to $REPORT_DIR/"
+          exit 1
+        fi
+
+    - name: 'Upload Report'
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+      with:
+        name: 'html-validate'
+        path: 'build/reports/html-validate/'
+        if-no-files-found: 'warn'
+        overwrite: 'true'
+        # Never past the repository's own retention: a longer request is cut to it anyway, with a
+        # warning on every run (`.github/tests/test-report-uploads.sh`).
+        retention-days: "${{ github.retention_days < 10 && github.retention_days || 10 }}"
+      if: always()
+      # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job:
+      # the report is evidence, and the step above already decided pass or fail.
+      continue-on-error: true

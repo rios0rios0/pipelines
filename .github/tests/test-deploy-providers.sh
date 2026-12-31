@@ -279,6 +279,11 @@ run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINE
 assert_equals "cloudflare: a named Workers environment is selected with --env" \
   "wrangler deploy --env staging" "$CMD"
 
+run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINEL" \
+  CLOUDFLARE_ACCOUNT_ID=acc_1 CLOUDFLARE_DEPLOY_MESSAGE=1.2.3
+assert_equals "cloudflare: a Workers version carries the message it was given" \
+  "wrangler deploy --message 1.2.3" "$CMD"
+
 run_provider cloudflare CLOUDFLARE_TARGET=nonsense CLOUDFLARE_API_TOKEN="$SENTINEL" \
   CLOUDFLARE_ACCOUNT_ID=acc_1
 assert_true "cloudflare: an unknown target fails instead of guessing" "[[ $STATUS -eq 1 ]]"

@@ -1,0 +1,436 @@
+# A site made of plain files, published on Cloudflare Workers.
+#
+# `static.yaml`, then: a merge to `main` publishes staging and a version tag publishes production, each
+# to a Worker of its own; and after each one a real browser checks the address itself.
+# The tag comes from the merge of a version bump, as in `yarn-cloudflare.yaml`.
+#
+# Nothing here depends on an environment of the calling repository: the secrets are repository
+# secrets passed by name, and what may be published is decided by the ref, the required checks and
+# the release guard. `staging` and `production` are still declared, for GitHub's record of
+# deployments and for a reviewer, if the repository wants one.
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: 'string'
+        required: false
+        default: '["ubuntu-latest"]'
+        description: |
+          JSON array of runner labels (e.g. '["self-hosted"]') for every job. `runs-on` is a hard
+          selector: GitHub matches it against the runner labels and never substitutes. The browser
+          tests need Docker on the runner, and nothing else that has to be installed as root.
+      codeql_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the CodeQL job alone; empty runs it on `runs_on`.'
+      codeql_language:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          The language CodeQL reads (e.g. 'python'), for a repository whose tests or scripts are written in
+          one. Empty, the default, adds no job: HTML and CSS are no language of CodeQL, and a scan that
+          finds no code fails.
+      codeql_upload:
+        type: 'string'
+        required: false
+        default: 'always'
+        description: 'CodeQL SARIF upload mode (''always'', ''failure-only'' or ''never''). Set ''never'' on a private repository without code scanning.'
+      semgrep_language:
+        type: 'string'
+        required: false
+        default: 'none'
+        description: 'The language pack Semgrep adds to the ones it always runs (e.g. ''python''); ''none'' adds no pack.'
+      site_directory:
+        type: 'string'
+        required: false
+        default: 'public'
+        description: 'The folder that is published, as it is. Its tools and tests live outside it.'
+      production_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The site''s public address (e.g. ''https://example.com'').'
+      noindex_addresses:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          The addresses that must keep search engines out, separated by spaces or lines (e.g.
+          'example.com staging.example.com'). Each one must answer `X-Robots-Tag: noindex`, and
+          every other address that is checked must not. While `production_url` is on the list the whole site
+          is closed, and the tests hold the folder itself to it. To open the site, take that one address out
+          in the same change that removes the header: with one done and not the other, the tests fail.
+      lighthouse_floors:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Lighthouse floors for phones, when they differ from 'performance=95 accessibility=100
+          best-practices=100 seo=100' (e.g. 'performance=90'). On a closed site the one SEO audit that
+          `noindex` fails on purpose does not count.
+      version_file:
+        type: 'string'
+        required: false
+        default: 'version.json'
+        description: |
+          A file added to the folder when it is published, holding the version and the commit, so that the
+          check after the deployment knows the new version from the old one. Empty adds none.
+      prepare_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Shell run from the repository root before the folder is tested, published and checked again
+          afterwards, for a site that needs something written into it. `SITE_COMMIT` and `SITE_VERSION` are
+          in its environment. `SITE_VERSION` is the tag as it is written, or `0.0.0-<commit>` when no tag
+          runs (a pull request, a branch), so it never holds a slash. If it writes `version_file` itself, the file must hold
+          the commit as "commit".
+      extra_test_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          A test command of the project, run in bash from the repository root as a job of its own in the
+          tests stage, beside `test:all`. Empty, the default, adds no job.
+      extra_test_name:
+        type: 'string'
+        required: false
+        default: 'extra'
+        description: 'Names the extra test job `tests > test:<extra_test_name>`.'
+      extra_test_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the extra test job alone; empty runs it on `runs_on`.'
+      node_version:
+        type: 'string'
+        required: false
+        default: '24'
+        description: 'Node.js version that runs the tools.'
+      staging_worker:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Name of the Cloudflare Worker a merge is published to. It must exist already, as
+          `production_worker` must: the API token should be limited to these two, and such a token can
+          create none.
+      production_worker:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Name of the Cloudflare Worker a version tag is published to. Connect the site's domain to it
+          once, by hand: a deployment never touches a route or a domain. A Worker's `workers.dev` address is
+          on only when it is the address given here, so the site has one public address.
+      staging_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The address a merge to the default branch is published at (e.g. ''https://staging.example.com''), or the Worker''s own `workers.dev` address.'
+      deployment_required_checks:
+        type: 'string'
+        required: false
+        default: |
+          code-check > style:html
+          code-check > style:css
+          code-check > style:actionlint
+          code-check > style:shellcheck
+          security > sast:semgrep
+          security > sast:gitleaks
+          tests > test:all
+        description: |
+          Newline-separated check names that must have SUCCEEDED before deploying. A tag runs none
+          of the checks above again, so this is what stops a tag whose commit never passed them on
+          the default branch. Name the extra test and CodeQL here too when they are in use. The
+          names match a whole trailing ` / ` segment, so write them bare.
+      promote_release:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Start this workflow again on the tag `delivery > release` cuts from a bump merge, so the
+          tag run -- the one whose deploy job resolves `production` -- starts without anyone
+          pushing the tag by hand.
+
+          The release job creates the tag with its own `GITHUB_TOKEN`, and GitHub starts no
+          workflow run from an event that token caused: that is why a merged bump used to stop at
+          `staging`. `workflow_dispatch` is the one event exempt from that rule, so the release
+          job dispatches the CALLING workflow on `refs/tags/X.Y.Z`. In the run that starts
+          `github.ref_type` is `tag`, and every gate keyed on it behaves exactly as on a pushed
+          tag; only `github.event_name` differs.
+
+          The caller must declare `on: workflow_dispatch:` and grant the job that calls this
+          workflow `actions: write`, beside the `contents: write` the release itself needs. Off by
+          default: a caller that has not granted `actions: write` would fail the release job.
+      # A caller makes a rollback possible with a dispatch input of its own, passed through so that
+      # nothing but a dispatch can set it. The example lives in this comment because GitHub
+      # EVALUATES an expression written in an input's description, where no context exists, and
+      # the whole file then fails to compile:
+      #
+      #     on:
+      #       workflow_dispatch:
+      #         inputs:
+      #           allow_rollback: { type: 'boolean', default: false }
+      #     ...
+      #       allow_rollback: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_rollback }}
+      allow_rollback:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Deploy a tag OLDER than the newest release tag in this repository: a rollback, on
+          purpose. Off by default, and honoured on a `workflow_dispatch` run only.
+
+          `deployment > release-guard` compares the tag a run deploys with the highest SemVer tag
+          in the repository and skips the deployment of an older one, because a tag run starts
+          whenever a tag is pushed: a job re-pushing a superseded tag would otherwise roll
+          production back with every check green. A re-run of the newest tag, a branch run and a
+          tag that names no SemVer version deploy as before.
+
+          It also lets the tag's release stand in for a check `deployment_required_checks` names
+          once the repository's retention has deleted its check run. That is what an older release
+          needs, and so does the newest one, to go forward again after a rollback. The release
+          proves the checks that block the toolchain workflow it waited for, not one that only
+          reports (a job-level `continue-on-error`), so roll back only to a release that has
+          already run in production.
+      allowed_cookies:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Names of the cookies the deployed address may set (e.g. one of the network in front of it). Any other fails.'
+      redirect_addresses:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Other addresses of the site, separated by spaces or lines (e.g. 'http://example.com
+          https://www.example.com'). After a production release each one must answer a permanent
+          redirect to `production_url` with the path and the query kept. `smoke_headers` is never
+          sent to them, so an address whose firewall refuses the runner is reported as not checked.
+      check_cache:
+        type: 'boolean'
+        required: false
+        default: true
+        description: |
+          Compare `Cache-Control` on the deployed addresses with the folder's `_headers`. Turn it off while
+          the zone replaces it (Cloudflare's "Browser Cache TTL"). The folder itself is always checked.
+      smoke_user_agent:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The name the browser gives itself on the deployed address, for a site whose firewall asks for one. Empty keeps its own.'
+      verify_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Shell of the project, run in bash from the repository root after the deployed address has passed
+          its checks. `SITE_URL`, `SITE_ENVIRONMENT`, `SITE_COMMIT` and `SITE_VERSION` (as in
+          `prepare_command`) are in its environment. A failure fails the run.
+      rollback_on_failure:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          When the check of a production release fails, make the version that was live before it live
+          again. The run stays red. Off by default, and for production only. Never on
+          a run with `allow_rollback`: the version before is then the one somebody just left.
+          It also goes back when the check could not run at all, for example because an image or a
+          package did not download. Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only
+          the check, which fails every time, because the old version is live.
+    secrets:
+      cloudflare_api_token:
+        required: false
+        description: |
+          Cloudflare API token with the role Editor on the two Workers, and nothing else: a token that
+          reaches more is refused. Checked before anything is published, with a
+          message that names it, because a missing `required` secret fails with a worse one.
+      cloudflare_account_id:
+        required: false
+        description: 'Cloudflare account id, from the sidebar of any domain overview page.'
+      smoke_headers:
+        required: false
+        description: |
+          `Name: value` lines the check after a deployment sends to the deployed address, and to no
+          other host, for a site whose firewall refuses what is not a visitor's browser. Never sent to a
+          `workers.dev` address, which has no firewall. A name
+          without a value is refused before publishing.
+
+jobs:
+  static:
+    uses: 'rios0rios0/pipelines/.github/workflows/static.yaml@main'
+    with:
+      runs_on: ${{ inputs.runs_on }}
+      codeql_runs_on: ${{ inputs.codeql_runs_on }}
+      codeql_language: ${{ inputs.codeql_language }}
+      codeql_upload: ${{ inputs.codeql_upload }}
+      semgrep_language: ${{ inputs.semgrep_language }}
+      site_directory: ${{ inputs.site_directory }}
+      production_url: ${{ inputs.production_url }}
+      noindex_addresses: ${{ inputs.noindex_addresses }}
+      lighthouse_floors: ${{ inputs.lighthouse_floors }}
+      version_file: ${{ inputs.version_file }}
+      prepare_command: ${{ inputs.prepare_command }}
+      extra_test_command: ${{ inputs.extra_test_command }}
+      extra_test_name: ${{ inputs.extra_test_name }}
+      extra_test_runs_on: ${{ inputs.extra_test_runs_on }}
+      node_version: ${{ inputs.node_version }}
+
+  # fourth stage
+  delivery-release:
+    name: 'delivery > release'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    outputs:
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: 'release'
+        uses: 'rios0rios0/pipelines/github/global/stages/40-delivery/release@main'
+        with:
+          promote: ${{ inputs.promote_release }}
+    needs: [ 'static' ]
+    # A bump merged to `main` cuts the tag and the GitHub Release here, exactly as the
+    # `*-docker.yaml` family does. This workflow used to leave that to the consumer, and the
+    # consumers left it to nobody: their changelogs carried versions no tag named, and the
+    # production deploy below, which only a tag run reaches, never ran. `needs:` the quality gate
+    # so a red bump is never tagged; the tag-push recovery path covers the one that already was.
+    if: "github.event_name == 'push' && github.ref == 'refs/heads/main' && (contains(github.event.head_commit.message, 'chore/bump-') || contains(github.event.head_commit.message, 'chore(bump)'))"
+
+  # fifth stage
+  #
+  # Whether this run may deploy: not a tag older than the newest release in the repository, unless
+  # `allow_rollback` asks for it on a dispatch. A gate rather than a deployment, so it declares no
+  # `environment:`, and a job of its own so that a refused tag skips `deployment > cloudflare`
+  # whole -- `50-deployment/release-guard` says why. On a branch it runs no step and answers
+  # `true`; it runs there at all because `require-checks` wants every job the deployment needs
+  # to be `success`.
+  deployment-release-guard:
+    name: 'deployment > release-guard'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
+    outputs:
+      deploy: "${{ github.ref_type != 'tag' && 'true' || steps.guard.outputs.deploy }}"
+    steps:
+      - id: 'guard'
+        if: "github.ref_type == 'tag'"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
+        with:
+          allow_rollback: "${{ inputs.allow_rollback }}"
+    needs: [ 'static' ]
+    if: "!cancelled() && !failure() && github.event_name != 'pull_request' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || startsWith(github.ref, 'refs/tags/'))"
+
+  # fifth stage
+  deployment-cloudflare:
+    name: 'deployment > cloudflare'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    environment:
+      name: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
+      url: ${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}
+    permissions:
+      contents: 'read'
+      checks: 'read'
+    outputs:
+      # The version that was live before this one, for `rollback_on_failure`.
+      previous_version: "${{ steps.worker.outputs.version_id }}"
+    env:
+      CLOUDFLARE_STAGING_WORKER: "${{ inputs.staging_worker }}"
+      CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
+      SITE_ENVIRONMENT: "${{ github.ref_type == 'tag' && 'production' || 'staging' }}"
+      SITE_URL: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
+      SITE_COMMIT: "${{ github.sha }}"
+      SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+    steps:
+      # A branch run is decided by the jobs this one needs; a tag reads the check runs of its commit.
+      - if: "inputs.deployment_required_checks != ''"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/require-checks@main'
+        with:
+          required_checks: "${{ inputs.deployment_required_checks }}"
+          needs: "${{ toJSON(needs) }}"
+          allow_rollback: "${{ inputs.allow_rollback }}"
+
+      - uses: '$/github/global/abstracts/scripts-repo'
+
+      - id: 'worker'
+        name: 'Check the settings and the Worker'
+        run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh check
+        shell: 'bash'
+        env:
+          CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
+
+      - uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
+        env:
+          CLOUDFLARE_WORKER_NAME: "${{ github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker }}"
+          CLOUDFLARE_DEPLOY_MESSAGE: "${{ env.SITE_VERSION }}"
+          STATIC_SITE_DIRECTORY: "${{ inputs.site_directory }}"
+          STATIC_PREPARE_COMMAND: "${{ inputs.prepare_command }}"
+          STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+        with:
+          cloudflare_api_token: "${{ secrets.cloudflare_api_token }}"
+          cloudflare_account_id: "${{ secrets.cloudflare_account_id }}"
+          target: 'workers'
+          environment: "${{ env.SITE_ENVIRONMENT }}"
+          node_version: "${{ inputs.node_version }}"
+          # Runs after this action's own checkout, which would discard anything written earlier.
+          build_command: |
+            $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
+            $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh configure
+    needs: [ 'static', 'deployment-release-guard' ]
+    # A skipped upstream job does not take the deployment with it (on a tag every check skips), a
+    # failed or cancelled one does. Unlike an application's, this one leaves out a run started by
+    # hand on any other branch: staging shows `main`, whoever starts it.
+    if: "!cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || startsWith(github.ref, 'refs/tags/'))"
+
+  # Outside the stages: it checks what the deployment left at the address, not the commit.
+  smoke-deployed_site:
+    name: 'smoke > deployed site'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 30
+    permissions:
+      contents: 'read'
+    steps:
+      - uses: '$/github/static/stages/30-tests/browser'
+        with:
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+          site_url: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
+          production_url: "${{ inputs.production_url }}"
+          noindex_addresses: "${{ inputs.noindex_addresses }}"
+          allowed_cookies: "${{ inputs.allowed_cookies }}"
+          redirect_addresses: "${{ github.ref_type == 'tag' && inputs.redirect_addresses || '' }}"
+          compare_cache: "${{ inputs.check_cache }}"
+          version_file: "${{ inputs.version_file }}"
+          user_agent: "${{ inputs.smoke_user_agent }}"
+          # A `workers.dev` address has no firewall in front of it, so no key goes there.
+          headers: "${{ !contains(github.ref_type == 'tag' && inputs.production_url || inputs.staging_url, '.workers.dev') && secrets.smoke_headers || '' }}"
+          node_version: "${{ inputs.node_version }}"
+
+      - name: "Run the project's own check"
+        if: "inputs.verify_command != ''"
+        run: eval "$VERIFY_COMMAND"
+        shell: 'bash'
+        env:
+          VERIFY_COMMAND: "${{ inputs.verify_command }}"
+          SITE_URL: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
+          SITE_ENVIRONMENT: "${{ github.ref_type == 'tag' && 'production' || 'staging' }}"
+          SITE_COMMIT: "${{ github.sha }}"
+          SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+
+      - name: 'Go back to the version before'
+        if: "failure() && inputs.rollback_on_failure && github.ref_type == 'tag' && !inputs.allow_rollback"
+        run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
+        shell: 'bash'
+        env:
+          CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
+          CLOUDFLARE_STAGING_WORKER: "${{ inputs.staging_worker }}"
+          CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
+          CLOUDFLARE_VERSION_ID: "${{ needs.deployment-cloudflare.outputs.previous_version }}"
+          SITE_ENVIRONMENT: 'production'
+    needs: [ 'deployment-cloudflare' ]
+    # Only behind a deployment that happened: a skipped one leaves nothing new to check.
+    if: "!cancelled() && !failure() && needs.deployment-cloudflare.result == 'success'"

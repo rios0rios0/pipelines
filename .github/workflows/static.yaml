@@ -1,0 +1,265 @@
+# A site made of plain files: HTML and CSS, no build, no `package.json`.
+#
+# Code checks (HTML, CSS, workflow files, shell scripts, the change note), the security scans that
+# apply to such a repository, and tests in a real browser: every page at four widths in both
+# themes, and the Lighthouse floors for phones. `static/browser/check.mjs` lists what they hold.
+# Every tool is installed outside the site, at the version `pinned-versions.sh` names.
+#
+# `$/` resolves an action from the exact commit of this workflow; the stages every toolchain shares
+# are called at `@main`, as everywhere else.
+#
+# the parent workflow is responsible for setting up the call events
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: 'string'
+        required: false
+        default: '["ubuntu-latest"]'
+        description: |
+          JSON array of runner labels (e.g. '["self-hosted"]') for every job. `runs-on` is a hard
+          selector: GitHub matches it against the runner labels and never substitutes. The browser
+          tests need Docker on the runner, and nothing else that has to be installed as root.
+      codeql_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the CodeQL job alone; empty runs it on `runs_on`.'
+      codeql_language:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          The language CodeQL reads (e.g. 'python'), for a repository whose tests or scripts are written in
+          one. Empty, the default, adds no job: HTML and CSS are no language of CodeQL, and a scan that
+          finds no code fails.
+      codeql_upload:
+        type: 'string'
+        required: false
+        default: 'always'
+        description: 'CodeQL SARIF upload mode (''always'', ''failure-only'' or ''never''). Set ''never'' on a private repository without code scanning.'
+      semgrep_language:
+        type: 'string'
+        required: false
+        default: 'none'
+        description: 'The language pack Semgrep adds to the ones it always runs (e.g. ''python''); ''none'' adds no pack.'
+      site_directory:
+        type: 'string'
+        required: false
+        default: 'public'
+        description: 'The folder that is published, as it is. Its tools and tests live outside it.'
+      production_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The site''s public address (e.g. ''https://example.com'').'
+      noindex_addresses:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          The addresses that must keep search engines out, separated by spaces or lines (e.g.
+          'example.com staging.example.com'). Each one must answer `X-Robots-Tag: noindex`, and
+          every other address that is checked must not. While `production_url` is on the list the whole site
+          is closed, and the tests hold the folder itself to it. To open the site, take that one address out
+          in the same change that removes the header: with one done and not the other, the tests fail.
+      lighthouse_floors:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Lighthouse floors for phones, when they differ from 'performance=95 accessibility=100
+          best-practices=100 seo=100' (e.g. 'performance=90'). On a closed site the one SEO audit that
+          `noindex` fails on purpose does not count.
+      version_file:
+        type: 'string'
+        required: false
+        default: 'version.json'
+        description: |
+          A file added to the folder when it is published, holding the version and the commit, so that the
+          check after the deployment knows the new version from the old one. Empty adds none.
+      prepare_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Shell run from the repository root before the folder is tested, published and checked again
+          afterwards, for a site that needs something written into it. `SITE_COMMIT` and `SITE_VERSION` are
+          in its environment. `SITE_VERSION` is the tag as it is written, or `0.0.0-<commit>` when no tag
+          runs (a pull request, a branch), so it never holds a slash. If it writes `version_file` itself, the file must hold
+          the commit as "commit".
+      extra_test_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          A test command of the project, run in bash from the repository root as a job of its own in the
+          tests stage, beside `test:all`. Empty, the default, adds no job.
+      extra_test_name:
+        type: 'string'
+        required: false
+        default: 'extra'
+        description: 'Names the extra test job `tests > test:<extra_test_name>`.'
+      extra_test_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Runner labels for the extra test job alone; empty runs it on `runs_on`.'
+      node_version:
+        type: 'string'
+        required: false
+        default: '24'
+        description: 'Node.js version that runs the tools.'
+
+jobs:
+  # first stage
+  code_check-basic_checks:
+    name: 'code-check > quality:basic-checks'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
+        with:
+          target_branch: ${{ github.event.pull_request.base.ref || github.event.repository.default_branch || 'main' }}
+    if: "github.event_name == 'pull_request'"
+
+  code_check-style_html:
+    name: 'code-check > style:html'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: '$/github/static/stages/10-code-check/html'
+        with:
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+          node_version: "${{ inputs.node_version }}"
+    if: "!startsWith(github.ref, 'refs/tags/')"
+
+  code_check-style_css:
+    name: 'code-check > style:css'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: '$/github/static/stages/10-code-check/css'
+        with:
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+          node_version: "${{ inputs.node_version }}"
+    if: "!startsWith(github.ref, 'refs/tags/')"
+
+  code_check-style_actionlint:
+    name: 'code-check > style:actionlint'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: '$/github/global/stages/10-code-check/actionlint'
+    if: "!startsWith(github.ref, 'refs/tags/')"
+
+  code_check-style_shellcheck:
+    name: 'code-check > style:shellcheck'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/20-security/shellcheck@main'
+    if: "!startsWith(github.ref, 'refs/tags/')"
+
+
+  # second stage
+  security-sast_codeql:
+    name: 'security > sast:codeql'
+    runs-on: ${{ fromJSON(inputs.codeql_runs_on || inputs.runs_on) }}
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/20-security/codeql@main'
+        with:
+          codeql_language: "${{ inputs.codeql_language }}"
+          upload: "${{ inputs.codeql_upload }}"
+    needs: [ 'code_check-basic_checks', 'code_check-style_html', 'code_check-style_css', 'code_check-style_actionlint', 'code_check-style_shellcheck' ]
+    if: "!cancelled() && !failure() && inputs.codeql_language != '' && !startsWith(github.ref, 'refs/tags/')"
+
+  security-sast_semgrep:
+    name: 'security > sast:semgrep'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: '$/github/global/stages/20-security/semgrep'
+        with:
+          semgrep_lang: "${{ inputs.semgrep_language }}"
+    needs: [ 'code_check-basic_checks', 'code_check-style_html', 'code_check-style_css', 'code_check-style_actionlint', 'code_check-style_shellcheck' ]
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"
+
+  security-sast_gitleaks:
+    name: 'security > sast:gitleaks'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
+    needs: [ 'code_check-basic_checks', 'code_check-style_html', 'code_check-style_css', 'code_check-style_actionlint', 'code_check-style_shellcheck' ]
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"
+
+
+  # third stage
+  tests-test_all:
+    name: 'tests > test:all'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 30
+    steps:
+      - uses: '$/github/static/stages/30-tests/browser'
+        with:
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+          production_url: "${{ inputs.production_url }}"
+          noindex_addresses: "${{ inputs.noindex_addresses }}"
+          lighthouse_floors: "${{ inputs.lighthouse_floors }}"
+          version_file: "${{ inputs.version_file }}"
+          node_version: "${{ inputs.node_version }}"
+    needs: [ 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks' ]
+    if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"
+
+  tests-test_extra:
+    name: "tests > test:${{ inputs.extra_test_name }}"
+    runs-on: ${{ fromJSON(inputs.extra_test_runs_on || inputs.runs_on) }}
+    timeout-minutes: 30
+    steps:
+      - uses: '$/github/static/stages/30-tests/command'
+        with:
+          command: "${{ inputs.extra_test_command }}"
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+    needs: [ 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks' ]
+    if: "!cancelled() && !failure() && inputs.extra_test_command != '' && !startsWith(github.ref, 'refs/tags/')"
+
+
+  # The pipeline's one required check. It needs every other job of this file, so it concludes last,
+  # and it fails when any of them failed or was cancelled; a job skipped by design passes. See
+  # README.md, "One Required Check per Pipeline (`gate`)".
+  gate:
+    name: 'gate'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions: {}
+    needs: [ 'code_check-basic_checks', 'code_check-style_html', 'code_check-style_css', 'code_check-style_actionlint', 'code_check-style_shellcheck', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'tests-test_all', 'tests-test_extra' ]
+    if: ${{ always() }}
+    steps:
+      # The results come through the environment: the context also carries the outputs of every
+      # job it names, which must never reach the script as `${{ }}`.
+      - name: 'Verify that every job passed or was skipped'
+        run: |
+          # One `<job> <result>` line per needed job. Only `success` and `skipped` pass: `failure`,
+          # `cancelled`, any other result, and a context that cannot be read all fail the gate.
+          if ! command -v jq > /dev/null 2>&1; then
+            echo '::error::jq is required to read the results of the jobs this gate needs'
+            exit 1
+          fi
+          if ! results="$(printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key) \(.value.result)"')" \
+            || [ -z "$results" ]; then
+            echo '::error::the needs context holds no job results'
+            exit 1
+          fi
+          failed=0
+          while read -r job result; do
+            case "$result" in
+              'success' | 'skipped')
+                echo "$job: $result"
+                ;;
+              *)
+                echo "::error::$job concluded $result"
+                failed=1
+                ;;
+            esac
+          done <<< "$results"
+          exit "$failed"
+        shell: 'bash'
+        env:
+          NEEDS: "${{ toJSON(needs) }}"

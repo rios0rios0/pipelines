@@ -436,12 +436,15 @@ running() {
 }
 
 # is_clean <folder>: within ten seconds no process of the run is left, nor anything it wrote for itself.
+# npm keeps one cache there for all runs, `node-compile-cache`, when it has to install the tools.
 is_clean() {
+  local folder="$1" left
   for _ in $(seq 50); do
-    [ -z "$(running "$1")" ] && [ -z "$(ls -A "$1/tmp")" ] && return 0
+    left="$(find "$folder/tmp" -mindepth 1 -maxdepth 1 ! -name node-compile-cache -printf '%f ')"
+    [ -z "$(running "$folder")" ] && [ -z "$left" ] && return 0
     sleep 0.2
   done
-  echo "    left behind: $(running "$1" | wc -l) processes, and $(ls -A "$1/tmp" | tr '\n' ' ')"
+  echo "    left behind: $(running "$folder" | wc -l) processes, and $left"
   return 1
 }
 

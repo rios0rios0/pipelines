@@ -3489,7 +3489,7 @@ jobs:
 
 ```yaml
     permissions:
-      contents: 'read'
+      contents: 'read' # a tag is compared with the default branch
       checks: 'read' # not in the restricted default set
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/require-checks@main'
@@ -3508,6 +3508,8 @@ jobs:
         # success. `render_service_id` still works and wins when both are given.
         with: { render_api_key: '${{ secrets.RENDER_API_KEY }}', render_service_name: 'api-staging' }
 ```
+
+**On a tag, the commit must be on the default branch.** Checks belong to a commit, so an open pull request can have them all green. A tag on a commit that the default branch does not hold is refused, with `allow_rollback` too. A release cut from another branch must therefore be merged before it is deployed.
 
 **On a branch, the jobs the deploy `needs:` decide.** When the deploy job `needs:` the jobs that run your checks, also pass `needs: "${{ toJSON(needs) }}"` to `require-checks`. A branch run verifying its own commit then requires every one of those jobs to have finished `success` and reads no check runs. The checks ran inside those jobs in the same run, and a check run is a separate record that GitHub can update late. During one GitHub Actions incident, a finished job's check run read `in_progress` for almost an hour, and the gate refused a deploy whose every check had passed. A tag still reads check runs, because there the checks are skipped and the workflow that skipped them reports `success` anyway. So does a run verifying another `commit`, and any run when `needs` is left out. Every `<toolchain>-<provider>.yaml` here passes it.
 

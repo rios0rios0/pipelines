@@ -51,10 +51,11 @@ inputs:
     default: "${{ github.repository }}"
   token:
     description: |
-      Token used to read check runs, and the tag's release on a rollback. The
+      Token used to read check runs, whether the default branch holds a tag's commit,
+      and the tag's release on a rollback. The
       default `GITHUB_TOKEN` is enough, but the calling job must grant it
       `checks: read` -- that permission is not in the restricted default set --
-      and `contents: read` for the release.
+      and `contents: read` for the other two.
     type: 'string'
     required: false
     default: "${{ github.token }}"

@@ -23,6 +23,8 @@
 # A BRANCH run that hands over its `needs` context is decided from those jobs
 # instead, without reading check runs at all -- see REQUIRE_CHECKS_NEEDS below.
 #
+# A TAG run also needs its commit to be on the default branch.
+#
 # A ROLLBACK asked for on purpose may lean on the tag's own release for a check
 # whose run is gone -- see REQUIRE_CHECKS_ALLOW_ROLLBACK below.
 #
@@ -223,6 +225,40 @@ elif command -v curl > /dev/null 2>&1; then
 else
   echo "ERROR: reading check runs needs either 'gh' or 'curl', and neither is installed." >&2
   exit 1
+fi
+
+# A TAG DEPLOYS ONLY WHAT THE DEFAULT BRANCH HOLDS. Check runs belong to a commit, whichever run
+# recorded them, so the head of a pull request nobody merged can have every required check green, and
+# a tag on it would reach production without a review. `HEAD` is GitHub's own name for the default
+# branch, and seen from there a commit it holds is `identical` or `behind`. A rollback is asked too:
+# its tag is no safer for being old. An answer that cannot be read is a refusal.
+if [ "$REQUIRE_CHECKS_REF_TYPE" = 'tag' ] && [ "$REQUIRE_CHECKS_COMMIT" = "${GITHUB_SHA:-}" ] \
+  && [ "$REQUIRE_CHECKS_REPOSITORY" = "${GITHUB_REPOSITORY:-}" ]; then
+  _rc_compare="repos/$REQUIRE_CHECKS_REPOSITORY/compare/HEAD...$REQUIRE_CHECKS_COMMIT?per_page=1"
+  if [ "$RC_TRANSPORT" = 'gh' ]; then
+    _rc_place="$(gh api "$_rc_compare" --jq '.status')" || _rc_place=''
+  else
+    COMPARE_FILE="$REPORT_PATH/compare.json"
+    _rc_code="$(GH_TOKEN="$(printf '%s' "${GH_TOKEN:-${GITHUB_TOKEN:-}}")" \
+      github_api GET "${GITHUB_API_URL:-https://api.github.com}/$_rc_compare" "$COMPARE_FILE")"
+    _rc_place=''
+    [ "$_rc_code" = '200' ] && _rc_place="$(jq -r '.status? // empty' "$COMPARE_FILE" 2> /dev/null)"
+    # The report directory is published, and the answer holds commits and their authors.
+    rm -f "$COMPARE_FILE" "$COMPARE_FILE.err"
+  fi
+  case "$_rc_place" in
+    identical | behind) ;;
+    ahead | diverged)
+      echo "ERROR: the default branch does not hold $REQUIRE_CHECKS_COMMIT, so this tag is not deployed, whatever its checks say." >&2
+      echo "Merge the commit first, then tag the default branch." >&2
+      exit 1
+      ;;
+    *)
+      echo "ERROR: could not read whether the default branch holds $REQUIRE_CHECKS_COMMIT, so this tag is not deployed." >&2
+      echo "The job needs 'contents: read' and a token that can see this repository. If it has both, re-run the job." >&2
+      exit 1
+      ;;
+  esac
 fi
 
 # `cleanup.sh` re-exports REPORT_PATH as the tool's own subdirectory, so the

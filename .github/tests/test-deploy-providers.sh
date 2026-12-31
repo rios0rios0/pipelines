@@ -1209,6 +1209,10 @@ RC_REQUIRED='tests > test:all'
 mkdir -p "$RC_DIR/stub"
 cat > "$RC_DIR/stub/gh" <<'STUB'
 #!/bin/sh
+# Where the commit stands seen from the default branch, `behind` unless a case says otherwise.
+case "$*" in
+  *'/compare/HEAD...'*) [ -z "${COMPARE_STUB_FAILS:-}" ] || exit 1; echo "${COMPARE_STUB:-behind}"; exit 0 ;;
+esac
 cat "$GH_STUB_FIXTURE"
 STUB
 chmod +x "$RC_DIR/stub/gh"
@@ -1677,6 +1681,16 @@ cat > "$RC_ROLLBACK_BIN/curl" <<'STUB'
 asked='release' status="$RELEASE_STUB_STATUS"
 case "$*" in
   */check-runs*) cat "$CURL_STUB_FIXTURE"; exit 0 ;;
+  */compare/HEAD...*)
+    cat > /dev/null
+    previous=''
+    for argument in "$@"; do
+      [ "$previous" = '--output' ] && printf '{"status":"%s"}' "${COMPARE_STUB:-behind}" > "$argument"
+      previous="$argument"
+    done
+    printf '%s' "${COMPARE_STUB_STATUS:-200}"
+    exit 0
+    ;;
   */commits/refs/tags/*) asked='tag' status="${TAG_STUB_STATUS:-200}" ;;
 esac
 printf '%s\n' "$*" >> "$RELEASE_STUB.$asked.argv"
@@ -1913,6 +1927,35 @@ a run that names no commit of its own|GITHUB_SHA=|abc is not this run's own comm
 another repository|GITHUB_REPOSITORY=o/other|o/r is not this run's repository
 a run that names no repository of its own|GITHUB_REPOSITORY=|o/r is not this run's repository
 CASES
+
+# A TAG ON A COMMIT THE DEFAULT BRANCH DOES NOT HOLD. Its checks can all be green, because a pull
+# request's own run recorded them, and nobody merged it. Both transports have to refuse it.
+printf '{"total_count":2,"check_runs":[{"name":"tests > test:all","conclusion":"success"},{"name":"code-check > style:golangci-lint","conclusion":"success"}]}' \
+  > "$RC_DIR/rest-all-green.json"
+for client in "$RC_ROLLBACK_BIN" "$RC_DIR/rollback-curl-only-bin"; do
+  for place in identical behind; do
+    run_rollback green.json 404 '' REQUIRE_CHECKS_ALLOW_ROLLBACK=false PATH="$client" \
+      CURL_STUB_FIXTURE="$RC_DIR/rest-all-green.json" COMPARE_STUB="$place"
+    assert_true "require-checks: a tag whose commit is $place seen from the default branch passes (${client##*/})" \
+      "[[ $RC_STATUS -eq 0 ]] && grep -q 'All required checks passed for abc' <<< \"\$RC_OUT\""
+  done
+  for place in ahead diverged; do
+    for rollback in false true; do
+      run_rollback green.json 200 "$RELEASE_GOOD" REQUIRE_CHECKS_ALLOW_ROLLBACK="$rollback" PATH="$client" \
+        CURL_STUB_FIXTURE="$RC_DIR/rest-all-green.json" COMPARE_STUB="$place"
+      assert_true "require-checks: a green tag whose commit is $place is refused (${client##*/}, rollback $rollback)" \
+        "[[ $RC_STATUS -eq 1 ]] && grep -q 'the default branch does not hold abc' <<< \"\$RC_OUT\" && ! grep -q 'OK: ' <<< \"\$RC_OUT\""
+    done
+  done
+  run_rollback green.json 404 '' REQUIRE_CHECKS_ALLOW_ROLLBACK=false PATH="$client" \
+    CURL_STUB_FIXTURE="$RC_DIR/rest-all-green.json" COMPARE_STUB_FAILS=1 COMPARE_STUB_STATUS=403
+  assert_true "require-checks: a tag is refused when that cannot be read, and the permission is named (${client##*/})" \
+    "[[ $RC_STATUS -eq 1 ]] && grep -q \"contents: read\" <<< \"\$RC_OUT\" && ! grep -q 'OK: ' <<< \"\$RC_OUT\""
+  assert_true "require-checks: the answer, which names people, stays out of the report (${client##*/})" \
+    "[[ ! -e '$RC_DIR/build/reports/require-checks/compare.json' ]]"
+done
+run_rollback green.json 404 '' REQUIRE_CHECKS_ALLOW_ROLLBACK=false GITHUB_REF_TYPE=branch COMPARE_STUB=diverged
+assert_true "require-checks: a branch run is not asked where its commit stands" "[[ $RC_STATUS -eq 0 ]]"
 
 # Without the variable the gate is what it was, word for word: it is called directly too, by
 # workflows that have never heard of a rollback.

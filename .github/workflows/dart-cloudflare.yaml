@@ -688,6 +688,7 @@ jobs:
           SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
           SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
           SITE_HEADERS: "${{ secrets.smoke_headers }}"
+          SITE_ROLLBACK: "${{ inputs.allow_rollback }}"
           STATIC_SITE_DIRECTORY: "${{ inputs.output_directory }}"
           STATIC_VERSION_FILE: "${{ inputs.version_file }}"
 

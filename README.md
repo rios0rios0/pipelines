@@ -653,8 +653,8 @@ jobs:
 | Event | What runs |
 |-------|-----------|
 | a pull request | HTML (html-validate), CSS (stylelint), workflow files (actionlint), shell scripts, the change note; Semgrep and Gitleaks; `tests > test:all` in a real browser |
-| a merge to `main` | the same, then `staging`, then `smoke > deployed site` at `staging_url`; the merge of a version bump also tags the release |
-| a version tag | `production`, then `smoke > deployed site` at `production_url` |
+| a merge to `main` | the same, then `deployment > cloudflare` publishes to staging and checks `staging_url`; the merge of a version bump also tags the release |
+| a version tag | `deployment > cloudflare` publishes to production and checks `production_url` |
 
 `tests > test:all` serves the folder with Cloudflare's own local server, so `_headers` and
 `404.html` apply. It opens every page at 360, 768, 1280 and 1920 px in the light and the dark theme
@@ -664,7 +664,7 @@ then on a local file or a part of a page that is named and does not exist; then 
 phones below 95 for performance or 100 for the rest. The best of three measurements counts. Every
 picture it took is in the `static-site` artifact.
 
-`smoke > deployed site` waits until the address serves the commit it published, which `version_file`
+After publishing, the same job waits until the address serves the commit it published, which `version_file`
 proves, then repeats those checks there, without Lighthouse. It also compares each page with its
 file (title, text, links, pictures, scripts), and each header a rule of `_headers` names for that
 file, since the network in front of a site can change both. A page that answers 403 fails: an error
@@ -721,12 +721,13 @@ version this run published: when another run published meanwhile, that version s
 of one Worker never run at the same time; of those that wait, GitHub keeps the newest and cancels the
 others. When the site's firewall refuses the machine although it shows the key in `smoke_headers`, the
 check saw no page, so the release stays. The same question is asked before publishing, and then nothing
-is published. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
+is published, except on a run with `allow_rollback`. A page that answers 403 by itself is a broken page
+and not the firewall: it is told apart by its `Content-Security-Policy` or `X-Content-Type-Options`
+header, so let every answer of the site carry one of them. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
 just left. It also goes back when the check could not run at all, for example because an image or a
 package did not download. It cannot when GitHub ends the job without its last steps: the runner is
 lost, somebody forces the cancellation, or the job is cancelled before it starts. Then go back by
-hand. Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails
-every time, because the old version is live.
+hand. Afterwards "Re-run failed jobs" publishes again.
 
 A site whose folder is made by a command names it in `prepare_command`, which runs before every
 check and before publishing. It reads `SITE_COMMIT` and `SITE_VERSION`: the tag, or `0.0.0-<commit>`

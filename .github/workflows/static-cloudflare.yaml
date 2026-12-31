@@ -261,8 +261,7 @@ on:
           The run stays red. Off by default, and for production only. Never on
           a run with `allow_rollback`: the version before is then the one somebody just left.
           It also goes back when the check could not run at all, for example because an image or a
-          package did not download. Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only
-          the check, which fails every time, because the old version is live.
+          package did not download. Afterwards "Re-run failed jobs" publishes again.
     secrets:
       cloudflare_api_token:
         required: false
@@ -353,17 +352,15 @@ jobs:
       name: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
       url: ${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}
     # One deployment of a Worker at a time. GitHub keeps one more waiting: a third one takes its place.
-    # The check after it is a job of its own and stays outside the group, where it would push a waiting
-    # release out; `rollback` leaves a version alone that its own run did not publish.
+    # The check after it is in this job, so that the next deployment begins when this version is judged:
+    # else it would note a version as the one before that is taken back a moment later. A job of its own
+    # in the same group would push the waiting release out.
     concurrency:
       group: "cloudflare-worker-${{ github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker }}"
       cancel-in-progress: false
     permissions:
       contents: 'read'
       checks: 'read'
-    outputs:
-      # The version that was live before this one, for `rollback_on_failure`.
-      previous_version: "${{ steps.worker.outputs.version_id }}"
     env:
       CLOUDFLARE_STAGING_WORKER: "${{ inputs.staging_worker }}"
       CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
@@ -391,6 +388,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
           SITE_HEADERS: "${{ secrets.smoke_headers }}"
           SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
+          SITE_ROLLBACK: "${{ inputs.allow_rollback }}"
 
       - id: 'publish'
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
@@ -411,9 +409,36 @@ jobs:
             $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
             $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh configure
 
-      # `wrangler deploy` makes the new version live first and does the rest afterwards, and the job
-      # that checks the address does not run behind a failure. The script finds out what is live.
-      - name: 'Take back a publication that did not end'
+      # Checks what the deployment left at the address, not the commit.
+      - name: 'Check the deployed site'
+        timeout-minutes: 30
+        uses: '$/github/static/stages/30-tests/browser'
+        with:
+          site_directory: "${{ inputs.site_directory }}"
+          prepare_command: "${{ inputs.prepare_command }}"
+          site_url: "${{ env.SITE_URL }}"
+          production_url: "${{ inputs.production_url }}"
+          noindex_addresses: "${{ inputs.noindex_addresses }}"
+          allowed_cookies: "${{ inputs.allowed_cookies }}"
+          redirect_addresses: "${{ github.ref_type == 'tag' && inputs.redirect_addresses || '' }}"
+          compare_cache: "${{ inputs.check_cache }}"
+          version_file: "${{ inputs.version_file }}"
+          user_agent: "${{ inputs.smoke_user_agent }}"
+          # A `workers.dev` address has no firewall in front of it, so no key goes there.
+          headers: "${{ !contains(github.ref_type == 'tag' && inputs.production_url || inputs.staging_url, '.workers.dev') && secrets.smoke_headers || '' }}"
+          node_version: "${{ inputs.node_version }}"
+
+      - name: "Run the project's own check"
+        if: "inputs.verify_command != ''"
+        timeout-minutes: 30
+        run: eval "$VERIFY_COMMAND"
+        shell: 'bash'
+        env:
+          VERIFY_COMMAND: "${{ inputs.verify_command }}"
+
+      # Also after a cancelled run and after a publication that failed: `wrangler deploy` makes the new
+      # version live first and does the rest afterwards. The script finds out what is live.
+      - name: 'Go back to the version before'
         if: "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && inputs.rollback_on_failure && github.ref_type == 'tag' && !inputs.allow_rollback"
         run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
         shell: 'bash'
@@ -428,58 +453,3 @@ jobs:
     # failed or cancelled one does. Unlike an application's, this one leaves out a run started by
     # hand on any other branch: staging shows `main`, whoever starts it.
     if: "!cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || startsWith(github.ref, 'refs/tags/'))"
-
-  # Outside the stages: it checks what the deployment left at the address, not the commit.
-  smoke-deployed_site:
-    name: 'smoke > deployed site'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
-    timeout-minutes: 30
-    permissions:
-      contents: 'read'
-    steps:
-      - uses: '$/github/static/stages/30-tests/browser'
-        with:
-          site_directory: "${{ inputs.site_directory }}"
-          prepare_command: "${{ inputs.prepare_command }}"
-          site_url: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
-          production_url: "${{ inputs.production_url }}"
-          noindex_addresses: "${{ inputs.noindex_addresses }}"
-          allowed_cookies: "${{ inputs.allowed_cookies }}"
-          redirect_addresses: "${{ github.ref_type == 'tag' && inputs.redirect_addresses || '' }}"
-          compare_cache: "${{ inputs.check_cache }}"
-          version_file: "${{ inputs.version_file }}"
-          user_agent: "${{ inputs.smoke_user_agent }}"
-          # A `workers.dev` address has no firewall in front of it, so no key goes there.
-          headers: "${{ !contains(github.ref_type == 'tag' && inputs.production_url || inputs.staging_url, '.workers.dev') && secrets.smoke_headers || '' }}"
-          node_version: "${{ inputs.node_version }}"
-
-      - name: "Run the project's own check"
-        if: "inputs.verify_command != ''"
-        run: eval "$VERIFY_COMMAND"
-        shell: 'bash'
-        env:
-          VERIFY_COMMAND: "${{ inputs.verify_command }}"
-          SITE_URL: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
-          SITE_ENVIRONMENT: "${{ github.ref_type == 'tag' && 'production' || 'staging' }}"
-          SITE_COMMIT: "${{ github.sha }}"
-          SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
-
-      - name: 'Go back to the version before'
-        if: "(failure() || cancelled()) && inputs.rollback_on_failure && github.ref_type == 'tag' && !inputs.allow_rollback"
-        run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
-        shell: 'bash'
-        env:
-          CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
-          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
-          CLOUDFLARE_STAGING_WORKER: "${{ inputs.staging_worker }}"
-          CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
-          CLOUDFLARE_VERSION_ID: "${{ needs.deployment-cloudflare.outputs.previous_version }}"
-          SITE_ENVIRONMENT: 'production'
-          SITE_URL: "${{ inputs.production_url }}"
-          SITE_HEADERS: "${{ secrets.smoke_headers }}"
-          SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
-          SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
-    needs: [ 'deployment-cloudflare' ]
-    # Behind every deployment that happened, in a cancelled run too: the new version is live, and
-    # nothing else checks it. A skipped one leaves nothing new to check.
-    if: "(!cancelled() && needs.deployment-cloudflare.result == 'success') || (cancelled() && needs.deployment-cloudflare.result == 'success')"

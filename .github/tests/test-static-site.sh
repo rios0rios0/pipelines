@@ -49,7 +49,7 @@ printf '%s\n' "$asked" >> "$WORK/curl.stdin"
 case "$asked" in
   *'/accounts/fixture-account/pages/projects"'*) printf '%s' "$PAGES_STATUS" ;;
   *'/accounts/fixture-account/workers/subdomain"'*) printf '%s' "$WORKERS_STATUS" ;;
-  *'"https://example.com/"'*) printf '%s' "${SITE_STATUS:-200}" ;;
+  *'"https://example.com/"'*) printf 'HTTP/2 %s\r\n%s\r\n\r\nstatus %s\n' "${SITE_STATUS:-200}" "${SITE_ANSWERS:-server: fixture}" "${SITE_STATUS:-200}" ;;
   *) printf '%s' "$CURL_ANSWER" ;;
 esac
 STUB
@@ -143,6 +143,21 @@ KEY='X-Fixture: fixture-key-placeholder'
 guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403'
 holds "keeps a release its check could not see, because the firewall refused the machine" \
   "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'saw the firewall and not the page' <<< \"\$OUT\""
+holds "reads which version is live after the site had its time to answer" \
+  "[ \"\$(grep -E '^url = ' '$WORK/curl.stdin' | sed 's/.*example.com.*/site/;s/.*deployments.*/live/' | tr '\n' ' ')\" = 'site live ' ]"
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' \
+  SITE_ANSWERS="$(printf 'cf-mitigated: challenge\r\ncontent-security-policy: fixture')"
+holds "takes a challenge for the firewall, whatever headers it has" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
+for own in 'Content-Security-Policy: fixture' 'x-content-type-options: nosniff'; do
+  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
+  holds "goes back from a page that answers 403 by itself (${own%%:*})" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
+  guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
+  holds "and publishes its repair" "[ $CODE -eq 0 ]"
+done
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ROLLBACK='true'
+holds "publishes a rollback on purpose without asking the firewall" "[ $CODE -eq 0 ] && ! grep -q 'example.com/' '$WORK/curl.stdin'"
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ROLLBACK='false'
+refused 'to publish past the firewall on any other run' 'nothing was published'
 for answered in 200 404 500 000; do
   guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS="$answered"
   holds "goes back from a broken page that answers $answered" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
@@ -364,21 +379,28 @@ for workflow in yarn dart static; do
   holds "$workflow: every way back can ask the firewall" \
     "[ \"\$(grep -A14 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml' | grep -c 'SITE_HEADERS:')\" -eq \"\$(grep -c 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml')\" ]"
 done
-holds "a rollback somebody asked for is never undone" \
-  "[ \"\$(grep -c 'if: .*inputs.rollback_on_failure .*&& !inputs.allow_rollback' '$WORKFLOWS/static-cloudflare.yaml')\" -eq 2 ]"
-STATIC_JOBS="$("$YQ" -o json '.jobs' "$WORKFLOWS/static-cloudflare.yaml")"
-holds "a cancelled run and a broken publication are taken back too" \
-  "jq -e '[.[].steps[]? | select((.run // \"\") | endswith(\"run.sh rollback\")) | .if | startswith(\"(failure() || cancelled()) && \")] == [true, true]' <<< \"\$STATIC_JOBS\" > /dev/null"
-holds "what was published is checked in a cancelled run too" \
-  "jq -e '.[\"smoke-deployed_site\"].if == \"(!cancelled() && needs.deployment-cloudflare.result == \u0027success\u0027) || (cancelled() && needs.deployment-cloudflare.result == \u0027success\u0027)\"' <<< \"\$STATIC_JOBS\" > /dev/null"
+# Every step that goes back, in every job, and what follows from its condition.
+for workflow in yarn dart static; do
+  JOBS="$("$YQ" -o json '.jobs' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  CONDITIONS="$(jq -c '[.[].steps[]? | select((.run // "") | endswith("run.sh rollback")) | .if]' <<< "$JOBS")"
+  holds "$workflow: a rollback somebody asked for is never undone" \
+    "jq -e 'length == 1 and all(endswith(\" && inputs.rollback_on_failure && !inputs.allow_rollback\") or endswith(\" && inputs.rollback_on_failure && github.ref_type == \u0027tag\u0027 && !inputs.allow_rollback\"))' <<< \"\$CONDITIONS\" > /dev/null"
+  # A job that runs out of time is cancelled, not failed.
+  holds "$workflow: a cancelled run and a broken publication are taken back too" \
+    "jq -e 'all(startswith(\"(failure() || cancelled()) && steps.publish.outcome != \u0027skipped\u0027 && \"))' <<< \"\$CONDITIONS\" > /dev/null"
+  # shellcheck disable=SC2016  # the expression is looked for as it is written
+  holds "$workflow: the guard is told of a rollback somebody asked for" \
+    "jq -e '[.[].steps[]? | select((.run // \"\") | contains(\"run.sh check\")) | .env.SITE_ROLLBACK] == [\"\${{ inputs.allow_rollback }}\"]' <<< \"\$JOBS\" > /dev/null"
+  # Outside that job another run could take a version for the one before that is about to be taken back.
+  holds "$workflow: publishes, checks and goes back in the one job that no other deployment runs beside" \
+    "jq -e '[to_entries[] | select(.value.steps[]? | (.run // \"\") | test(\"worker/run.sh|VERIFY_COMMAND\")) | .key] | unique == [\"deployment-cloudflare\"]' <<< \"\$JOBS\" > /dev/null"
+done
+STATIC_JOBS="$JOBS"
+holds "static: checks the published site after publishing and before it goes back" \
+  "jq -e '[.[\"deployment-cloudflare\"].steps[] | if .id == \"publish\" then \"publish\" elif (.uses // \"\") | endswith(\"/30-tests/browser\") then \"check\" elif (.run // \"\") | endswith(\"rollback\") then \"back\" else empty end] == [\"publish\", \"check\", \"back\"]' <<< \"\$STATIC_JOBS\" > /dev/null"
 # shellcheck disable=SC2016  # the expression is looked for as it is written
 holds "one Worker gets one deployment at a time" \
   "jq -e '.[\"deployment-cloudflare\"].concurrency | .[\"cancel-in-progress\"] == false and (.group | startswith(\"cloudflare-worker-\") and contains(\"inputs.production_worker || inputs.staging_worker\"))' <<< \"\$STATIC_JOBS\" > /dev/null"
-
-# A job that runs out of time is cancelled, not failed.
-# shellcheck disable=SC2016  # the expression is looked for as it is written
-holds "a check that ran out of time or was cancelled goes back too" \
-  "grep -A 6 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF 'if: \"(failure() || cancelled()) && '"
 
 echo "6. Hosts that misbehave, in a real browser"
 

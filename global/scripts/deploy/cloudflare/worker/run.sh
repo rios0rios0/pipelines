@@ -24,7 +24,8 @@
 # Variables: SITE_ENVIRONMENT (`staging` or `production`), CLOUDFLARE_STAGING_WORKER,
 # CLOUDFLARE_PRODUCTION_WORKER; SITE_URL, the address of that environment; for `check` and `rollback`
 # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SITE_VERSION (the message of the deployment) and,
-# optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
+# optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `check` SITE_ROLLBACK, `true` on a
+# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
 # separated by spaces or lines; for `wait` SITE_COMMIT, STATIC_VERSION_FILE and, optionally,
 # SITE_HEADERS and SITE_USER_AGENT.
 
@@ -120,10 +121,15 @@ site_request() {
 
 # refused_by_firewall: whether what stands in front of the site refuses this machine although it shows
 # its key. Without a key nobody promised that the site answers, so the question means nothing.
+# A page can answer 403 by itself, and then it is broken and must be repaired. Its answer carries the
+# site's own security headers. Cloudflare's block page has neither of the two below, and a challenge,
+# which can have them, names itself in `cf-mitigated`.
 refused_by_firewall() {
   [ -n "${SITE_URL:-}" ] && [ -n "${SITE_HEADERS:-}" ] && ! is_workers_dev || return 1
-  site_status="$({ site_request ''; printf 'output = "/dev/null"\nwrite-out = "%%{http_code}"\n'; } | curl --config - || true)"
-  [ "$site_status" = '403' ]
+  site_answer="$({ site_request ''; printf 'dump-header = "-"\noutput = "/dev/null"\nwrite-out = "status %%{http_code}"\n'; } | curl --config - || true)"
+  printf '%s\n' "$site_answer" | grep -qx 'status 403' || return 1
+  printf '%s\n' "$site_answer" | grep -qi '^cf-mitigated:' && return 0
+  ! printf '%s\n' "$site_answer" | grep -qiE '^(content-security-policy|x-content-type-options):'
 }
 
 check() {
@@ -146,9 +152,10 @@ check() {
   fi
 
   # Asked before anything is published: the check afterwards could not see the page, and a good release
-  # would be taken for a broken one.
-  if refused_by_firewall; then
-    fail "$SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so nothing was published: the key is wrong, or the firewall no longer knows it"
+  # would be taken for a broken one. A rollback on purpose passes: it is the way out of a bad release, and
+  # nothing takes it back.
+  if [ "${SITE_ROLLBACK:-}" != 'true' ] && refused_by_firewall; then
+    fail "$SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so nothing was published: the key is wrong, or the firewall no longer knows it. A run with allow_rollback still publishes an older release."
   fi
 
   answer="$(api GET)" || fail 'Cloudflare did not answer'
@@ -257,6 +264,12 @@ wait_for_version() {
 
 rollback() {
   require SITE_VERSION 'the version'
+  # Asked first, because the site may take its time: between reading what is live and changing it, another
+  # run or a person could publish.
+  refused='false'
+  if refused_by_firewall; then
+    refused='true'
+  fi
   answer="$(api GET)" || fail "Cloudflare did not answer; '$worker' may still serve the version of this run"
   [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
     || fail "could not read which version of '$worker' is live, so nothing was changed: $(refusal "$answer")"
@@ -271,7 +284,7 @@ rollback() {
     echo "::warning::'$worker' serves '${published:-a version without a message}' and not '$SITE_VERSION' of this run, so it was left as it is."
     return 0
   fi
-  if refused_by_firewall; then
+  if [ "$refused" = 'true' ]; then
     echo "::warning::'$worker' keeps '$SITE_VERSION': $SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so the check saw the firewall and not the page. Look at the page yourself."
     return 0
   fi
@@ -282,7 +295,7 @@ rollback() {
   answer="$(api POST)" || fail 'Cloudflare did not answer; the new version is still live'
   [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
     || fail "Cloudflare refused to go back, so the new version is still live: $(refusal "$answer")"
-  echo "::warning::'$worker' is back on version $CLOUDFLARE_VERSION_ID, the one before this release. Use \"Re-run all jobs\" to publish again: when the check is a job of its own, \"Re-run failed jobs\" only repeats it, against the old version."
+  echo "::warning::'$worker' is back on version $CLOUDFLARE_VERSION_ID, the one before this release. \"Re-run failed jobs\" publishes again."
 }
 
 case "${1:-}" in

@@ -33,13 +33,23 @@ fi
 
 here="$SCRIPTS_DIR/global/scripts/languages/static/browser"
 
+# The tools run where the browser does, and the local server has a part made for one platform. npm
+# takes this machine's, so it is told the container's: on a Mac that server would not start.
+set --
+if [ -z "${STATIC_BROWSER:-}" ]; then
+  if ! command -v docker > /dev/null 2>&1; then
+    echo "ERROR: Docker is needed to run the browser; or set STATIC_BROWSER to a Chromium executable." >&2
+    exit 1
+  fi
+  image="$(sed -n 's/^FROM //p' "$here/Dockerfile")"
+  cpu="$(docker run --rm "$image" node -p process.arch)" || exit 1
+  set -- --os=linux --libc=glibc "--cpu=$cpu"
+fi
+
 # Lighthouse only measures the folder. The local server serves it, and is what a deployed address
 # is compared with.
-if [ -n "${STATIC_SITE_URL:-}" ]; then
-  static_install "$PLAYWRIGHT_SPEC" "$AXE_CORE_SPEC" "$WRANGLER_CLI_SPEC" || exit 1
-else
-  static_install "$PLAYWRIGHT_SPEC" "$AXE_CORE_SPEC" "$LIGHTHOUSE_SPEC" "$WRANGLER_CLI_SPEC" || exit 1
-fi
+[ -n "${STATIC_SITE_URL:-}" ] || set -- "$@" "$LIGHTHOUSE_SPEC"
+static_install "$@" "$PLAYWRIGHT_SPEC" "$AXE_CORE_SPEC" "$WRANGLER_CLI_SPEC" || exit 1
 
 site="$(realpath "$STATIC_SITE_DIRECTORY")"
 report="$(realpath "$REPORT_PATH")"
@@ -49,13 +59,6 @@ if [ -n "${STATIC_BROWSER:-}" ]; then
     node "$here/check.mjs"
   exit $?
 fi
-
-if ! command -v docker > /dev/null 2>&1; then
-  echo "ERROR: Docker is needed to run the browser; or set STATIC_BROWSER to a Chromium executable." >&2
-  exit 1
-fi
-
-image="$(sed -n 's/^FROM //p' "$here/Dockerfile")"
 
 # The files are copied in and the report is copied out, never mounted: a Docker daemon does not always
 # see the folders of the job (one that runs as another user, or with a `/tmp` of its own), and what is

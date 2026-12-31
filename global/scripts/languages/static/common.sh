@@ -23,10 +23,10 @@ static_require_site() {
   exit 1
 }
 
-# static_install <npm spec>...
+# static_install [npm option]... <npm spec>...
 #
 # Install the packages in a folder of their own and leave its path in STATIC_TOOLS. The folder is
-# named after the specs, so a machine that keeps its disk installs each set once. It is filled
+# named after the arguments, so a machine that keeps its disk installs each set once. It is filled
 # beside its final place and renamed, so two jobs at once never run a half-installed tool.
 # Dependency lifecycle scripts never run.
 static_install() {
@@ -45,9 +45,12 @@ static_install() {
   fi
   # The browser's container reads it as another user.
   chmod -R a+rX "$_si_work"
-  # Another job may have finished first; its copy is the same.
-  if ! mv -T "$_si_work" "$STATIC_TOOLS" 2> /dev/null; then
+  # Another job may have finished first; its copy is the same, and this rename fails. A plain `mv`
+  # would put this copy inside that one, and macOS has no `mv -T`, which refuses to.
+  if ! node -e 'require("fs").renameSync(process.argv[1], process.argv[2])' "$_si_work" "$STATIC_TOOLS" 2> /dev/null; then
     rm -rf "$_si_work"
   fi
-  [ -d "$STATIC_TOOLS/node_modules" ]
+  [ -d "$STATIC_TOOLS/node_modules" ] && return 0
+  echo "ERROR: could not put $* in '$STATIC_TOOLS'." >&2
+  return 1
 }

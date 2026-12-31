@@ -151,6 +151,7 @@ echo "3. The browser gets its settings without showing them"
 cat > "$WORK/bin/docker" <<'STUB'
 #!/usr/bin/env sh
 printf '%s\n' "$@" >> "$WORK/docker.argv"
+[ "$1" != 'run' ] || echo 'arm64'
 if [ "$1" = 'create' ]; then
   printf '%s' "$STATIC_HEADERS" > "$WORK/docker.headers"
   echo 'fixture-container'
@@ -162,7 +163,15 @@ cat > "$WORK/bin/npm" <<'STUB'
 mkdir -p "$3/node_modules"
 printf '%s\n' "$*" > "$WORK/npm.argv"
 STUB
-chmod +x "$WORK/bin/docker" "$WORK/bin/npm"
+# As on macOS, which has no `-T`.
+cat > "$WORK/bin/mv" <<'STUB'
+#!/usr/bin/env sh
+[ "$1" != '-T' ] || { echo 'mv: illegal option -- T' >&2; exit 64; }
+exec "$REAL_MV" "$@"
+STUB
+REAL_MV="$(command -v mv)"
+export REAL_MV
+chmod +x "$WORK/bin/docker" "$WORK/bin/npm" "$WORK/bin/mv"
 (cd "$WORK/site" && env -u GITHUB_ACTIONS -u STATIC_BROWSER -u XDG_CACHE_HOME WORK="$WORK" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
   STATIC_SITE_URL='https://example.com' STATIC_HEADERS='X-Fixture: fixture-key-placeholder' "$STATIC/browser/run.sh") > "$WORK/browser.out" 2>&1
 CODE=$?
@@ -173,6 +182,32 @@ holds "mounts nothing: a daemon may not see the folders of the job" "! grep -qE 
 holds "answers with the browser's own exit code" "[ $CODE -eq 7 ]"
 holds "removes the container, which holds the headers" "tail -n 3 '$WORK/docker.argv' | tr '\n' ' ' | grep -qx 'rm --force fixture-container '"
 holds "installs its tools without lifecycle scripts" "grep -q -- '--ignore-scripts' '$WORK/npm.argv'"
+holds "and for the container they run in, whatever this machine is" \
+  "grep -q -- ' --os=linux --libc=glibc --cpu=arm64 ' '$WORK/npm.argv'"
+(cd "$WORK/site" && env -u XDG_CACHE_HOME WORK="$WORK" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
+  STATIC_BROWSER='/fixture-browser' STATIC_SITE_URL='https://example.com' "$STATIC/browser/run.sh") > /dev/null 2>&1
+holds "but for this machine when the browser is its own" "! grep -qE -- '--(os|cpu|libc)' '$WORK/npm.argv'"
+
+# install <what another job does meanwhile>: leaves OUT, CODE and the folder of the tools' sets.
+install() {
+  rm -rf "$WORK/cache"
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  OUT="$(env XDG_CACHE_HOME="$WORK/cache" PATH="$WORK/bin:$PATH" MEANWHILE="$1" sh -c '
+    . "$SCRIPTS_DIR/global/scripts/languages/static/common.sh"
+    npm() { mkdir -p "$3/node_modules/ours"; eval "$MEANWHILE"; }
+    static_install fixture@1.0.0' 2>&1)"
+  CODE=$?
+}
+installed() { (cd "$WORK/cache/pipelines/static" && find . -mindepth 2 | sed 's|^\./[0-9]*/||' | sort | tr '\n' ' '); }
+install ':'
+holds "puts a set of tools in its place" "[ $CODE -eq 0 ] && [ \"\$(installed)\" = 'node_modules node_modules/ours ' ]"
+# shellcheck disable=SC2016  # expanded by the inner shell
+install 'mkdir -p "$STATIC_TOOLS/node_modules/theirs"'
+holds "keeps the copy of a job that finished first, whole and alone" \
+  "[ $CODE -eq 0 ] && [ \"\$(installed)\" = 'node_modules node_modules/theirs ' ]"
+# shellcheck disable=SC2016  # expanded by the inner shell
+install ': > "$STATIC_TOOLS"'
+holds "says so when it cannot" "[ $CODE -ne 0 ] && grep -q '^ERROR: could not put fixture@1.0.0 in ' <<< \"\$OUT\""
 # shellcheck source=/dev/null
 image_version="$(sed -n 's/^FROM .*playwright:v\([0-9.]*\)-.*/\1/p' "$STATIC/browser/Dockerfile")"
 library_version="$(unset PLAYWRIGHT_SPEC; . "$SCRIPTS_DIR/global/scripts/shared/pinned-versions.sh"; echo "${PLAYWRIGHT_SPEC##*@}")"

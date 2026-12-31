@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # The Azure DevOps pipeline of a Yarn library, `azure-devops/javascript/yarn-library.yaml`, and the
-# options the JavaScript stage templates take for it:
+# options the JavaScript stage templates take, for it and for an application:
 #
 #   1. the stages run in the order that makes a tag safe to publish, each hop forwards what the
 #      consumer set, and a consumer of the stage templates that sets nothing keeps the jobs it had
 #   2. every job that runs Yarn signs in to the private npm scope before its first Yarn command
 #   3. the shards' coverage is joined from exactly the shards that ran
 #   4. a tag publishes only the version it names, from `main`, to the registry the package names
+#   5. an application's options: Vitest's shards are merged from exactly the ones that ran, a Playwright
+#      job runs its part of the tests, and the image build receives what the consumer passes to it
 #
-# The scripts under 2, 3 and 4 are read from the templates and executed the way the agent runs them,
+# The scripts under 2 to 5 are read from the templates and executed the way the agent runs them,
 # offline, with a stand-in `yarn` that records what it was asked for.
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
@@ -17,7 +19,7 @@ JAVASCRIPT="$SCRIPTS_DIR/azure-devops/javascript"
 ENTRY_POINT="$JAVASCRIPT/yarn-library.yaml"
 STAGES=(
   '10-code-check/yarn.yaml' '20-security/yarn.yaml' '30-tests/yarn.yaml' '35-management/yarn.yaml'
-  '40-delivery/yarn-library.yaml'
+  '40-delivery/yarn-library.yaml' '40-delivery/docker.yaml'
 )
 
 RED='\033[0;31m'
@@ -279,6 +281,123 @@ assert_equals "without a private scope, the default registry is the right one" \
   '0 pack:check;npm publish --tolerate-republish' "$STATUS $CALLS"
 YARN_FAILS_ON='pack:check' publish 1.2.0
 assert_equals "a package that fails its check is never published" '1 pack:check' "$STATUS $CALLS"
+
+# ---------------------------------------------------------------------------
+echo ""
+echo "5. An application's options"
+# ---------------------------------------------------------------------------
+STEPS="$JAVASCRIPT/stages/30-tests/steps"
+for option in 'TEST_RUNNER string|jest' 'E2E_RUNNER string|cypress' 'E2E_SHARDS number|1' 'E2E_VM_IMAGE string|' \
+  'ENABLE_E2E_GATE boolean|false' 'ENABLE_BUNDLE_BUDGET boolean|false'; do
+  assert_equals "${option%% *}: a consumer that does not set it keeps the jobs it had" "${option#* }" \
+    "$(declared "$TESTS_STAGE" "${option%% *}")"
+done
+assert_equals "each job runs only under the option that asks for it" \
+  "\${{ if le(parameters.TEST_SHARDS, 1) }}: test_all
+\${{ elseif eq(parameters.TEST_RUNNER, 'vitest') }}: test_shard test_all
+\${{ else }}: test_shard test_all
+\${{ if eq(parameters.ENABLE_PACKAGE_CHECK, true) }}: test_package
+\${{ if eq(parameters.ENABLE_BUNDLE_BUDGET, true) }}: test_budget
+\${{ if and(eq(parameters.ENABLE_E2E_TESTS, true), eq(parameters.E2E_RUNNER, 'playwright')) }}: test_e2e
+\${{ elseif eq(parameters.ENABLE_E2E_TESTS, true) }}: test_e2e" \
+  "$("$YQ" eval '.stages[0].jobs[] | to_entries | .[] | select(.key == "$*") | .key + ": " + ([.value[].job] | join(" "))' "$TESTS_STAGE")"
+assert_equals "a failing end-to-end test, of either runner, fails the stage only when the consumer says so" \
+  '${{ not(parameters.ENABLE_E2E_GATE) }} ${{ not(parameters.ENABLE_E2E_GATE) }}' \
+  "$("$YQ" eval '.. | select(tag == "!!map") | select(.job == "test_e2e") | .continueOnError' "$TESTS_STAGE" | paste -sd' ')"
+
+assert_equals "...and both take the pool the consumer names: its own agents first, then the hosted image" \
+  '${{ parameters.SELF_HOSTED_POOL }}|Azure Pipelines ${{ parameters.E2E_VM_IMAGE }}
+${{ parameters.SELF_HOSTED_POOL }}|Azure Pipelines ${{ parameters.E2E_VM_IMAGE }}' \
+  "$("$YQ" eval '.. | select(tag == "!!map") | select(.job == "test_e2e")
+    | .["${{ if ne(parameters.SELF_HOSTED_POOL, '"''"') }}"].pool.name + "|"
+    + (.["${{ elseif ne(parameters.E2E_VM_IMAGE, '"''"') }}"].pool | .name + " " + .vmImage)' "$TESTS_STAGE")"
+
+# run_step <file> <display name> <job> <jobs> [shards] -- a step's script as job <job> of <jobs> runs it, in
+# the project unless the step names the agent's temporary directory. Leaves STATUS, LOG and CALLS.
+TEMP="$WORK_DIR/temp"
+run_step() {
+  local file="$1" name="$2" job="$3" jobs="$4" shards="${5:-}" directory="$PROJECT"
+  [[ "$(NAME="$name" "$YQ" eval '.steps[] | select(.displayName == strenv(NAME)) | .workingDirectory' "$file")" != '$(Agent.TempDirectory)' ]] \
+    || directory="$TEMP"
+  step_script "$file" "$name" \
+    | sed -e "s|[$](System\.JobPositionInPhase)|$job|g" -e "s|[$](System\.TotalJobsInPhase)|$jobs|g" \
+      -e "s|[$](Agent\.TempDirectory)|$TEMP|g" -e "s|[$]{{ parameters\.TEST_SHARDS }}|$shards|g" > "$WORK_DIR/step.sh"
+  : > "$YARN_LOG"
+  STATUS=0
+  LOG="$(cd "$directory" && PATH="$WORK_DIR/bin:$PATH" bash "$WORK_DIR/step.sh" 2>&1)" || STATUS=$?
+  CALLS="$(paste -sd';' "$YARN_LOG")"
+}
+
+# given: the reports of two Vitest shards, each where its job uploads it from and the merge job's
+# download puts it
+SHARD="$STEPS/test-shard-vitest.yaml"
+MERGE="$STEPS/test-merge-vitest.yaml"
+report="$("$YQ" eval '.steps[] | select(.task == "PublishPipelineArtifact@1") | .inputs.targetPath' "$SHARD")"
+artifact="$("$YQ" eval '.steps[] | select(.task == "PublishPipelineArtifact@1") | .inputs.artifactName' "$SHARD")/${report##*/}"
+pattern="$("$YQ" eval '.steps[] | select(.task == "DownloadPipelineArtifact@2") | .inputs.patterns' "$MERGE")"
+download="$("$YQ" eval '.steps[] | select(.task == "DownloadPipelineArtifact@2") | .inputs.targetPath' "$MERGE")"
+download="${download/'$(Agent.TempDirectory)'/$TEMP}"
+for shard in 1 2; do
+  downloaded="${artifact//'$(System.JobPositionInPhase)'/$shard}"
+  # shellcheck disable=SC2053 # the pattern is a glob on purpose
+  [[ "$downloaded" == $pattern ]] && matched=yes || matched=no
+  assert_equals "the merge job downloads the report of Vitest shard $shard" 'yes' "$matched"
+  mkdir -p "$download/${downloaded%/*}" || exit 1
+  echo "shard $shard" > "$download/$downloaded"
+done
+
+# when
+run_step "$SHARD" 'Run Tests' 3 4
+
+# then
+report="${report/'$(Agent.TempDirectory)'/$TEMP}"
+assert_equals "a Vitest shard runs its part, held to no threshold, and writes the report its job uploads" \
+  "test:coverage --shard=3/4 --reporter=default --reporter=junit --reporter=blob --outputFile.blob=${report//'$(System.JobPositionInPhase)'/3} --coverage.reporter=json-summary --coverage.thresholds.lines=0 --coverage.thresholds.branches=0 --coverage.thresholds.functions=0 --coverage.thresholds.statements=0" \
+  "$CALLS"
+assert_equals "...and its test results are published when tests failed" 'succeededOrFailed()' \
+  "$("$YQ" eval '.steps[] | select(.task == "PublishTestResults@2") | .condition' "$SHARD")"
+
+# when
+run_step "$MERGE" 'Gather the Reports of the Shards' 1 1 2
+
+# then
+assert_equals "the reports are gathered in one directory, the only layout Vitest merges" '0 vitest-shard-1.json vitest-shard-2.json' \
+  "$STATUS $(find "$TEMP/vitest-reports" -mindepth 1 -printf '%f\n' | sort | paste -sd' ')"
+run_step "$MERGE" 'Merge the Reports of the Shards' 1 1
+assert_equals "...which the project's own coverage script merges, thresholds and all" \
+  "test:coverage --merge-reports=$TEMP/vitest-reports" "$CALLS"
+
+# given: the first of two shards left no report
+rm -rf "$TEMP/vitest-reports"
+echo 'shard 2' > "$download/${artifact//'$(System.JobPositionInPhase)'/2}"
+
+# when
+run_step "$MERGE" 'Gather the Reports of the Shards' 1 1 2
+
+# then
+assert_equals "a Vitest shard without a report fails the merge" '1' "$STATUS"
+assert_contains "...which names it" 'vitest-shard-1.json' "$LOG"
+
+# when: the second of three jobs runs its part of the Playwright tests
+run_step "$STEPS/test-e2e-playwright.yaml" 'Install Chromium' 2 3
+installed="$CALLS"
+run_step "$STEPS/test-e2e-playwright.yaml" 'Run Tests' 2 3
+
+# then
+assert_equals "a Playwright job installs the browser its Playwright wants, then runs its part" \
+  'playwright install --with-deps chromium;e2e --shard=2/3' "$installed;$CALLS"
+assert_equals "...with the settings the project keeps for CI" 'true' \
+  "$("$YQ" eval '.steps[] | select(.displayName == "Run Tests") | .env.CI' "$STEPS/test-e2e-playwright.yaml")"
+assert_equals "the budget is checked on a fresh build" 'yarn build;yarn budget' \
+  "$("$YQ" eval '.steps[] | select(has("script")) | .script' "$STEPS/test-budget.yaml" | paste -sd';')"
+
+DOCKER="$JAVASCRIPT/stages/40-delivery/docker.yaml"
+for parameter in DOCKER_BUILD_ARGS RUN_BEFORE_BUILD; do
+  assert_equals "$parameter reaches the image build" "\${{ parameters.$parameter }}" \
+    "$(NAME="$parameter" "$YQ" eval '.. | select(tag == "!!map") | select(.template == "steps/delivery.yaml") | .parameters[strenv(NAME)]' "$DOCKER")"
+  assert_equals "...and defaults to what the step it is forwarded to always used" \
+    "$(declared "$JAVASCRIPT/stages/40-delivery/steps/delivery.yaml" "$parameter")" "$(declared "$DOCKER" "$parameter")"
+done
 
 echo ""
 echo "================================"

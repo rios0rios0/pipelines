@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `DOCKER_BUILD_ARGS`, `RUN_BEFORE_BUILD` and `NPM_SCOPE` to the Azure DevOps JavaScript Docker delivery stage, as the Go one already took the first two, so an image that installs from a private npm scope can receive the token as a BuildKit secret without a copy of the stage'
+time: '2026-12-31T06:16:37.773158931Z'

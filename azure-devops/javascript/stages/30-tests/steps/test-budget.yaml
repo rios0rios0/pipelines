@@ -1,0 +1,34 @@
+# Builds an application and checks the size of what its users download, with the project's `budget`
+# script: a pull request that outgrows the budget learns of it before it merges.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  - script: yarn build
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Build'
+
+  - script: yarn budget
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Check the Bundle Budget'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}

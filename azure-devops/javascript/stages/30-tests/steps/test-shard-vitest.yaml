@@ -1,0 +1,56 @@
+# One shard of `test:all` for a project that tests with Vitest: the part of the suite Vitest gives this
+# job, its test results, and Vitest's own report of the part, which `test-merge-vitest.yaml` merges.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+  - name: 'JUNIT_RELATIVE_PATH'
+    type: 'string'
+    default: 'junit.xml'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  # The thresholds judge the whole suite, once, in `test:all`: a shard alone covers a part of the code.
+  # The report is written outside the sources, where an agent that keeps them could hold an older one.
+  - script: >-
+      yarn test:coverage
+      --shard=$(System.JobPositionInPhase)/$(System.TotalJobsInPhase)
+      --reporter=default --reporter=junit --reporter=blob
+      --outputFile.blob="$(Agent.TempDirectory)/vitest-shard-$(System.JobPositionInPhase).json"
+      --coverage.reporter=json-summary
+      --coverage.thresholds.lines=0 --coverage.thresholds.branches=0
+      --coverage.thresholds.functions=0 --coverage.thresholds.statements=0
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Tests'
+
+  - task: 'PublishTestResults@2'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.JUNIT_RELATIVE_PATH }}"
+      testRunTitle: 'test:shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase)'
+    displayName: 'Publish JUnit XML Results'
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'vitest-shard-$(System.JobPositionInPhase)'
+      targetPath: '$(Agent.TempDirectory)/vitest-shard-$(System.JobPositionInPhase).json'
+    displayName: 'Publish the Report of the Shard'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}

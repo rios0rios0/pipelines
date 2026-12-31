@@ -29,19 +29,49 @@ parameters:
     type: 'string'
     default: ''
   # How many jobs run the test suite. `1`, the default, runs it in `test:all`. Above 1, that many
-  # `test:shard` jobs run a part each and `test:all` joins their coverage into
-  # `coverage/lcov.info` and `coverage/cobertura-coverage.xml`; the two coverage paths above are then
-  # not read. It takes Jest 28 or newer. See README.md, "Splitting `test:all` Across Runners".
+  # `test:shard` jobs run a part each and `test:all` joins their coverage, the way `TEST_RUNNER` says.
+  # See README.md, "Splitting `test:all` Across Runners".
   - name: 'TEST_SHARDS'
     type: 'number'
     default: 1
-  # `test:e2e` runs the project's `cy:parallel`; a project without end-to-end tests turns it off.
+  # What `test:coverage` runs, read only above one shard. `jest`, the default, takes Jest 28 or newer
+  # and joins the coverage into `coverage/lcov.info` and `coverage/cobertura-coverage.xml`; the two
+  # coverage paths above are then not read. `vitest` merges the shards with Vitest itself, which writes
+  # the coverage at those paths and holds it to the project's thresholds.
+  - name: 'TEST_RUNNER'
+    type: 'string'
+    default: 'jest'
+    values: [ 'jest', 'vitest' ]
+  # `test:e2e` runs the project's end-to-end tests; a project without any turns it off.
   - name: 'ENABLE_E2E_TESTS'
     type: 'boolean'
     default: true
+  # `cypress`, the default, runs the project's `cy:parallel`; `playwright` runs its `e2e`, on Chromium.
+  - name: 'E2E_RUNNER'
+    type: 'string'
+    default: 'cypress'
+    values: [ 'cypress', 'playwright' ]
+  # How many jobs share the Playwright tests. `cy:parallel` splits its own run, so Cypress ignores it.
+  - name: 'E2E_SHARDS'
+    type: 'number'
+    default: 1
+  # The Microsoft-hosted image `test:e2e` runs on, for a browser that does not support the pipeline's
+  # own yet. Empty, the default, keeps the pipeline's pool; `SELF_HOSTED_POOL` wins over it.
+  - name: 'E2E_VM_IMAGE'
+    type: 'string'
+    default: ''
+  # Whether a failing end-to-end test fails the stage. `false`, the default, keeps the job advisory.
+  - name: 'ENABLE_E2E_GATE'
+    type: 'boolean'
+    default: false
   # `test:package` runs the project's `pack:check`, which builds a library and checks what publishing
   # it would ship.
   - name: 'ENABLE_PACKAGE_CHECK'
+    type: 'boolean'
+    default: false
+  # `test:budget` builds an application and runs the project's `budget`, which checks the size of what
+  # its users download.
+  - name: 'ENABLE_BUNDLE_BUDGET'
     type: 'boolean'
     default: false
 
@@ -75,6 +105,40 @@ stages:
                   JUNIT_RELATIVE_PATH: ${{ parameters.JUNIT_RELATIVE_PATH }}
                   COBERTURA_RELATIVE_PATH: ${{ parameters.COBERTURA_RELATIVE_PATH }}
                   LCOV_RELATIVE_PATH: ${{ parameters.LCOV_RELATIVE_PATH }}
+
+      - ${{ elseif eq(parameters.TEST_RUNNER, 'vitest') }}:
+          - job: 'test_shard'
+            displayName: 'test:shard'
+            strategy:
+              parallel: ${{ parameters.TEST_SHARDS }}
+            steps:
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-shard-vitest.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+                  JUNIT_RELATIVE_PATH: ${{ parameters.JUNIT_RELATIVE_PATH }}
+
+          - job: 'test_all'
+            displayName: 'test:all'
+            dependsOn: 'test_shard'
+            steps:
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-merge-vitest.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+                  COBERTURA_RELATIVE_PATH: ${{ parameters.COBERTURA_RELATIVE_PATH }}
+                  LCOV_RELATIVE_PATH: ${{ parameters.LCOV_RELATIVE_PATH }}
+                  TEST_SHARDS: ${{ parameters.TEST_SHARDS }}
 
       - ${{ else }}:
           - job: 'test_shard'
@@ -119,13 +183,59 @@ stages:
                   RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
                   RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
 
-      - ${{ if eq(parameters.ENABLE_E2E_TESTS, true) }}:
+      - ${{ if eq(parameters.ENABLE_BUNDLE_BUDGET, true) }}:
+          - job: 'test_budget'
+            displayName: 'test:budget'
+            steps:
+              - template: '../../abstracts/corepack-node-no-cache.yaml'
+
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-budget.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+
+      - ${{ if and(eq(parameters.ENABLE_E2E_TESTS, true), eq(parameters.E2E_RUNNER, 'playwright')) }}:
           - job: 'test_e2e'
             displayName: 'test:e2e'
-            continueOnError: true
+            continueOnError: ${{ not(parameters.ENABLE_E2E_GATE) }}
+            strategy:
+              parallel: ${{ parameters.E2E_SHARDS }}
             ${{ if ne(parameters.SELF_HOSTED_POOL, '') }}:
               pool:
                 name: "${{ parameters.SELF_HOSTED_POOL }}"
+            ${{ elseif ne(parameters.E2E_VM_IMAGE, '') }}:
+              pool:
+                name: 'Azure Pipelines'
+                vmImage: "${{ parameters.E2E_VM_IMAGE }}"
+            steps:
+              - template: '../../abstracts/corepack-node-no-cache.yaml'
+
+              - template: '../../abstracts/npm-scope-auth.yaml'
+                parameters:
+                  NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
+              - template: 'steps/test-e2e-playwright.yaml'
+                parameters:
+                  WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
+                  RUN_BEFORE_TESTS: ${{ parameters.RUN_BEFORE_TESTS }}
+                  RUN_AFTER_TESTS: ${{ parameters.RUN_AFTER_TESTS }}
+
+      - ${{ elseif eq(parameters.ENABLE_E2E_TESTS, true) }}:
+          - job: 'test_e2e'
+            displayName: 'test:e2e'
+            continueOnError: ${{ not(parameters.ENABLE_E2E_GATE) }}
+            ${{ if ne(parameters.SELF_HOSTED_POOL, '') }}:
+              pool:
+                name: "${{ parameters.SELF_HOSTED_POOL }}"
+            ${{ elseif ne(parameters.E2E_VM_IMAGE, '') }}:
+              pool:
+                name: 'Azure Pipelines'
+                vmImage: "${{ parameters.E2E_VM_IMAGE }}"
             steps:
               - template: '../../abstracts/npm-scope-auth.yaml'
                 parameters:

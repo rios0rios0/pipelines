@@ -8,7 +8,21 @@ parameters:
   - name: 'RUN_AFTER_DELIVERY'
     type: 'string'
     default: 'echo "No after script"'
+  # Added to `docker buildx build` as they are: `--build-arg ...`, `--secret ...`.
+  - name: 'DOCKER_BUILD_ARGS'
+    type: 'string'
+    default: ''
+  # Runs in the shell that builds the image, right before it does, so what it exports is there for a
+  # BuildKit secret (`--secret id=<id>,env=<variable>`).
+  - name: 'RUN_BEFORE_BUILD'
+    type: 'string'
+    default: ''
   - name: 'IMAGE_NAME'
+    type: 'string'
+    default: ''
+  # A private npm scope the project installs from (without the `@`); see
+  # `abstracts/npm-scope-auth.yaml`. Empty, the default, signs in to nothing.
+  - name: 'NPM_SCOPE'
     type: 'string'
     default: ''
 
@@ -24,11 +38,17 @@ stages:
           BUILD_ARTIFACT_NAME: 'build'
           BUILD_ARTIFACT_PATH: 'build'
         steps:
+          - template: '../../abstracts/npm-scope-auth.yaml'
+            parameters:
+              NPM_SCOPE: '${{ parameters.NPM_SCOPE }}'
+
           - template: 'steps/delivery.yaml'
             parameters:
               WORKING_DIRECTORY: "${{ parameters.WORKING_DIRECTORY }}"
               RUN_BEFORE_DELIVERY: ${{ parameters.RUN_BEFORE_DELIVERY }}
               RUN_AFTER_DELIVERY: ${{ parameters.RUN_AFTER_DELIVERY }}
+              DOCKER_BUILD_ARGS: ${{ parameters.DOCKER_BUILD_ARGS }}
+              RUN_BEFORE_BUILD: ${{ parameters.RUN_BEFORE_BUILD }}
               IMAGE_NAME: ${{ parameters.IMAGE_NAME }}
         continueOnError: false
 

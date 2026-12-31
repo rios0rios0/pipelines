@@ -1,0 +1,77 @@
+# Merges the reports of the `test:shard` jobs with Vitest itself, which writes the coverage of the whole
+# suite where the project's configuration puts it and holds it to the project's thresholds. It is
+# published under the names `test-all.yaml` uses, so what reads those artifacts does not know the suite
+# was split. Unlike `test-merge.yaml` this installs the project: the merge needs its Vitest.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+  - name: 'COBERTURA_RELATIVE_PATH'
+    type: 'string'
+    default: 'cobertura.xml'
+  - name: 'LCOV_RELATIVE_PATH'
+    type: 'string'
+    default: ''
+  - name: 'TEST_SHARDS'
+    type: 'number'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  # No artifact name, so each one lands in a directory of its own.
+  - task: 'DownloadPipelineArtifact@2'
+    inputs:
+      patterns: 'vitest-shard-*/vitest-shard-*.json'
+      targetPath: '$(Agent.TempDirectory)/vitest-shards'
+    displayName: 'Download the Reports of the Shards'
+
+  # Vitest reads every file of one directory and refuses a directory in it. A shard that left no report
+  # fails the job here: the coverage of the others alone would read as that of the whole suite.
+  - script: |
+      set -eu
+      mkdir vitest-reports
+      for SHARD in $(seq 1 ${{ parameters.TEST_SHARDS }}); do
+        mv "vitest-shards/vitest-shard-$SHARD/vitest-shard-$SHARD.json" vitest-reports/
+      done
+    workingDirectory: '$(Agent.TempDirectory)'
+    displayName: 'Gather the Reports of the Shards'
+
+  - script: yarn test:coverage --merge-reports="$(Agent.TempDirectory)/vitest-reports"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Merge the Reports of the Shards'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}
+
+  - task: 'PublishCodeCoverageResults@2'
+    inputs:
+      summaryFileLocation: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
+      failIfCoverageEmpty: true
+    displayName: 'Publish Cobertura XML Results'
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'coverage-cobertura'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
+    displayName: 'Publish Cobertura File'
+
+  - ${{ if ne(parameters.LCOV_RELATIVE_PATH, '') }}:
+    - task: 'PublishPipelineArtifact@1'
+      inputs:
+        artifactName: 'coverage-lcov'
+        targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_RELATIVE_PATH }}"
+      displayName: 'Publish LCOV File'

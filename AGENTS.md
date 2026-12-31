@@ -30,7 +30,7 @@ there is no target to add and no list to keep in step.
 | `azure-secret-env` | That every Azure step consuming a credential maps it through `env:` |
 | `azure-security-gate` | The Azure DevOps security stage's opt-in gate, `ENABLE_SECURITY_GATE`: a boolean, `false` by default, declared and forwarded by every hop from the Docker entry points to the shared SAST templates; each scan step's `continueOnError` its negation, the report published under `always()` |
 | `azure-step-names` | Azure DevOps step-name uniqueness across expanded templates |
-| `azure-yarn-library` | The Azure DevOps Yarn library pipeline (`javascript/yarn-library.yaml`) and the options the JavaScript stage templates take for it: the stage order that makes a tag safe to publish, the defaults that leave every other consumer's jobs as they were, the sign-in to a private npm scope before a job's first Yarn command, the shards' coverage joined and a missing shard failing the merge, and what a tag may publish (its own version, from `main`, to the registry the package names); the scripts run from the templates with a stand-in `yarn` |
+| `azure-yarn-library` | The Azure DevOps Yarn library pipeline (`javascript/yarn-library.yaml`) and the options the JavaScript stage templates take for it: the stage order that makes a tag safe to publish, the defaults that leave every other consumer's jobs as they were, the sign-in to a private npm scope before a job's first Yarn command, the shards' coverage joined and a missing shard failing the merge, what a tag may publish (its own version, from `main`, to the registry the package names), and an application's options (Vitest's shards and their merge, Playwright, the bundle budget, what reaches the image build); the scripts run from the templates with a stand-in `yarn` |
 | `basic-checks` | Basic-checks changelog validation (chlog fragments + legacy CHANGELOG.md, and what each automation branch is exempt from), run through the three templates' own scripts and `changelog-check.sh` |
 | `build-env-vars` | The step that resolves `build_env_vars` in the three Cloudflare deployment workflows (one identical step, what it writes, no Python) |
 | `build-version` | The version build argument (shared helper, GitHub image delivery, Fly.io deploy, Go workflow wiring) and the delivered image's way to the Fly.io deploy |
@@ -1482,6 +1482,11 @@ counts add up, so the merge is the Dart pipeline's awk (`dart/test/lcov-join.awk
 `lcov-to-cobertura.sh`) instead of a script and three istanbul packages in every project. Azure DevOps
 orders jobs by their dependencies and fails the stage on a failed shard, so none of the three gates
 above is needed, and the merged job keeps the name `test:all`: the two are never in one run.
+
+`TEST_RUNNER: 'vitest'` swaps that merge for Vitest's own, which costs `test:all` an install of the project.
+A Vitest project can hold its coverage to thresholds, which the awk join does not know, and Vitest merges
+only the reports it wrote. So the shards run with the global thresholds at 0 and write those reports, and
+the merge enforces the project's thresholds once.
 
 ### The Test Pyramid Check
 

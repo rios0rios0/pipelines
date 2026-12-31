@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added options for an application to the Azure DevOps JavaScript tests stage, each leaving a consumer that does not set it with the jobs it had: `TEST_RUNNER: ''vitest''` splits a Vitest suite across `TEST_SHARDS` jobs and merges their reports with Vitest, which holds the merged coverage to the project''s thresholds; `E2E_RUNNER: ''playwright''` makes `test:e2e` run the project''s Playwright tests, on `E2E_SHARDS` jobs and on the hosted image `E2E_VM_IMAGE` names; `ENABLE_E2E_GATE` makes a failing end-to-end test fail the stage; `ENABLE_BUNDLE_BUDGET` adds `test:budget`, which builds the application and runs its `budget`'
+time: '2026-12-31T06:16:37.771158021Z'

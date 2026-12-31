@@ -1,0 +1,69 @@
+# One part of the project's Playwright tests, on Chromium: `strategy: parallel` says how many jobs share
+# them. The project's `e2e` script runs `playwright test`, and its configuration writes the results to
+# `e2e-results.xml`.
+parameters:
+  - name: 'WORKING_DIRECTORY'
+    type: 'string'
+    default: ''
+  - name: 'RUN_BEFORE_TESTS'
+    type: 'string'
+    default: 'echo "No before script"'
+  - name: 'RUN_AFTER_TESTS'
+    type: 'string'
+    default: 'echo "No after script"'
+
+steps:
+  # Through `env:` and `eval`, for the reason `test-all.yaml` gives.
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Before'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_BEFORE_TESTS }}
+
+  # The Chromium the project's Playwright was released with, and the system libraries it needs. SonarQube
+  # takes the command for `yarn install` and warns about lifecycle scripts (S6505), but it runs none.
+  - script: yarn playwright install --with-deps chromium # NOSONAR
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Install Chromium'
+
+  # Playwright configurations choose their retries, workers and reporters by `CI`, which Azure
+  # Pipelines does not set.
+  - script: yarn e2e --shard=$(System.JobPositionInPhase)/$(System.TotalJobsInPhase)
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run Tests'
+    env:
+      CI: 'true'
+
+  - task: 'PublishTestResults@2'
+    condition: succeededOrFailed()
+    inputs:
+      testResultsFormat: 'JUnit'
+      testResultsFiles: "${{ parameters.WORKING_DIRECTORY }}/e2e-results.xml"
+      testRunTitle: 'test:e2e $(System.JobPositionInPhase)/$(System.TotalJobsInPhase)'
+      failTaskOnMissingResultsFile: true
+    displayName: 'Publish JUnit XML Results'
+
+  # What a failure is investigated with, from where Playwright puts it by default: the HTML report, and
+  # the traces and screenshots of the failed attempts. Named after the attempt, because an artifact name
+  # is taken once per run; never what fails the job, because a project may turn either one off.
+  - task: 'PublishPipelineArtifact@1'
+    condition: failed()
+    continueOnError: true
+    inputs:
+      artifactName: 'e2e-report-$(System.JobPositionInPhase)-$(System.JobAttempt)'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/playwright-report"
+    displayName: 'Publish the HTML Report'
+
+  - task: 'PublishPipelineArtifact@1'
+    condition: failed()
+    continueOnError: true
+    inputs:
+      artifactName: 'e2e-traces-$(System.JobPositionInPhase)-$(System.JobAttempt)'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/test-results"
+    displayName: 'Publish the Traces and Screenshots'
+
+  - bash: eval "$PIPELINES_HOOK"
+    workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
+    displayName: 'Run After'
+    env:
+      PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}

@@ -687,7 +687,20 @@ SonarQube job reads it as before. The join needs neither Node.js nor the project
 (`global/scripts/languages/javascript/merge-shards/run.sh`), and fails naming the shard when one left no
 coverage. A project whose Jest configuration sets a `coverageThreshold` keeps `TEST_SHARDS: 1`: each
 shard would be held to it alone, and the merge does not enforce one.
-`make test ONLY=azure-yarn-library` holds it.
+
+A project that tests with Vitest also sets `TEST_RUNNER: 'vitest'` on the tests stage. Each shard then
+leaves a report in Vitest's own format, and `test:all` installs the project and merges them with
+`yarn test:coverage --merge-reports`. The project's thresholds judge the merged coverage, once. The files
+are read from where the project's configuration writes them: the JUnit results of each shard at
+`JUNIT_RELATIVE_PATH` (`junit.xml` by default), and the merged coverage at `COBERTURA_RELATIVE_PATH` and
+`LCOV_RELATIVE_PATH`. Two limits come from Vitest:
+
+- a threshold set for a glob, rather than for the whole project, also holds each shard alone, so a project
+  with one keeps `TEST_SHARDS: 1`;
+- its reports name the files by their absolute path, so every job has to check the project out at the same
+  path, as Microsoft-hosted agents do.
+
+`make test ONLY=azure-yarn-library` holds both runners.
 
 #### Running a Large Flutter Suite Faster
 
@@ -1810,6 +1823,88 @@ checkout. The stage templates take the parameter too.
 Every job that runs one of the scripts installs the project first, with `INSTALL_COMMAND`: by default
 `corepack enable` and `yarn install --immutable --mode=skip-build`, which runs no lifecycle script. A
 project whose dependencies need theirs passes the command without `--mode=skip-build`.
+
+#### Usage Example (Yarn Application, Stage by Stage)
+
+`yarn-docker.yaml` runs its stages one after the other and sets few of their options. An application that
+needs more uses the stage templates themselves. This one runs its three gates together, tests with Vitest
+and Playwright, and installs from a private npm scope, in its image too. With the `trigger`, `pool`,
+`variables` and `resources` of the Go example above:
+
+```yaml
+stages:
+  - template: 'azure-devops/javascript/stages/10-code-check/yarn.yaml@pipelines'
+    parameters:
+      RUN_BEFORE_CODE_CHECK: |
+        corepack enable
+        yarn install --immutable
+      NPM_SCOPE: 'your-scope'
+      DEPENDS_ON: []
+
+  - template: 'azure-devops/javascript/stages/20-security/yarn.yaml@pipelines'
+    parameters:
+      NPM_SCOPE: 'your-scope'
+      DEPENDS_ON: []
+
+  - template: 'azure-devops/javascript/stages/30-tests/yarn.yaml@pipelines'
+    parameters:
+      WORKING_DIRECTORY: '$(Build.SourcesDirectory)'
+      RUN_BEFORE_TESTS: |
+        corepack enable
+        yarn install --immutable
+      COBERTURA_RELATIVE_PATH: 'coverage/cobertura.xml'
+      LCOV_RELATIVE_PATH: 'coverage/lcov.info'
+      TEST_RUNNER: 'vitest'
+      TEST_SHARDS: 4
+      E2E_RUNNER: 'playwright'
+      E2E_SHARDS: 2
+      ENABLE_E2E_GATE: true
+      ENABLE_BUNDLE_BUDGET: true
+      NPM_SCOPE: 'your-scope'
+      DEPENDS_ON: []
+
+  - template: 'azure-devops/javascript/stages/35-management/yarn.yaml@pipelines'
+    parameters:
+      WORKING_DIRECTORY: '$(Build.SourcesDirectory)'
+      RUN_BEFORE_MANAGEMENT: |
+        corepack enable
+        yarn install --immutable
+      LCOV_DOWNLOAD_SUBPATH: 'coverage'
+      NPM_SCOPE: 'your-scope'
+      # All three, because the delivery follows this stage: a gate missing here cannot stop it.
+      DEPENDS_ON: [ 'code_check', 'security', 'tests' ]
+
+  - template: 'azure-devops/javascript/stages/40-delivery/docker.yaml@pipelines'
+    parameters:
+      RUN_BEFORE_DELIVERY: |
+        corepack enable
+        yarn install --immutable
+      RUN_BEFORE_BUILD: 'export FEED_TOKEN="$(System.AccessToken)"'
+      DOCKER_BUILD_ARGS: '--secret id=feed_token,env=FEED_TOKEN'
+      NPM_SCOPE: 'your-scope'
+```
+
+The tests stage takes these options, each of which leaves the other jobs as they are:
+
+| Option                 | Default   | What it does                                                                               |
+|------------------------|-----------|--------------------------------------------------------------------------------------------|
+| `TEST_SHARDS`          | `1`       | splits the suite across that many jobs (see "Splitting `test:all` Across Runners")         |
+| `TEST_RUNNER`          | `jest`    | `jest` or `vitest`, which decides how a split suite runs and is merged                     |
+| `E2E_RUNNER`           | `cypress` | `cypress` runs the project's `cy:parallel`; `playwright` runs its `e2e`, on Chromium       |
+| `E2E_SHARDS`           | `1`       | how many jobs share the Playwright tests                                                   |
+| `E2E_VM_IMAGE`         | empty     | the hosted image of `test:e2e`, for a browser that does not support the pipeline's own yet |
+| `ENABLE_E2E_TESTS`     | `true`    | `false` drops `test:e2e`                                                                   |
+| `ENABLE_E2E_GATE`      | `false`   | `true` makes a failing end-to-end test fail the stage                                      |
+| `ENABLE_PACKAGE_CHECK` | `false`   | `true` adds `test:package`, which runs `pack:check`                                        |
+| `ENABLE_BUNDLE_BUDGET` | `false`   | `true` adds `test:budget`, which runs `build`, then `budget`                               |
+
+A Playwright project's `e2e` script runs `playwright test`, and its configuration writes JUnit results to
+`e2e-results.xml`. When a test fails, the job publishes `playwright-report/` and `test-results/`.
+
+`RUN_BEFORE_BUILD` runs in the shell that builds the image, so what it exports is there for a BuildKit
+secret. The Dockerfile mounts the secret for the one command that needs it
+(`RUN --mount=type=secret,id=feed_token ...`), which keeps it out of the image unless that command writes
+it there.
 
 #### Usage Example (Dart / Flutter)
 

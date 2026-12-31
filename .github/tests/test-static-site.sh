@@ -32,7 +32,10 @@ YQ="$(
   resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
 )"
 [ -n "$YQ" ] || { echo 'could not resolve mikefarah/yq; cannot run this suite' >&2; exit 1; }
-trap 'rm -rf "$WORK"' EXIT
+# The hosts below run in the background, and end with this script.
+# shellcheck disable=SC2046  # one argument for each of them
+trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM HUP
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/site/public"
 
 echo "1. The guard of the Worker"
@@ -422,12 +425,49 @@ const ours = await listen('ours', (request, response) => {
 writeFileSync(`${folder}/address`, `http://127.0.0.1:${ours}`);
 SCRIPT
 
+# running <mark> [name]: the processes a run started, found by the variable they all inherit from it.
+running() {
+  local process
+  for process in $(grep -lzxF -- "FIXTURE_MARK=$1" /proc/[0-9]*/environ 2> /dev/null); do
+    process="${process%/environ}"
+    [ -z "${2:-}" ] || [ "$(cat "$process/comm" 2> /dev/null)" = "$2" ] || continue
+    echo "${process#/proc/}"
+  done
+}
+
+# is_clean <folder>: within ten seconds no process of the run is left, nor anything it wrote for itself.
+is_clean() {
+  for _ in $(seq 50); do
+    [ -z "$(running "$1")" ] && [ -z "$(ls -A "$1/tmp")" ] && return 0
+    sleep 0.2
+  done
+  echo "    left behind: $(running "$1" | wc -l) processes, and $(ls -A "$1/tmp" | tr '\n' ' ')"
+  return 1
+}
+
+# interrupt <signal> <whom>: starts a check of a page that never answers, and sends the signal once the
+# local server runs: to run.sh alone (`script`) or to every process of the run (`all`), but the server's.
+interrupt() {
+  local folder="$WORK/hang" run
+  (cd "$folder" && exec env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
+    TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" "$STATIC/browser/run.sh") > /dev/null 2>&1 & run=$!
+  for _ in $(seq 150); do [ -n "$(running "$folder" workerd)" ] && break; sleep 0.2; done
+  STARTED="$(running "$folder" workerd)"
+  if [ "$2" = 'all' ]; then
+    # shellcheck disable=SC2046  # one argument for each process
+    kill -s "$1" "$run" $(pgrep -P "$run") 2> /dev/null
+  else
+    kill -s "$1" "$run"
+  fi
+  wait "$run" 2> /dev/null
+}
+
 CHROME="${STATIC_BROWSER:-$(command -v google-chrome || command -v chromium || true)}"
 
 # misbehave <mode>: checks a host that misbehaves that way, leaves OUT, CODE, REPORT and the hosts' logs.
 misbehave() {
   local mode="$1" folder="$WORK/$1" hosts
-  mkdir -p "$folder/public/fonts"
+  mkdir -p "$folder/public/fonts" "$folder/tmp"
   echo 'a font' > "$folder/public/fonts/a.woff2"
   echo '<!DOCTYPE html><html lang="en"><title>Fixture</title><body><h1>Fixture</h1><a href="/">home</a></body></html>' \
     | tee "$folder/public/index.html" > "$folder/public/404.html"
@@ -439,7 +479,8 @@ misbehave() {
   for _ in $(seq 50); do [ -s "$folder/address" ] && break; sleep 0.1; done
   OUT="$(cd "$folder" && env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
     STATIC_HEADERS='X-Fixture: fixture-key-placeholder' STATIC_ANSWER_TIMEOUT=1500 \
-    timeout 300 "$STATIC/browser/run.sh" 2>&1)"
+    TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" \
+    timeout --foreground 300 "$STATIC/browser/run.sh" 2>&1)"
   CODE=$?
   kill "$hosts"; wait "$hosts" 2> /dev/null
   REPORT="$folder/build/reports/static-site/faults.json"
@@ -473,6 +514,19 @@ if [ -n "$CHROME" ]; then
   holds "an address that never answers is a fault, in the report too" \
     "[ $CODE -eq 1 ] && grep -q '\"/: does not answer' '$REPORT' && grep -q 'FAILED: ' <<< \"\$OUT\""
   holds "and its error never prints the key" "! grep -q 'fixture-key' <<< \"\$OUT\" && ! grep -q 'fixture-key' '$REPORT'"
+
+  if [ -r /proc/self/environ ]; then
+    for mode in redirect keep types script running hang; do
+      holds "a finished run leaves no process and no folder ($mode)" "is_clean '$WORK/$mode'"
+    done
+    for signal in INT TERM HUP KILL; do
+      interrupt "$signal" all
+      holds "a run ended by $signal had a server, and leaves no process and no folder" \
+        "[ -n '$STARTED' ] && is_clean '$WORK/hang'"
+    done
+    interrupt TERM script
+    holds "nor does one where the signal reaches the script alone" "[ -n '$STARTED' ] && is_clean '$WORK/hang'"
+  fi
 elif [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
   fail "a Chrome to run this section with"
 else

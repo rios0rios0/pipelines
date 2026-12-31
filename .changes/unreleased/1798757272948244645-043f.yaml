@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the browser check of a static site leaving its local server running and its temporary folder behind: both go now when the check ends, fails, is cancelled or is killed'
+time: '2026-12-31T22:47:52.963571269Z'

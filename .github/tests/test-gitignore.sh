@@ -155,7 +155,7 @@ echo "Every consumable .mk is a recorded decision"
 # `php` and `ruby` have no `.mk`, but a project's CI can still import their pipelines, and
 # then the same question applies: their one script each (`phpmd/run.sh`, `debride/run.sh`)
 # writes under REPORT_PATH, so they need nothing either.
-WRITES_ONLY_REPORTS='dotnet java javascript php ruby'
+WRITES_ONLY_REPORTS='dotnet java javascript php ruby static'
 for mk in "$SCRIPTS_DIR"/makefiles/*.mk; do
   lang="$(basename "$mk" .mk)"
   case " $WRITES_ONLY_REPORTS " in *" $lang "*) continue ;; esac

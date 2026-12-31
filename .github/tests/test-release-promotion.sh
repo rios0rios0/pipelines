@@ -326,7 +326,7 @@ assert_true "...and reaches the same error path" "grep -q \"::error::could not p
 echo ""
 echo "=== Release promotion: the workflows expose and forward the input ==="
 
-for workflow in yarn-cloudflare npm-cloudflare dart-cloudflare go-docker go-flyio go-render; do
+for workflow in yarn-cloudflare npm-cloudflare dart-cloudflare static-cloudflare go-docker go-flyio go-render; do
   section "$WORKFLOWS/$workflow.yaml" 6 promote_release > "$WORK/input"
   assert_true "$workflow.yaml declares promote_release as an optional boolean that is off by default" \
     "grep -q \"type: 'boolean'\" '$WORK/input' && grep -q 'required: false' '$WORK/input' && grep -q 'default: false' '$WORK/input'"
@@ -334,7 +334,7 @@ for workflow in yarn-cloudflare npm-cloudflare dart-cloudflare go-docker go-flyi
     "grep -q 'actions: write' '$WORK/input' && grep -q 'workflow_dispatch' '$WORK/input'"
 done
 
-for pair in yarn-cloudflare:yarn npm-cloudflare:npm dart-cloudflare:dart; do
+for pair in yarn-cloudflare:yarn npm-cloudflare:npm dart-cloudflare:dart static-cloudflare:static; do
   workflow="${pair%%:*}"
   toolchain="${pair##*:}"
   section "$WORKFLOWS/$workflow.yaml" 2 delivery-release > "$WORK/job"

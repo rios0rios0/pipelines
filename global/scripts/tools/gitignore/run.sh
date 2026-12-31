@@ -66,7 +66,7 @@ makefile_languages() {
 # Workflow Naming Convention in AGENTS.md), so its language comes from this list. A
 # toolchain missing from it names no language, which is right for the workflows that are
 # not a language pipeline (`checks`, `release`, `reusable-claude-review`, ...).
-TOOLCHAIN_LANGUAGES='bundler:ruby composer:php dart:dart dotnet:dotnet flutter:dart go:golang gradle:java maven:java npm:javascript pdm:python terra:terra yarn:javascript'
+TOOLCHAIN_LANGUAGES='bundler:ruby composer:php dart:dart dotnet:dotnet flutter:dart go:golang gradle:java maven:java npm:javascript pdm:python static:static terra:terra yarn:javascript'
 
 toolchain_language() {
   for pair in $TOOLCHAIN_LANGUAGES; do

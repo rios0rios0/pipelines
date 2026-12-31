@@ -31,12 +31,16 @@ func deliverables() map[string]bool {
 // each carries a `Verify Report` step immediately before its upload.
 func mandatory() map[string]bool {
 	return map[string]bool{
-		"github/global/stages/20-security/gitleaks/action.yaml":    true,
-		"github/global/stages/20-security/semgrep/action.yaml":     true,
-		"github/golang/stages/20-security/govulncheck/action.yaml": true,
-		"github/java/stages/10-code-check/proguard/action.yaml":    true,
-		"github/javascript/stages/10-code-check/knip/action.yaml":  true,
-		"github/python/stages/10-code-check/vulture/action.yaml":   true,
+		"github/global/stages/10-code-check/actionlint/action.yaml": true,
+		"github/global/stages/20-security/gitleaks/action.yaml":     true,
+		"github/global/stages/20-security/semgrep/action.yaml":      true,
+		"github/golang/stages/20-security/govulncheck/action.yaml":  true,
+		"github/java/stages/10-code-check/proguard/action.yaml":     true,
+		"github/javascript/stages/10-code-check/knip/action.yaml":   true,
+		"github/python/stages/10-code-check/vulture/action.yaml":    true,
+		"github/static/stages/10-code-check/css/action.yaml":        true,
+		"github/static/stages/10-code-check/html/action.yaml":       true,
+		"github/static/stages/30-tests/browser/action.yaml":         true,
 	}
 }
 

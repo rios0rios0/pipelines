@@ -359,6 +359,7 @@ pipelines/
 │   ├── javascript.mk          # JavaScript/Yarn targets (lint, test)
 │   ├── dotnet.mk              # .NET/C# targets (lint, test)
 │   ├── dart.mk                # Dart/Flutter targets (lint, test)
+│   ├── static.mk              # Static site targets (lint, test)
 │   ├── terra.mk               # Terra CLI targets (lint, test)
 │   └── terraform.mk           # Terraform targets (lint, test)
 ├── .docs/                      # Documentation and examples
@@ -402,7 +403,7 @@ Two rules govern this family and must not be relaxed:
 
 On GitHub Actions each provider also gets a **composed workflow**, `<toolchain>-<provider>.yaml`,
 so a consumer calls one `uses:` and writes no deployment job at all — `go-render.yaml`,
-`dart-cloudflare.yaml`, `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`. See the next section for the
+`dart-cloudflare.yaml`, `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `static-cloudflare.yaml`. See the next section for the
 rules those files follow; `make test ONLY=workflow-composition` enforces them.
 
 ### Workflow Composition Standard
@@ -510,7 +511,7 @@ most likely to break, in order of how expensive the mistake was:
 | **Argo CD**            | ❌              | ❌         | ✅            | GitOps repository of Helm charts          |
 
 **Pipeline Templates Available:**
-- **GitHub Actions:** `go.yaml`, `go-docker.yaml`, `go-binary.yaml`, `go-library.yaml`, `pdm.yaml`, `pdm-docker.yaml`, `pdm-library.yaml`, `gradle.yaml`, `gradle-docker.yaml`, `gradle-library.yaml`, `maven.yaml`, `maven-docker.yaml`, `maven-library.yaml`, `yarn.yaml`, `yarn-docker.yaml`, `yarn-library.yaml`, `npm.yaml`, `npm-docker.yaml`, `npm-library.yaml`, `composer.yaml`, `composer-docker.yaml`, `composer-library.yaml`, `bundler.yaml`, `bundler-docker.yaml`, `bundler-library.yaml`, `dotnet.yaml`, `dotnet-docker.yaml`, `dotnet-library.yaml`, `dart.yaml`, `dart-docker.yaml`, `dart-library.yaml`, `flutter-artifacts.yaml`, `terra.yaml`, the deployment compositions `go-render.yaml`, `go-flyio.yaml`, `dart-cloudflare.yaml`, `npm-cloudflare.yaml`, `yarn-cloudflare.yaml`, and `checks.yaml`, `checks-library.yaml`, `release.yaml`. `reusable-*`, `default.yaml`, `claude-*.yaml`, `dependency-updates*.yaml` and `update-major-version-tag.yaml` are this repository's own.
+- **GitHub Actions:** `go.yaml`, `go-docker.yaml`, `go-binary.yaml`, `go-library.yaml`, `pdm.yaml`, `pdm-docker.yaml`, `pdm-library.yaml`, `gradle.yaml`, `gradle-docker.yaml`, `gradle-library.yaml`, `maven.yaml`, `maven-docker.yaml`, `maven-library.yaml`, `yarn.yaml`, `yarn-docker.yaml`, `yarn-library.yaml`, `npm.yaml`, `npm-docker.yaml`, `npm-library.yaml`, `composer.yaml`, `composer-docker.yaml`, `composer-library.yaml`, `bundler.yaml`, `bundler-docker.yaml`, `bundler-library.yaml`, `dotnet.yaml`, `dotnet-docker.yaml`, `dotnet-library.yaml`, `dart.yaml`, `dart-docker.yaml`, `dart-library.yaml`, `flutter-artifacts.yaml`, `static.yaml`, `terra.yaml`, the deployment compositions `go-render.yaml`, `go-flyio.yaml`, `dart-cloudflare.yaml`, `npm-cloudflare.yaml`, `static-cloudflare.yaml`, `yarn-cloudflare.yaml`, and `checks.yaml`, `checks-library.yaml`, `release.yaml`. `reusable-*`, `default.yaml`, `claude-*.yaml`, `dependency-updates*.yaml` and `update-major-version-tag.yaml` are this repository's own.
 - **GitLab CI:** `go-docker.yaml`, `go-binary.yaml`, `go-docker-k8s-deployment.yaml`, `go-sam.yaml`, `gradle-docker.yaml`, `gradle-docker-k8s-deployment.yaml`, `gradle-library.yaml`, `maven-docker.yaml`, `pdm-docker.yaml`, `pdm-docker-k8s-deployment.yaml`, `pdm-library.yaml`, `yarn-docker.yaml`, `yarn-docker-k8s-deployment.yaml`, `framework.yaml`, `powershell.yaml`, `logstash-docker.yaml`, `dart/dart-docker.yaml`, `dart/dart-library.yaml`, `dart/flutter-docker.yaml`, `dart/flutter-artifacts.yaml`, `terraform/terra.yaml`, `terra/terra.yaml`
 - **Azure DevOps:** `go-docker.yaml`, `go-arm.yaml`, `go-docker-arm.yaml`, `go-docker-k8s.yaml`, `go-docker-with-registry.yaml`, `go-function-arm.yaml`, `go-lambda-sam.yaml`, `go-lambda.yaml`, `go-library.yaml`, `kotlin-gradle.yaml`, `pdm-docker.yaml`, `yarn-docker.yaml`, `yarn-library.yaml`, `core.yaml`, `dart/dart-docker.yaml`, `dart/dart-library.yaml`, `dart/flutter-docker.yaml`, `dart/flutter-artifacts.yaml`, `terraform/terra.yaml`, `terra/terra.yaml`, `helm/helm-chart.yaml`, `argocd/argocd.yaml`
 

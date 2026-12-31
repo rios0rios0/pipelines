@@ -270,7 +270,8 @@ declare -A WORKFLOW_LANGUAGE=(
   [terra.yaml]=terraform
 )
 # This repository's own CI is not a template: its suites are shell scripts that judge pipelines.
-EXCLUDED_WORKFLOWS=' default.yaml '
+# `static.yaml` tests a folder of HTML and CSS, which has no code and no language to classify.
+EXCLUDED_WORKFLOWS=' default.yaml static.yaml '
 for workflow in "$ROOT_DIR"/.github/workflows/*.yaml; do
   name="${workflow##*/}"
   grep -q "name: 'tests > test:all'" "$workflow" || continue

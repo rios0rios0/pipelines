@@ -22,6 +22,6 @@ FROM python:3.14-slim-trixie@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac3
 # Pinned and binary-only, matching global/scripts/shared/pinned-versions.sh.
 # An unversioned install bakes whatever PyPI served on build day into the
 # image, and an sdist runs its `setup.py` during the build.
-RUN pip install --only-binary :all: "pdm==2.29.8" "unearth==0.19.0" "hishel==2.1.0"
+RUN pip install --only-binary :all: "pdm==2.30.0" "unearth==0.19.0" "hishel==2.1.0"
 RUN groupadd --system -g 1001 app_user \
   && useradd --system --create-home -g 1001 --no-user-group -u 1001 app_user

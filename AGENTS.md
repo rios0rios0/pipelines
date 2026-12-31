@@ -96,7 +96,7 @@ there is no target to add and no list to keep in step.
 | `report-uploads` | That no GitHub Actions report upload can fail its job or ask to be kept longer than the repository keeps artifacts, while mandatory reports stay enforced, |
 | `runner-cache-gating` | That no GitHub Actions cache restores into $HOME on a self-hosted runner |
 | `sast-gate` | That the SAST targets propagate tool failures |
-| `sonarqube-auto-derive` | SonarQube auto-derivation and the retry of a scanner run the server broke |
+| `sonarqube-auto-derive` | SonarQube auto-derivation, the retry of a scanner run the server broke (`retry.sh`, for `sonar-scanner` and for the npm scanner), and that no template starts the npm scanner without it |
 | `supply-chain` | The supply-chain pinning contract (actions, images, binaries, packages) |
 | `terra-coverage` | The Terraform generic coverage report generator |
 | `terra-coverage-artifact` | The retry contract of the `terra-coverage` artifact the Azure DevOps Terraform test stage publishes for the SonarQube stage (published once, by a passing attempt; a failed attempt's reports under a name of its own; the job token read from stdin) |
@@ -946,18 +946,26 @@ the stage is its own piece of work.
 
 ### SonarQube and a Server That Is Briefly Away
 
-`global/scripts/tools/sonarqube/run.sh` runs `sonar-scanner` again when a run failed because the server was
-unreachable or answered 5xx, and only then. The scanner exits `1` both for a server that is restarting and
-for a broken analysis, so the runner reads its output: an `ERROR` or `Caused by` line naming a refused or
-reset connection, a timeout or a 5xx answer makes the run retryable, and a `QUALITY GATE STATUS` line rules
-it out, because a failed gate is the analysis working. The shapes it keys on are the ones scanner `8.0.1`
-prints: `Call to URL [...] failed: Connection reset`, `... failed: null` for a refused connection (the JDK's
-`ConnectException` has no message), `GET ... failed with HTTP 500`, and the engine's
-`HttpException: Error 521 on ...`. A scanner upgrade that rewords them turns a retry back into a plain
-failure without any error, which is why `make test ONLY=sonarqube-auto-derive` pins each one. The budget matches the
-Dependency-Track upload: `SONARQUBE_ATTEMPTS` (default `5`) and `SONARQUBE_RETRY_DELAY` (default `30`,
-multiplied by the attempt number). The knobs are not named `SONAR_SCANNER_*` on purpose: that prefix belongs
-to the scanner's own environment.
+`global/scripts/tools/sonarqube/retry.sh` runs a scanner again when a run failed because the server was
+unreachable or answered 5xx, and only then. It is the one implementation of that retry: `run.sh` ends with
+`retry.sh sonar-scanner`, and the JavaScript templates of Azure DevOps and GitLab CI run
+`retry.sh yarn sonar`, the project's own script, which starts the npm scanner. A scanner exits with the same
+code for a server that is restarting and for a broken analysis, so `retry.sh` reads its output: an `ERROR` or
+`Caused by` line naming a refused or reset connection, a timeout, a name that does not resolve or a 5xx answer
+makes the run retryable, and a `QUALITY GATE STATUS` line rules it out, because a failed gate is the analysis
+working. The shapes it keys on are the scanners' own:
+
+| Printed by | Shapes |
+|---|---|
+| `sonar-scanner` (`8.0.1`, `8.5.0`) | `Call to URL [...] failed: Connection reset`, `... failed: HTTP connect timed out`, `GET ... failed with HTTP 500`, and `... failed: null` for a refused connection and for a name that does not resolve (the JDK's `ConnectException` has no message) |
+| The engine, which both scanners run | `HttpException: Error 521 on ...`, `Server failed to process report. [...] HTTP code 503`, `Failed to connect to <host>`, `SocketTimeoutException: timeout`, `unexpected end of stream` |
+| The npm scanner (`sonarqube-scanner` `4.4.0`) | `Request failed with status code 503`, `connect ECONNREFUSED`, `read ECONNRESET`, `socket hang up`, `Client network socket disconnected before secure TLS connection was established`, `connect ETIMEDOUT`, `connect EHOSTUNREACH`, `timeout of 2000ms exceeded`, `getaddrinfo ENOTFOUND`, and, for a JRE or engine download cut half way, `aborted` and then `Checksum verification failed`, because the next run finds the half file in the scanner's cache and deletes it |
+
+A scanner upgrade that rewords them turns a retry back into a plain failure without any error, which is why
+`make test ONLY=sonarqube-auto-derive` pins them. The budget matches the Dependency-Track upload:
+`SONARQUBE_ATTEMPTS` (default `5`) and `SONARQUBE_RETRY_DELAY` (default `30`, multiplied by the attempt
+number). The knobs are not named `SONAR_SCANNER_*` on purpose: that prefix belongs to the scanner's own
+environment.
 
 ### Dart & Flutter Support
 

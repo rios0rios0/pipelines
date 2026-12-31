@@ -3,7 +3,9 @@
 # Tests the normalize_sonar_key function and auto-derivation logic in
 # global/scripts/tools/sonarqube/run.sh, plus the test-classification defaults,
 # the first-party acceptance of `githubactions:S7637` findings, and the retry of
-# a scanner run that failed because the server was briefly away.
+# a scanner run that failed because the server was briefly away
+# (global/scripts/tools/sonarqube/retry.sh), for sonar-scanner and for the npm
+# scanner, together with the templates that run the latter.
 
 set -euo pipefail
 
@@ -11,7 +13,9 @@ echo "=== Testing SonarQube Auto-Derivation Logic ==="
 echo ""
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 SONAR_SCRIPT="$SCRIPT_DIR/../../global/scripts/tools/sonarqube/run.sh"
+RETRY_SCRIPT="$REPO_ROOT/global/scripts/tools/sonarqube/retry.sh"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -54,6 +58,30 @@ CI_VARS="GITHUB_REPOSITORY SYSTEM_TEAMPROJECT BUILD_REPOSITORY_NAME CI_PROJECT_P
 # the script runs: the `.github/workflows` fixtures of the S7637 tests. Set it
 # through run_with_fixtures rather than by hand.
 FIXTURES_DIR=""
+
+# Put two stubs first on PATH, in bin/ under the current directory: the scanner
+# command named $1, which replays what plan_scanner_call queued for each call,
+# succeeds silently otherwise and notes its arguments, and a `sleep` that records
+# the wait instead of waiting.
+stub_scanner() {
+  local name=$1
+  export PATH="$PWD/bin:$PATH"
+  mkdir -p bin
+  cat > "bin/$name" <<'STUB'
+#!/usr/bin/env sh
+calls=$(($(cat .scanner-calls 2>/dev/null || echo 0) + 1))
+echo "$calls" > .scanner-calls
+echo "$*" > .scanner-arguments
+if [ -f ".scanner-plan/$calls.out" ]; then cat ".scanner-plan/$calls.out"; fi
+if [ -f ".scanner-plan/$calls.rc" ]; then exit "$(cat ".scanner-plan/$calls.rc")"; fi
+exit 0
+STUB
+  cat > bin/sleep <<'STUB'
+#!/usr/bin/env sh
+printf '%s\n' "$1" >> .scanner-sleeps
+STUB
+  chmod +x "bin/$name" bin/sleep
+}
 
 # Run the auto-derivation logic in an isolated subshell with a clean environment.
 # Usage: props=$(run_derivation [starter-properties-file] [-- VAR1=val1 VAR2=val2 ...])
@@ -124,24 +152,11 @@ run_derivation() {
     # shellcheck disable=SC1091
     . "$workdir/.test-env"
 
-    # Override sonar-scanner with a stub that replays what plan_scanner_call
-    # queued for each call and succeeds silently otherwise, and `sleep` with one
-    # that records the wait instead of waiting.
-    export PATH="$workdir/bin:$PATH"
-    mkdir -p "$workdir/bin"
-    cat > "$workdir/bin/sonar-scanner" <<'EOF'
-#!/usr/bin/env sh
-calls=$(($(cat .scanner-calls 2>/dev/null || echo 0) + 1))
-echo "$calls" > .scanner-calls
-if [ -f ".scanner-plan/$calls.out" ]; then cat ".scanner-plan/$calls.out"; fi
-if [ -f ".scanner-plan/$calls.rc" ]; then exit "$(cat ".scanner-plan/$calls.rc")"; fi
-exit 0
-EOF
-    cat > "$workdir/bin/sleep" <<'EOF'
-#!/usr/bin/env sh
-printf '%s\n' "$1" >> .scanner-sleeps
-EOF
-    chmod +x "$workdir/bin/sonar-scanner" "$workdir/bin/sleep"
+    stub_scanner sonar-scanner
+
+    # run.sh is sourced below, so its `$0` is this suite and cannot tell it where
+    # the scripts are, which it needs to find retry.sh.
+    export SCRIPTS_DIR="$REPO_ROOT"
 
     # `SONAR_SCRIPT` is built from `SCRIPT_DIR` at the top of this file, so the target IS
     # knowable -- it is just not a literal. `source-path=SCRIPTDIR` makes the directive
@@ -204,6 +219,27 @@ plan_scanner_call() {
   mkdir -p "$fixtures/.scanner-plan"
   printf '%s\n' "$output" > "$fixtures/.scanner-plan/$call.out"
   printf '%s\n' "$exit_code" > "$fixtures/.scanner-plan/$call.rc"
+}
+
+# Run `retry.sh yarn sonar`, as the JavaScript templates do, with the plan of a
+# fixture directory queued for `yarn`. Prints a path beside the run's records,
+# which is what run_log, run_exit_code, scanner_calls and scanner_sleeps take.
+# Usage: run=$(run_yarn_sonar fixture-dir [VAR=val ...])
+run_yarn_sonar() {
+  local fixtures=$1
+  shift
+  local workdir
+  local rc=0
+  workdir="$(mktemp -d "$TEST_DIR/yarn-XXXXXX")" || exit 1
+  cp -R "$fixtures/." "$workdir/"
+  (
+    cd "$workdir" || exit 1
+    unset SONARQUBE_ATTEMPTS SONARQUBE_RETRY_DELAY
+    stub_scanner yarn
+    env "$@" "$RETRY_SCRIPT" yarn sonar
+  ) > "$workdir/run.log" 2>&1 || rc=$?
+  echo "$rc" > "$workdir/exit-code"
+  echo "$workdir/run.log"
 }
 
 # Create an empty fixture tree with a `.github/workflows` directory and print its path.
@@ -1002,6 +1038,243 @@ if [[ "$not_retried" -eq 2 ]]; then
   print_result 0 "a 401 and a 404 fail the job at once"
 else
   print_result 1 "a 4xx answer was retried ($not_retried of 2 failed at once)"
+fi
+
+echo "TEST 46: a 5xx the engine reports as an HTTP code is retried"
+# Verbatim from scanner 8.5.0 and its engine 13.15 against a server answering 503
+# to the report upload, to the task's status and to the gate's.
+UPLOAD_503='01:14:01.834 ERROR Server failed to process report. Please check server logs: HTTP code 503
+01:14:01.901 INFO  EXECUTION FAILURE'
+TASK_503='01:14:10.314 ERROR Failed to get CE Task status - HTTP code 503
+01:14:10.377 INFO  EXECUTION FAILURE'
+GATE_503='01:14:15.361 ERROR Failed to get Quality Gate status - HTTP code 503
+01:14:15.420 INFO  EXECUTION FAILURE'
+engine_fx=$(make_fixtures)
+plan_scanner_call "$engine_fx" 1 3 "$UPLOAD_503"
+plan_scanner_call "$engine_fx" 2 3 "$TASK_503"
+plan_scanner_call "$engine_fx" 3 3 "$GATE_503"
+engine_props=$(run_with_fixtures "$engine_fx" -- GITHUB_REPOSITORY=owner/repo)
+if [[ "$(run_exit_code "$engine_props")" -eq 0 ]] && [[ "$(scanner_calls "$engine_props")" -eq 4 ]]; then
+  print_result 0 "a 503 on the report upload, the task's status or the gate's is retried"
+else
+  print_result 1 "a 503 the engine reported was not retried (exit $(run_exit_code "$engine_props"), calls $(scanner_calls "$engine_props"))"
+fi
+
+echo "TEST 47: a server that does not answer in time is retried"
+# Verbatim, apart from the host, from the same scanner and engine against a
+# server that swallows the connection, one that accepts it and never answers,
+# and one that stops answering once the engine is running.
+CONNECT_TIMEOUT='01:12:45.634 ERROR Failed to query server version: Call to URL [https://sonarqube.example.com/api/v2/analysis/version] failed: HTTP connect timed out
+01:12:45.634 INFO  EXECUTION FAILURE'
+ANSWER_TIMEOUT='01:12:45.917 ERROR Failed to query server version: Call to URL [https://sonarqube.example.com/api/v2/analysis/version] failed: request timed out
+01:12:45.917 INFO  EXECUTION FAILURE'
+ENGINE_TIMEOUT='01:14:16.639 ERROR Error during SonarScanner Engine execution
+Caused by: java.lang.IllegalStateException: Failed to request GET https://sonarqube.example.com/api/settings/values.protobuf
+Caused by: java.net.SocketTimeoutException: timeout
+01:14:16.702 INFO  EXECUTION FAILURE'
+timeout_fx=$(make_fixtures)
+plan_scanner_call "$timeout_fx" 1 1 "$CONNECT_TIMEOUT"
+plan_scanner_call "$timeout_fx" 2 1 "$ANSWER_TIMEOUT"
+plan_scanner_call "$timeout_fx" 3 3 "$ENGINE_TIMEOUT"
+timeout_props=$(run_with_fixtures "$timeout_fx" -- GITHUB_REPOSITORY=owner/repo)
+if [[ "$(run_exit_code "$timeout_props")" -eq 0 ]] && [[ "$(scanner_calls "$timeout_props")" -eq 4 ]]; then
+  print_result 0 "a timeout is retried, before the engine starts and after"
+else
+  print_result 1 "a timeout was not retried (exit $(run_exit_code "$timeout_props"), calls $(scanner_calls "$timeout_props"))"
+fi
+
+# =============================================================================
+# The npm scanner gets the same retry
+# =============================================================================
+# Every message below is verbatim, apart from the host, from `sonarqube-scanner`
+# 4.4.0 on Node.js 24 and 26, against a local server that failed in that way.
+# Print what it says when its first call fails with the message $1.
+npm_bootstrap_failure() {
+  local message=$1
+  printf '%s\n' \
+    '[INFO]  Bootstrapper: Version: 4.4.0' \
+    "[ERROR] Bootstrapper: Failed to fetch server version: $message" \
+    '[ERROR] Bootstrapper: Verify that https://sonarqube.example.com is a valid SonarQube server' \
+    "[ERROR] Bootstrapper: An error occurred: $message"
+}
+
+# Print what it says when the engine it started fails with the message $1.
+npm_engine_failure() {
+  local message=$1
+  printf '%s\n' \
+    "[ERROR] ScannerEngine: $message" \
+    '[ERROR] Bootstrapper: An error occurred: Error: Scanner engine failed with code 1' \
+    'Error: Scanner engine failed with code 1'
+}
+
+echo "TEST 48: every way the npm scanner reports a server that is away is retried"
+NPM_AWAY=(
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 503')"
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 521')"
+  "$(npm_bootstrap_failure 'Error: connect ECONNREFUSED 203.0.113.10:443')"
+  "$(npm_bootstrap_failure 'AggregateError: connect ECONNREFUSED 2001:db8::10:443; connect ECONNREFUSED 203.0.113.10:443')"
+  "$(npm_bootstrap_failure 'Error: read ECONNRESET')"
+  "$(npm_bootstrap_failure 'Error: socket hang up')"
+  "$(npm_bootstrap_failure 'Error: Client network socket disconnected before secure TLS connection was established')"
+  "$(npm_bootstrap_failure 'Error: connect ETIMEDOUT 203.0.113.10:443')"
+  "$(npm_bootstrap_failure 'Error: connect EHOSTUNREACH 203.0.113.10:443')"
+  "$(npm_bootstrap_failure 'AxiosError: timeout of 2000ms exceeded')"
+  "$(npm_bootstrap_failure 'Error: getaddrinfo ENOTFOUND sonarqube.example.com')"
+  "$(npm_bootstrap_failure 'Error: getaddrinfo EAI_AGAIN sonarqube.example.com')"
+  # The engine's or the JRE's download cut half way, and the run after it, which
+  # finds the half file in the scanner's cache and deletes it.
+  '[ERROR] Bootstrapper: An error occurred: Error: aborted'
+  '[ERROR] Bootstrapper: An error occurred: Error: Checksum verification failed for /home/node/.sonar/cache/0f0f/jre.tar.gz. Expected checksum 0f0f but got f0f0'
+  "$(npm_engine_failure 'Server failed to process report. Please check server logs: HTTP code 503')"
+  "$(npm_engine_failure 'Failed to get CE Task status - HTTP code 503')"
+  "$(npm_engine_failure 'Error during SonarScanner Engine execution
+java.lang.IllegalStateException: Unable to load component class org.sonar.scanner.scan.SpringProjectScanContainer
+Caused by: java.lang.IllegalStateException: Failed to request GET https://sonarqube.example.com/api/settings/values.protobuf
+Caused by: java.io.IOException: unexpected end of stream on https://sonarqube.example.com/...')"
+)
+npm_not_retried=''
+for output in "${NPM_AWAY[@]}"; do
+  npm_fx=$(make_fixtures)
+  plan_scanner_call "$npm_fx" 1 1 "$output"
+  npm_run=$(run_yarn_sonar "$npm_fx")
+  if [[ "$(run_exit_code "$npm_run")" -ne 0 ]] || [[ "$(scanner_calls "$npm_run")" -ne 2 ]] \
+    || [[ "$(scanner_sleeps "$npm_run")" != '30' ]]; then
+    npm_not_retried+=" [$(grep -m 1 'ERROR' <<< "$output")]"
+  fi
+done
+if [[ -z "$npm_not_retried" ]]; then
+  print_result 0 "all ${#NPM_AWAY[@]} of its messages are retried, before the engine starts and after"
+else
+  print_result 1 "the npm scanner was not retried on:$npm_not_retried"
+fi
+
+echo "TEST 49: the npm scanner that fails for another reason is not retried"
+NPM_FAILED=(
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 401')"
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 403')"
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 404')"
+  "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 429')"
+  "$(npm_engine_failure "Not authorized. Please check the user token in the property 'sonar.token' or 'sonar.login' (deprecated).")"
+  "$(npm_engine_failure 'Server failed to process report. Please check server logs: HTTP code 404')"
+  "$(npm_engine_failure "File src/app.ts can't be indexed twice. Please check that inclusion/exclusion patterns produce disjoint sets for main and test files")"
+  "$(npm_engine_failure 'QUALITY GATE STATUS: FAILED - View details on https://sonarqube.example.com/dashboard?id=owner_repo')"
+  # The verdict decides, even after an earlier call that a retry would have been for.
+  "$(npm_bootstrap_failure 'Error: read ECONNRESET')
+$(npm_engine_failure 'QUALITY GATE STATUS: FAILED - View details on https://sonarqube.example.com/dashboard?id=owner_repo')"
+)
+npm_retried=''
+for output in "${NPM_FAILED[@]}"; do
+  npm_fx=$(make_fixtures)
+  plan_scanner_call "$npm_fx" 1 7 "$output"
+  npm_run=$(run_yarn_sonar "$npm_fx")
+  if [[ "$(run_exit_code "$npm_run")" -ne 7 ]] || [[ "$(scanner_calls "$npm_run")" -ne 1 ]] \
+    || [[ -n "$(scanner_sleeps "$npm_run")" ]]; then
+    npm_retried+=" [$(grep -m 1 'ERROR' <<< "$output")]"
+  fi
+done
+if [[ -z "$npm_retried" ]]; then
+  print_result 0 "a 4xx, a broken analysis and a failed gate each fail at once, with the script's own exit code"
+else
+  print_result 1 "the npm scanner was retried, or lost its exit code, on:$npm_retried"
+fi
+
+echo "TEST 50: the npm scanner has the same budget, and the log names the command"
+npm_away_fx=$(make_fixtures)
+for n in 1 2 3; do
+  plan_scanner_call "$npm_away_fx" "$n" 3 "$(npm_bootstrap_failure 'AxiosError: Request failed with status code 503')"
+done
+npm_away_run=$(run_yarn_sonar "$npm_away_fx" SONARQUBE_ATTEMPTS=3 SONARQUBE_RETRY_DELAY=7)
+npm_away_log=$(run_log "$npm_away_run")
+if [[ "$(run_exit_code "$npm_away_run")" -eq 3 ]] \
+  && [[ "$(scanner_calls "$npm_away_run")" -eq 3 ]] \
+  && [[ "$(scanner_sleeps "$npm_away_run")" == '7 14' ]] \
+  && [[ "$(cat "$(dirname "$npm_away_run")/.scanner-arguments")" == 'sonar' ]] \
+  && [[ "$(grep -c 'An error occurred: AxiosError' "$npm_away_log")" -eq 3 ]] \
+  && grep -Fxq 'yarn sonar failed because the SonarQube server was unreachable or answered 5xx (attempt 1 of 3); retrying in 7s.' "$npm_away_log" \
+  && grep -Fxq 'ERROR: yarn sonar could not reach the SonarQube server on all 3 attempts.' "$npm_away_log"; then
+  print_result 0 "yarn sonar runs three times, 7s and 14s apart, streams its output and keeps its last exit code"
+else
+  print_result 1 "the retry of yarn sonar was not honoured (exit $(run_exit_code "$npm_away_run"), calls $(scanner_calls "$npm_away_run"), waits '$(scanner_sleeps "$npm_away_run")', log: $(head -c 600 "$npm_away_log"))"
+fi
+
+echo "TEST 51: retry.sh without a scanner to run fails"
+if no_command=$("$RETRY_SCRIPT" 2>&1); then
+  print_result 1 "retry.sh passed without a scanner to run (output: $no_command)"
+elif [[ "$no_command" == 'Usage: retry.sh '* ]]; then
+  print_result 0 "retry.sh without a command fails and prints its usage"
+else
+  print_result 1 "retry.sh without a command did not print its usage (output: $no_command)"
+fi
+
+echo "TEST 52: run.sh and every template that starts the npm scanner go through retry.sh"
+AZURE_YARN_SONAR="$REPO_ROOT/azure-devops/javascript/stages/35-management/steps/sonarqube.yaml"
+GITLAB_YARN_SONAR="$REPO_ROOT/gitlab/javascript/stages/35-management/npm-yarn.yaml"
+# Print the line of the first match of $1 in $2 that is not a comment, or nothing.
+line_of() {
+  local pattern=$1
+  local file=$2
+  grep -nE "$pattern" "$file" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n 1 | cut -d: -f1
+}
+
+bare=$(grep -rnE '(yarn|npm)( run)? sonar([^[:alnum:]:-]|$)' "$REPO_ROOT/azure-devops" "$REPO_ROOT/gitlab" \
+  "$REPO_ROOT/github" "$REPO_ROOT/.github/workflows" --include='*.yaml' --include='*.yml' \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' | grep -vF '/global/scripts/tools/sonarqube/retry.sh yarn sonar' || true)
+if [[ -z "$bare" ]]; then
+  print_result 0 "no template runs the project's sonar script on its own"
+else
+  print_result 1 "a template runs the npm scanner without the retry: ${bare//"$REPO_ROOT/"/}"
+fi
+
+azure_checkout=$(line_of 'template:.*/global/abstracts/scripts-repo\.yaml' "$AZURE_YARN_SONAR" || true)
+azure_scan=$(line_of '\$\(Scripts\.Directory\)/global/scripts/tools/sonarqube/retry\.sh yarn sonar$' "$AZURE_YARN_SONAR" || true)
+if [[ -n "$azure_checkout" ]] && [[ -n "$azure_scan" ]] && [[ "$azure_checkout" -lt "$azure_scan" ]]; then
+  print_result 0 "the Azure DevOps step checks the scripts out, then runs yarn sonar through retry.sh"
+else
+  print_result 1 "the Azure DevOps step does not run yarn sonar through retry.sh (checkout: ${azure_checkout:-$MISSING}, scan: ${azure_scan:-$MISSING})"
+fi
+
+gitlab_job="$TEST_DIR/gitlab-report-sonarqube.yaml"
+sed -n '/^report:sonarqube:/,/^report:dependency-track:/p' "$GITLAB_YARN_SONAR" > "$gitlab_job"
+gitlab_checkout=$(line_of '!reference \[ \.scripts-repo, before_script \]' "$gitlab_job" || true)
+gitlab_scan=$(line_of '[$]SCRIPTS_DIR/global/scripts/tools/sonarqube/retry\.sh yarn sonar$' "$gitlab_job" || true)
+if [[ -n "$gitlab_checkout" ]] && [[ -n "$gitlab_scan" ]] && [[ "$gitlab_checkout" -lt "$gitlab_scan" ]]; then
+  print_result 0 "the GitLab CI job checks the scripts out, then runs yarn sonar through retry.sh"
+else
+  print_result 1 "the GitLab CI job does not run yarn sonar through retry.sh (checkout: ${gitlab_checkout:-$MISSING}, scan: ${gitlab_scan:-$MISSING})"
+fi
+
+# A `!reference` to the checkout's lines does not bring the variables they read, and with those empty
+# `git fetch` has no repository to fetch from. The job fills them in as it runs, with the checkout's own
+# defaults: declared on the job, they would outrank the pin a project sets at the top of its file.
+checkout_defaults=$(sed -n "/^\.scripts-repo:/,/^  before_script:/s/^    \([A-Z_]*\): '\(.*\)'$/\1=\2/p" \
+  "$REPO_ROOT/gitlab/global/abstracts/scripts-repo.yaml")
+fill_in=$(sed -n '1,/!reference \[ \.scripts-repo, before_script \]/s/^    - \(export PIPELINES_.*\)$/\1/p' "$gitlab_job")
+# Print the variables the checkout reads, for a project that sets the ones given as arguments.
+checkout_variables() {
+  env -i "$@" "$BASH" -c "$fill_in"'
+    printf "PIPELINES_REF=%s\nPIPELINES_REPO=%s\n" "$PIPELINES_REF" "$PIPELINES_REPO"'
+}
+
+unpinned=$(checkout_variables)
+if [[ -n "$checkout_defaults" ]] && [[ "$unpinned" == "$checkout_defaults" ]]; then
+  print_result 0 "the GitLab CI job gives the checkout its own defaults"
+else
+  print_result 1 "the GitLab CI job does not give the checkout its defaults (expected: ${checkout_defaults:-$MISSING}, got: $unpinned)"
+fi
+
+pinned=$(checkout_variables 'PIPELINES_REF=4.23.0' 'PIPELINES_REPO=https://example.com/pipelines.git')
+if [[ "$pinned" == $'PIPELINES_REF=4.23.0\nPIPELINES_REPO=https://example.com/pipelines.git' ]] \
+  && ! grep -qE '^    PIPELINES_[A-Z]+:' "$gitlab_job"; then
+  print_result 0 "the GitLab CI job leaves the scripts a project pins alone"
+else
+  print_result 1 "the GitLab CI job overrides the scripts a project pins (got: $pinned)"
+fi
+
+if grep -qE '^"[$]SCRIPTS_DIR/global/scripts/tools/sonarqube/retry\.sh" sonar-scanner$' "$SONAR_SCRIPT" \
+  && ! grep -q 'SONARQUBE_TRANSIENT_FAILURE' "$SONAR_SCRIPT"; then
+  print_result 0 "run.sh runs sonar-scanner through retry.sh and holds no second copy of the retry"
+else
+  print_result 1 "run.sh does not leave the retry to retry.sh"
 fi
 
 # =============================================================================

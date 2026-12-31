@@ -267,6 +267,11 @@ holds "no key is sent to a workers.dev address" \
 holds "a rollback somebody asked for is never undone" \
   "grep -A 1 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF '&& !inputs.allow_rollback'"
 
+# A job that runs out of time is cancelled, not failed.
+# shellcheck disable=SC2016  # the expression is looked for as it is written
+holds "a check that ran out of time or was cancelled goes back too" \
+  "grep -A 6 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF 'if: \"(failure() || cancelled()) && '"
+
 echo "6. Hosts that misbehave, in a real browser"
 
 # Two hosts: ours, which misbehaves, and another, which must never see the key.
@@ -321,6 +326,9 @@ misbehave() {
   echo 'a font' > "$folder/public/fonts/a.woff2"
   echo '<!DOCTYPE html><html lang="en"><title>Fixture</title><body><h1>Fixture</h1><a href="/">home</a></body></html>' \
     | tee "$folder/public/index.html" > "$folder/public/404.html"
+  # `types` names two headers of the font, which the host does not send, and none of the page.
+  [ "$mode" != 'types' ] \
+    || printf '/:folder/a.woff2\n  Content-Type: font/woff2\n/fonts/*\n  X-Rule: kept\n' > "$folder/public/_headers"
   : > "$folder/another.log"
   node "$WORK/hosts.mjs" "$mode" "$folder" & hosts=$!
   for _ in $(seq 50); do [ -s "$folder/address" ] && break; sleep 0.1; done
@@ -343,6 +351,10 @@ if [ -n "$CHROME" ]; then
     "grep -qF '/fonts/no-such-file.woff2: does not exist, and a browser keeps that answer (public, max-age=31536000, immutable)' '$REPORT'"
   holds "and one it does not keep is none" "! grep -q '/no-such-file.html' '$REPORT'"
   holds "a page that names no character set is a fault" "grep -q '/: names nothing as its character set' '$REPORT'"
+  misbehave types
+  holds "a header a rule names and the host does not send is a fault" \
+    "grep -qF '/fonts/a.woff2: answers content-type: (nothing), and _headers asks for font/woff2' '$REPORT' && grep -qF '/fonts/a.woff2: answers x-rule: (nothing)' '$REPORT'"
+  holds "on a file no rule names it for, it is not compared" "! grep -q '\"/: answers content-type' '$REPORT'"
   misbehave script
   holds "a script the network adds to the 404 page, and its policy refuses, is a notice" \
     "grep -q '^::notice::404.html: the network added a script' <<< \"\$OUT\" && ! grep -E '\"404.html[ :]' '$REPORT' | grep -qE 'script|policy|console'"

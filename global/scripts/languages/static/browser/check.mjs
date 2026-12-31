@@ -116,8 +116,9 @@ const serveFolder = async () => {
   const port = await freePort();
   const inspector = await freePort();
   const folder = mkdtempSync(join(tmpdir(), 'static-site-'));
-  // What the browser and Lighthouse write goes with the folder too.
-  process.env.TMPDIR = folder;
+  // What the browser and Lighthouse write goes with the folder too. SonarCloud takes any use of TMPDIR
+  // for a folder everybody can write to; `mkdtemp` made this one, and only this user can open it.
+  process.env.TMPDIR = folder; // NOSONAR
   // The settings the deployment uses (`deploy/cloudflare/worker/run.sh`), so both answer the same way.
   const settings = JSON.parse(readFileSync(new URL('worker.json', import.meta.url), 'utf8'));
   const config = join(folder, 'wrangler.json');

@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the input `require_token` to `reusable-claude-review.yaml` and `reusable-claude-mention.yaml`, off by default: with it, the job fails when `CLAUDE_CODE_OAUTH_TOKEN` is empty or not passed, where it otherwise passes with a warning that nobody reads under a green check; a usage limit still passes, and a token that Claude refuses still fails'
+time: '2026-12-31T21:55:53.490490376Z'

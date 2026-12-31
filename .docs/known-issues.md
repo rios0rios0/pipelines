@@ -458,7 +458,7 @@ privately and fix them.
   workflow, against the execution file a run of this repository wrote on 2026-12-12 when the weekly
   limit was reached, and against variations of it, one per kind of error the Agent SDK declares.
 - **Status:** Fixed: a usage or rate limit, a lack of credit or an empty token passes with a
-  warning.
+  warning. A caller that sets `require_token` gets a failed job for the empty token.
 
 ## KI-11 — `terra install` stops when HashiCorp's version service is down
 

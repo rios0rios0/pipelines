@@ -268,9 +268,13 @@ while IFS=$'\t' read -r _ file job action; do
   # `environment:` is what keeps two environments' credentials apart. The release guard is held to
   # the opposite: it is the gate that decides whether the deployment job runs at all, so it holds no
   # credential, and entering `production` there would ask for its approvals and record a deployment
-  # of the very tag it refuses (`50-deployment/release-guard`).
+  # of the very tag it refuses (`50-deployment/release-guard`). A deployment that asks the guard once
+  # more, when its turn comes, is still a deployment: its provider action holds it to `environment:`.
   case "$action" in
     *50-deployment/release-guard*)
+      ! awk -F'\t' -v f="$file" -v j="$job" '$1 == "uses" && $2 == f && $3 == j \
+        && $4 ~ /50-deployment\// && $4 !~ /50-deployment\/(require-checks|release-guard)/ { found = 1 }
+        END { exit !found }' "$FACTS" || continue
       if fact_has 'job-has-environment' "$file" "$job"; then
         UNGATED="${UNGATED}${file} job '${job}': the release guard declares 'environment:', so a refused tag still enters it"$'\n'
       fi

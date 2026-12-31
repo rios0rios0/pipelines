@@ -394,6 +394,23 @@ for workflow in yarn dart static; do
   # Outside that job another run could take a version for the one before that is about to be taken back.
   holds "$workflow: publishes, checks and goes back in the one job that no other deployment runs beside" \
     "jq -e '[to_entries[] | select(.value.steps[]? | (.run // \"\") | test(\"worker/run.sh|VERIFY_COMMAND\")) | .key] | unique == [\"deployment-cloudflare\"]' <<< \"\$JOBS\" > /dev/null"
+  # The gate's answer is old after a wait, and "Re-run failed jobs" does not ask the gate again.
+  # shellcheck disable=SC2016  # the expression is looked for as it is written
+  holds "$workflow: asks the release guard once more before it publishes, as the gate does, and fails on a no" \
+    "jq -e '
+      [.[\"deployment-release-guard\"].steps[] | select((.uses // \"\") | contains(\"/release-guard@\"))][0] as \$gate
+      | .[\"deployment-cloudflare\"].steps as \$steps
+      | def at(f): [\$steps | to_entries[] | select(.value | f) | .key][0];
+        at((.uses // \"\") | contains(\"/release-guard@\")) as \$asks
+      | \$steps[\$asks] as \$ask | \$steps[\$asks + 1] as \$refuse
+      | \$asks < at((.run // \"\") | contains(\"run.sh check\")) and \$ask.uses == \$gate.uses and \$ask.with == \$gate.with
+        and \$ask.if == \"github.ref_type == \u0027tag\u0027\"
+        and \$refuse.if == \"github.ref_type == \u0027tag\u0027 && steps.\" + \$ask.id + \".outputs.deploy != \u0027true\u0027\"
+        and (\$refuse.run | contains(\"A newer release exists\") and endswith(\"&& exit 1\"))
+    ' <<< \"\$JOBS\" > /dev/null"
+  # A hanging step would hold the group of the Worker for hours.
+  holds "$workflow: publishing and the project's check end by themselves" \
+    "jq -e '[.[\"deployment-cloudflare\"].steps[] | select(.id == \"publish\" or ((.run // \"\") | contains(\"VERIFY_COMMAND\"))) | .[\"timeout-minutes\"]] == [60, 30]' <<< \"\$JOBS\" > /dev/null"
 done
 STATIC_JOBS="$JOBS"
 holds "static: checks the published site after publishing and before it goes back" \

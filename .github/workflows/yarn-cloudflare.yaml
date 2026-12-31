@@ -275,7 +275,9 @@ on:
         default: false
         description: |
           Deploy a tag OLDER than the newest release tag in this repository: a rollback, on
-          purpose. Off by default, and honoured on a `workflow_dispatch` run only.
+          purpose. Off by default, and honoured on a `workflow_dispatch` run only. Pass it only from
+          a run started by hand, never as a fixed `true`: that would switch off the question to the
+          site's firewall and `rollback_on_failure` on every run.
 
           `deployment > release-guard` compares the tag a run deploys with the highest SemVer tag
           in the repository and skips the deployment of an older one, because a tag run starts
@@ -451,6 +453,18 @@ jobs:
           required_checks: "${{ inputs.deployment_required_checks }}"
           needs: "${{ toJSON(needs) }}"
           allow_rollback: "${{ inputs.allow_rollback }}"
+
+      # Asked again now that it is this run's turn: the gate's answer is old after waiting for another
+      # deployment, and "Re-run failed jobs" does not ask the gate again.
+      - id: 'still-newest'
+        if: "github.ref_type == 'tag'"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
+        with:
+          allow_rollback: "${{ inputs.allow_rollback }}"
+          require_default_branch: "${{ inputs.require_default_branch }}"
+      - name: 'Refuse a tag that a newer release replaced'
+        if: "github.ref_type == 'tag' && steps.still-newest.outputs.deploy != 'true'"
+        run: echo "::error::$GITHUB_REF_NAME was not published. A newer release exists, or the commit is not in the default branch; the step before says which." && exit 1
 
       # The `build_env*` values all write to `$GITHUB_ENV`, which lives outside the workspace
       # -- so they survive the deploy action's own checkout, and `build_command` sees them.
@@ -635,6 +649,7 @@ jobs:
         shell: 'bash'
 
       - id: 'publish'
+        timeout-minutes: 60
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
         with:
           cloudflare_api_token: "${{ secrets.cloudflare_api_token }}"
@@ -700,6 +715,7 @@ jobs:
 
       - name: "Run the project's own check"
         if: "steps.worker.outputs.environment != '' && inputs.verify_command != ''"
+        timeout-minutes: 30
         run: eval "$VERIFY_COMMAND"
         shell: 'bash'
         env:

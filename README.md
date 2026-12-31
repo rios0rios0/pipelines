@@ -723,11 +723,13 @@ others. When the site's firewall refuses the machine although it shows the key i
 check saw no page, so the release stays. The same question is asked before publishing, and then nothing
 is published, except on a run with `allow_rollback`. A page that answers 403 by itself is a broken page
 and not the firewall: it is told apart by its `Content-Security-Policy` or `X-Content-Type-Options`
-header, so let every answer of the site carry one of them. It does nothing on a run with `allow_rollback`, where the version before is the one somebody
-just left. It also goes back when the check could not run at all, for example because an image or a
+header, so let every answer of the site carry one of them. `rollback_on_failure` does
+nothing on a run with `allow_rollback`, where the version before is the one somebody just left.
+It also goes back when the check could not run at all, for example because an image or a
 package did not download. It cannot when GitHub ends the job without its last steps: the runner is
 lost, somebody forces the cancellation, or the job is cancelled before it starts. Then go back by
-hand. Afterwards "Re-run failed jobs" publishes again.
+hand. Afterwards "Re-run failed jobs" publishes again, unless a newer release exists by then: the job asks
+the release guard once more, before it publishes, and fails.
 
 A site whose folder is made by a command names it in `prepare_command`, which runs before every
 check and before publishing. It reads `SITE_COMMIT` and `SITE_VERSION`: the tag, or `0.0.0-<commit>`
@@ -780,7 +782,8 @@ Workers, `deployment > cloudflare` does this:
    meanwhile. The run stays red.
 
 One Worker gets one deployment at a time; of those that wait, GitHub keeps the newest and cancels the
-others.
+others. When its turn comes, or when somebody uses "Re-run failed jobs", a tag that a newer release
+replaced is refused.
 
 **A release from before the move.** The tag of a release made while the site was on Pages holds the
 workflow of that day, so `allow_rollback` on it publishes to Pages, which the address no longer shows,

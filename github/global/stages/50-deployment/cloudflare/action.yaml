@@ -42,7 +42,7 @@ inputs:
     required: false
     default: 'main'
   environment:
-    description: 'Deployment environment. For `workers`, any value other than `production` is passed as `--env`, selecting the matching `[env.<name>]` section of wrangler.toml.'
+    description: 'Deployment environment. For `workers`, any value other than `production` is passed as `--env`, selecting the matching `[env.<name>]` section of wrangler.toml, unless the variable `CLOUDFLARE_STAGING_WORKER` names a Worker of its own for staging.'
     type: 'string'
     required: false
     default: 'production'

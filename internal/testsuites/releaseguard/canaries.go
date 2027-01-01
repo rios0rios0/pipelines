@@ -64,8 +64,12 @@ func canaries() []canary {
 	gateWith := func(line string) string {
 		return strings.Replace(guarded, gateStep, gateStep+"        "+line+"\n", 1)
 	}
+	asked := strings.Replace(guarded, gateStep, gateStep+"      - id: 'again'\n"+guardStep, 1)
 	return []canary{
 		{"wired", guarded, 0},
+		{"wired, the deployment asks the guard again", asked, 0},
+		{"a deployment that asks the guard itself, behind no guard job",
+			strings.Replace(asked, deploymentStage+guardAction+"@main", "actions/checkout@v7", 1), 1},
 		{"wired, the gate in parentheses and spread over blanks",
 			guardedWorkflow("${{ (!cancelled()) &&   (" + gate + ") }}"), 0},
 		{"no guard job", strings.Replace(guarded, deploymentStage+guardAction+"@main", "actions/checkout@v7", 1), 1},

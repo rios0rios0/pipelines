@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added a second question to the release guard in `static-`, `yarn-` and `dart-cloudflare.yaml`, right before publishing a tag: a run that waited, or one repeated with "Re-run failed jobs", fails when a newer release exists; publishing now ends after 60 minutes'
+time: '2026-12-31T23:47:45.555606625Z'

@@ -653,8 +653,8 @@ jobs:
 | Event | What runs |
 |-------|-----------|
 | a pull request | HTML (html-validate), CSS (stylelint), workflow files (actionlint), shell scripts, the change note; Semgrep and Gitleaks; `tests > test:all` in a real browser |
-| a merge to `main` | the same, then `staging`, then `smoke > deployed site` at `staging_url`; the merge of a version bump also tags the release |
-| a version tag | `production`, then `smoke > deployed site` at `production_url` |
+| a merge to `main` | the same, then `deployment > cloudflare` publishes to staging and checks `staging_url`; the merge of a version bump also tags the release |
+| a version tag | `deployment > cloudflare` publishes to production and checks `production_url` |
 
 `tests > test:all` serves the folder with Cloudflare's own local server, so `_headers` and
 `404.html` apply. It opens every page at 360, 768, 1280 and 1920 px in the light and the dark theme
@@ -664,7 +664,7 @@ then on a local file or a part of a page that is named and does not exist; then 
 phones below 95 for performance or 100 for the rest. The best of three measurements counts. Every
 picture it took is in the `static-site` artifact.
 
-`smoke > deployed site` waits until the address serves the commit it published, which `version_file`
+After publishing, the same job waits until the address serves the commit it published, which `version_file`
 proves, then repeats those checks there, without Lighthouse. It also compares each page with its
 file (title, text, links, pictures, scripts), and each header a rule of `_headers` names for that
 file, since the network in front of a site can change both. A page that answers 403 fails: an error
@@ -715,13 +715,21 @@ The secrets are repository secrets: those of an environment never reach a workfl
 owner's repository.
 
 **Going back.** `rollback_on_failure: true` makes the version that was live before live again when
-the check after a release fails, runs out of its 30 minutes or is cancelled; the run stays red. It
-does nothing on a run with `allow_rollback`, where the version before is the one somebody just left.
-It also goes back when the check could not run at all, for example because an image or a package did
-not download. It cannot when GitHub ends the job without its last steps: the runner is lost,
-somebody forces the cancellation, or the job is cancelled before it starts. Then go back by hand.
-Afterwards use "Re-run all jobs": "Re-run failed jobs" repeats only the check, which then fails
-every time, because the old version is live.
+the check after a release fails, runs out of its 30 minutes or is cancelled, and when the
+publication itself fails or is cancelled halfway; the run stays red. It goes back only from the
+version this run published: when another run published meanwhile, that version stays. Two deployments
+of one Worker never run at the same time; of those that wait, GitHub keeps the newest and cancels the
+others. When the site's firewall refuses the machine although it shows the key in `smoke_headers`, the
+check saw no page, so the release stays. The same question is asked before publishing, and then nothing
+is published, except on a run with `allow_rollback`. A page that answers 403 by itself is a broken page
+and not the firewall: it is told apart by its `Content-Security-Policy` or `X-Content-Type-Options`
+header, so let every answer of the site carry one of them. `rollback_on_failure` does
+nothing on a run with `allow_rollback`, where the version before is the one somebody just left.
+It also goes back when the check could not run at all, for example because an image or a
+package did not download. It cannot when GitHub ends the job without its last steps: the runner is
+lost, somebody forces the cancellation, or the job is cancelled before it starts. Then go back by
+hand. Afterwards "Re-run failed jobs" publishes again, unless a newer release exists by then: the job asks
+the release guard once more, before it publishes, and fails.
 
 A site whose folder is made by a command names it in `prepare_command`, which runs before every
 check and before publishing. It reads `SITE_COMMIT` and `SITE_VERSION`: the tag, or `0.0.0-<commit>`
@@ -730,6 +738,63 @@ browser and no root. It is GitHub Actions only.
 
 Locally, `static.mk` gives `make lint` and `make test`; `STATIC_BROWSER=/path/to/chrome make test`
 uses that browser instead of Docker.
+
+#### An Application With Code of Its Own on Two Workers (`yarn-cloudflare.yaml`, `dart-cloudflare.yaml`)
+
+Cloudflare can limit an API token to single Workers, but not to single Pages projects: a token that
+publishes one project can change every other one of the account. These two workflows therefore also
+publish to two Workers, one for staging and one for production, with the guards of
+`static-cloudflare.yaml`:
+
+```yaml
+jobs:
+  default:
+    uses: 'rios0rios0/pipelines/.github/workflows/yarn-cloudflare.yaml@main'
+    with:
+      target: 'workers'
+      staging_worker: 'example-staging'
+      production_worker: 'example'
+      staging_url: 'https://staging.example.com'
+      production_url: 'https://example.com'
+      build_env_vars: |
+        VITE_API_URL=VITE_API_URL
+      worker_vars: 'VITE_API_URL'
+      verify_command: 'node functions/check_site.mjs'
+      rollback_on_failure: true
+    secrets:
+      cloudflare_api_token: '${{ secrets.CLOUDFLARE_API_TOKEN }}'
+      cloudflare_account_id: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}'
+```
+
+A caller that names no Worker keeps publishing to Pages, and nothing changes for it. With the two
+Workers, `deployment > cloudflare` does this:
+
+1. It checks the settings before it builds. It refuses an empty setting, a Worker that does not
+   exist, and a token that reaches more than the two Workers.
+2. It builds, and adds `version_file` to the output, with the version and the commit.
+3. It completes the project's own `wrangler.toml`: the name of the Worker, its `workers.dev` address
+   (off, unless that is the address you gave) and the variables `worker_vars` names. They come from
+   the build, so the code and the bundle get the same value. The project's file must not set any of
+   these, nor a route: connect the domain to the Worker once, by hand. Everything else in the file is
+   the same for both Workers, bindings included: with a database or a KV namespace in it, staging reads
+   and writes the same data as production.
+4. It publishes, and waits until the address answers the new version five times in a row.
+5. It runs `verify_command`. When a production release fails or is cancelled after it began to publish,
+   `rollback_on_failure` makes the version before it live again, unless another run published
+   meanwhile. The run stays red.
+
+One Worker gets one deployment at a time; of those that wait, GitHub keeps the newest and cancels the
+others. When its turn comes, or when somebody uses "Re-run failed jobs", a tag that a newer release
+replaced is refused.
+
+**A release from before the move.** The tag of a release made while the site was on Pages holds the
+workflow of that day, so `allow_rollback` on it publishes to Pages, which the address no longer shows,
+and the run can be green. Go back to such a release with a build made by hand, or in the dashboard
+under the Worker's "Deployments".
+
+Create the two Workers first, then the token: Manage account > Account API tokens > Create > Start
+from scratch > scope "Specified Workers" > these two > Editor. Such a token cannot create a Worker or
+touch a domain. `npm-cloudflare.yaml` does not take these inputs. It is GitHub Actions only.
 
 #### Splitting `test:all` Across Runners (`test_shards`)
 

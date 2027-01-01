@@ -68,10 +68,11 @@ func workflowFindings(name string, document *yamldoc.Node) ([]string, int) {
 	var deployers []yamldoc.Pair
 	for _, job := range document.Get("jobs").Pairs() {
 		switch {
-		case stepUsing(job.Value, guardAction) != nil:
-			guards = append(guards, job.Key.Str())
+		// First, because a deployment may ask the guard again when its turn comes. It is no gate by that.
 		case deploys(job.Value):
 			deployers = append(deployers, job)
+		case stepUsing(job.Value, guardAction) != nil:
+			guards = append(guards, job.Key.Str())
 		}
 	}
 	if len(deployers) == 0 {

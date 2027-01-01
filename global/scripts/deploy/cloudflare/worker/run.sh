@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 
-# Guard a site of plain files that Cloudflare Workers publishes, around its deployment. The site has
+# Guard a site that Cloudflare Workers publishes, around its deployment. The site has
 # two Workers, one for staging and one for production, which exist already: the API token is meant to
 # be limited to those two, and such a token can create none.
 #
@@ -8,15 +8,26 @@
 #                      version, a Worker that is missing or closed to this token, and a token that
 #                      reaches more than its Workers. Writes
 #                      `version_id`, the version now live, to GITHUB_OUTPUT.
-#   run.sh configure   write `wrangler.json` in the current folder, for `wrangler deploy` (production)
-#                      or `wrangler deploy --env staging`. It names no route and no domain, so a
-#                      deployment leaves them as they are.
-#   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again.
+#   run.sh configure   write `wrangler.json` in the current folder, for `wrangler deploy`. It names
+#                      no route and no domain, so a deployment leaves them as they are. For a site of
+#                      plain files.
+#   run.sh complete    the same for a project with code of its own: write into the project's own
+#                      `wrangler.toml` what differs between staging and production, which is the name of
+#                      the Worker, its second addresses and the variables CLOUDFLARE_WORKER_VARS names.
+#   run.sh wait        after publishing: return when SITE_URL answers the version file of SITE_COMMIT,
+#                      five times in a row, because Cloudflare mixes old and new answers for a while.
+#   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again, when the live
+#                      one is the one this run published. It leaves the Worker alone when this run
+#                      published nothing, when somebody published another version meanwhile, or when the
+#                      site's firewall refuses this machine, whose check then says nothing about the page.
 #
 # Variables: SITE_ENVIRONMENT (`staging` or `production`), CLOUDFLARE_STAGING_WORKER,
-# CLOUDFLARE_PRODUCTION_WORKER; for `check` and `configure` SITE_URL, the address of that environment;
-# for `check` and `rollback` CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; for `check` SITE_VERSION
-# and, optionally, SITE_HEADERS (`Name: value` lines); for `configure` STATIC_SITE_DIRECTORY.
+# CLOUDFLARE_PRODUCTION_WORKER; SITE_URL, the address of that environment; for `check` and `rollback`
+# CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SITE_VERSION (the message of the deployment) and,
+# optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `check` SITE_ROLLBACK, `true` on a
+# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
+# separated by spaces or lines; for `wait` SITE_COMMIT, STATIC_VERSION_FILE and, optionally,
+# SITE_HEADERS and SITE_USER_AGENT.
 
 set -eu
 CLOUDFLARE_API_URL="${CLOUDFLARE_API_URL:-https://api.cloudflare.com/client/v4}"
@@ -64,6 +75,11 @@ api() {
   } | curl --config -
 }
 
+# live_version <answer of `api GET`>: the version most visitors get, empty when there is none.
+live_version() {
+  printf '%s' "$1" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
+}
+
 # refusal <answer>: what Cloudflare says about a request it refused.
 refusal() {
   printf '%s' "$1" | jq -r '[.errors[]?.message] | join("; ")'
@@ -90,6 +106,32 @@ is_workers_dev() {
   esac
 }
 
+# site_request <path>: one request to the site as its firewall knows our checks, as curl reads it. No
+# redirect is followed, and a `workers.dev` address has no firewall, so no key goes there.
+site_request() {
+  printf 'url = "%s/%s"\n' "${SITE_URL%/}" "$1"
+  printf 'proto = "=https"\nsilent\nmax-time = 20\n'
+  if [ -n "${SITE_USER_AGENT:-}" ]; then
+    printf 'user-agent = "%s"\n' "$SITE_USER_AGENT"
+  fi
+  if ! is_workers_dev; then
+    printf '%s\n' "${SITE_HEADERS:-}" | sed -n 's/^[[:space:]]*\([^:[:space:]][^:]*:.*\)$/header = "\1"/p'
+  fi
+}
+
+# refused_by_firewall: whether what stands in front of the site refuses this machine although it shows
+# its key. Without a key nobody promised that the site answers, so the question means nothing.
+# A page can answer 403 by itself, and then it is broken and must be repaired. Its answer carries the
+# site's own security headers. Cloudflare's block page has neither of the two below, and a challenge,
+# which can have them, names itself in `cf-mitigated`.
+refused_by_firewall() {
+  [ -n "${SITE_URL:-}" ] && [ -n "${SITE_HEADERS:-}" ] && ! is_workers_dev || return 1
+  site_answer="$({ site_request ''; printf 'dump-header = "-"\noutput = "/dev/null"\nwrite-out = "status %%{http_code}"\n'; } | curl --config - || true)"
+  printf '%s\n' "$site_answer" | grep -qx 'status 403' || return 1
+  printf '%s\n' "$site_answer" | grep -qi '^cf-mitigated:' && return 0
+  ! printf '%s\n' "$site_answer" | grep -qiE '^(content-security-policy|x-content-type-options):'
+}
+
 check() {
   require CLOUDFLARE_API_TOKEN 'cloudflare_api_token'
   require CLOUDFLARE_ACCOUNT_ID 'cloudflare_account_id'
@@ -109,6 +151,13 @@ check() {
     [ "${host%%.*}" = "$worker" ] || fail "$host is not the address of the Worker '$worker'"
   fi
 
+  # Asked before anything is published: the check afterwards could not see the page, and a good release
+  # would be taken for a broken one. A rollback on purpose passes: it is the way out of a bad release, and
+  # nothing takes it back.
+  if [ "${SITE_ROLLBACK:-}" != 'true' ] && refused_by_firewall; then
+    fail "$SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so nothing was published: the key is wrong, or the firewall no longer knows it. A run with allow_rollback still publishes an older release."
+  fi
+
   answer="$(api GET)" || fail 'Cloudflare did not answer'
   [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
     || fail "the Worker '$worker' does not exist or this token may not use it: $(refusal "$answer")"
@@ -118,8 +167,7 @@ check() {
 
   echo "The Worker '$worker' exists, and this token reaches only the Workers it was made for."
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'version_id=%s\n' \
-      "$(printf '%s' "$answer" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty')" >> "$GITHUB_OUTPUT"
+    printf 'version_id=%s\n' "$(live_version "$answer")" >> "$GITHUB_OUTPUT"
   fi
 }
 
@@ -134,15 +182,103 @@ configure() {
     workers_dev='true'
   fi
   # The settings the browser checks serve the folder with, so that both answer the same way.
-  jq --arg directory "./$STATIC_SITE_DIRECTORY" --arg worker "$worker" --arg environment "$SITE_ENVIRONMENT" \
-    --argjson workers_dev "$workers_dev" \
-    '.assets.directory = $directory
-     | {name: $worker, workers_dev: $workers_dev, preview_urls: false} as $own
-     | . + $own + if $environment == "production" then {} else {env: {($environment): $own}} end' \
+  jq --arg directory "./$STATIC_SITE_DIRECTORY" --arg worker "$worker" --argjson workers_dev "$workers_dev" \
+    '.assets.directory = $directory | . + {name: $worker, workers_dev: $workers_dev, preview_urls: false}' \
     "$(dirname "$(realpath "$0")")/../../../languages/static/browser/worker.json" > wrangler.json
 }
 
+# complete_config: the values are written as JSON strings, which TOML reads the same way. Top-level keys go
+# first and tables last, because TOML gives a key to the table above it.
+complete_config() {
+  for own in wrangler.json wrangler.jsonc; do
+    [ ! -e "$own" ] || fail "the project has a $own, and this pipeline completes a wrangler.toml"
+  done
+  [ -f wrangler.toml ] || fail 'the project has no wrangler.toml, which must name its code (main) and its files ([assets])'
+  taken="$(awk '
+    /^[ \t]*\[/ { table = 1 }
+    /^[ \t]*\[+[ \t]*(vars|env|routes)[ \t]*[.\]]/ { print; next }
+    !table && /^[ \t]*(name|route|routes|workers_dev|preview_urls|vars|env)[ \t]*[.=]/ { print }
+  ' wrangler.toml | paste -sd ' ' -)"
+  [ -z "$taken" ] || fail "wrangler.toml sets what this pipeline writes itself, or a route: $taken"
+  require SITE_URL "${SITE_ENVIRONMENT:-}_url"
+  workers_dev='false'
+  if is_workers_dev; then
+    workers_dev='true'
+  fi
+
+  vars=''
+  for variable in ${CLOUDFLARE_WORKER_VARS:-}; do
+    printf '%s\n' "$variable" | grep -qE '^[A-Za-z_][A-Za-z0-9_]*$' || fail "worker_vars holds '$variable', which is no name of a variable"
+    value="$(jq --null-input --arg name "$variable" 'env[$name] // ""')"
+    [ "$value" != '""' ] || fail "worker_vars names $variable, which is empty: the Worker would run without it"
+    vars="$vars$variable = $value
+"
+  done
+
+  # No `[env.staging]`: wrangler would leave the project's bindings and `define` out of staging.
+  {
+    printf 'name = "%s"\nworkers_dev = %s\npreview_urls = false\n\n' "$worker" "$workers_dev"
+    cat wrangler.toml
+    printf '\n[vars]\n%s' "$vars"
+  } > wrangler.toml.new
+  mv wrangler.toml.new wrangler.toml
+  echo "wrangler.toml publishes to '$worker', with the variables: ${CLOUDFLARE_WORKER_VARS:-none}"
+}
+
+# published_commit: the commit the version file of the address names, empty when it names none.
+published_commit() {
+  { site_request "$STATIC_VERSION_FILE"; printf 'fail\n'; } | curl --config - 2> /dev/null | jq -r '.commit // empty' 2> /dev/null || true
+}
+
+wait_for_version() {
+  require SITE_URL "${SITE_ENVIRONMENT:-}_url"
+  require SITE_COMMIT 'the commit'
+  require STATIC_VERSION_FILE 'version_file'
+  attempt=0
+  seen=0
+  while [ "$attempt" -lt "${SITE_WAIT_ATTEMPTS:-100}" ]; do
+    attempt=$((attempt + 1))
+    answered="$(published_commit)"
+    if [ "$answered" = "$SITE_COMMIT" ]; then
+      seen=$((seen + 1))
+      if [ "$seen" -ge 5 ]; then
+        echo "$SITE_URL answers the new version."
+        return 0
+      fi
+    else
+      seen=0
+    fi
+    sleep "${SITE_WAIT_SECONDS:-3}"
+  done
+  fail "$SITE_URL/$STATIC_VERSION_FILE does not name the commit $SITE_COMMIT; the last answer named '${answered:-nothing}'. Either the address does not belong to the Worker '$worker', or something in front of it refuses this check."
+}
+
 rollback() {
+  require SITE_VERSION 'the version'
+  # Asked first, because the site may take its time: between reading what is live and changing it, another
+  # run or a person could publish.
+  refused='false'
+  if refused_by_firewall; then
+    refused='true'
+  fi
+  answer="$(api GET)" || fail "Cloudflare did not answer; '$worker' may still serve the version of this run"
+  [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
+    || fail "could not read which version of '$worker' is live, so nothing was changed: $(refusal "$answer")"
+  if [ "$(live_version "$answer")" = "${CLOUDFLARE_VERSION_ID:-}" ]; then
+    echo "This run published nothing to '$worker', so there is nothing to take back."
+    return 0
+  fi
+  # `wrangler deploy --message` leaves the version there. Another one is a release of another run, or
+  # what somebody published by hand: that one is not for this run to judge.
+  published="$(printf '%s' "$answer" | jq -r '.result.deployments[0].annotations["workers/message"] // empty')"
+  if [ "$published" != "$SITE_VERSION" ]; then
+    echo "::warning::'$worker' serves '${published:-a version without a message}' and not '$SITE_VERSION' of this run, so it was left as it is."
+    return 0
+  fi
+  if [ "$refused" = 'true' ]; then
+    echo "::warning::'$worker' keeps '$SITE_VERSION': $SITE_URL refuses this machine with HTTP 403 although it sends smoke_headers, so the check saw the firewall and not the page. Look at the page yourself."
+    return 0
+  fi
   [ -n "${CLOUDFLARE_VERSION_ID:-}" ] || fail "there is no earlier version of '$worker' to go back to"
   body="$(jq --null-input --compact-output --arg id "$CLOUDFLARE_VERSION_ID" \
     '{strategy: "percentage", versions: [{version_id: $id, percentage: 100}],
@@ -150,12 +286,14 @@ rollback() {
   answer="$(api POST)" || fail 'Cloudflare did not answer; the new version is still live'
   [ "$(printf '%s' "$answer" | jq -r '.success')" = 'true' ] \
     || fail "Cloudflare refused to go back, so the new version is still live: $(refusal "$answer")"
-  echo "::warning::'$worker' is back on version $CLOUDFLARE_VERSION_ID, the one before this release. Use \"Re-run all jobs\" to publish again: \"Re-run failed jobs\" only repeats the check, against the old version."
+  echo "::warning::'$worker' is back on version $CLOUDFLARE_VERSION_ID, the one before this release. \"Re-run failed jobs\" publishes again."
 }
 
 case "${1:-}" in
   check) check ;;
   configure) configure ;;
+  complete) complete_config ;;
+  wait) wait_for_version ;;
   rollback) rollback ;;
-  *) fail "usage: run.sh check|configure|rollback" ;;
+  *) fail "usage: run.sh check|configure|complete|wait|rollback" ;;
 esac

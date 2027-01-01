@@ -54,23 +54,33 @@ static_install "$@" "$PLAYWRIGHT_SPEC" "$AXE_CORE_SPEC" "$WRANGLER_CLI_SPEC" || 
 site="$(realpath "$STATIC_SITE_DIRECTORY")"
 report="$(realpath "$REPORT_PATH")"
 
+# The check runs in the background and is waited for, because a shell answers a signal only after the
+# command in front of it has ended: a cancelled job would be killed first and clean nothing.
+work=''
+container=''
+check=''
+finish() {
+  [ -z "$check" ] || kill "$check" 2> /dev/null
+  [ -z "$container" ] || docker rm --force "$container" > /dev/null 2>&1
+  [ -z "$work" ] || rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM HUP
+
 if [ -n "${STATIC_BROWSER:-}" ]; then
   STATIC_SITE_DIRECTORY="$site" STATIC_REPORT="$report" STATIC_TOOLS="$STATIC_TOOLS" \
-    node "$here/check.mjs"
-  exit $?
+    node "$here/check.mjs" &
+  check=$!
+  wait "$check"
+  code=$?
+  check=''
+  exit "$code"
 fi
 
 # The files are copied in and the report is copied out, never mounted: a Docker daemon does not always
 # see the folders of the job (one that runs as another user, or with a `/tmp` of its own), and what is
 # copied out belongs to whoever runs this.
 work="$(mktemp -d)" || exit 1
-container=''
-finish() {
-  [ -z "$container" ] || docker rm --force "$container" > /dev/null 2>&1
-  rm -rf "$work"
-}
-trap finish EXIT
-trap 'exit 130' INT TERM
 mkdir -p "$work/work/report"
 cp -R "$here" "$work/work/check"
 cp -R "$site" "$work/work/site"
@@ -104,7 +114,10 @@ container="$(docker create --init --shm-size=1gb --user pwuser \
 docker cp --quiet "$work/work" "$container:/" || exit 1
 docker cp --quiet "$STATIC_TOOLS" "$container:/work/tools" || exit 1
 
-docker start --attach "$container"
+docker start --attach "$container" &
+check=$!
+wait "$check"
 code=$?
+check=''
 docker cp --quiet "$container:/work/report/." "$report" || exit 1
 exit "$code"

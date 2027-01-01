@@ -131,7 +131,7 @@ run_provider() {
       VERCEL_COMMERCIAL VERCEL_PLAN \
       CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_TARGET \
       CLOUDFLARE_PROJECT_NAME CLOUDFLARE_OUTPUT_DIRECTORY CLOUDFLARE_BRANCH \
-      CLOUDFLARE_PRODUCTION_BRANCH CLOUDFLARE_API_URL \
+      CLOUDFLARE_PRODUCTION_BRANCH CLOUDFLARE_API_URL CLOUDFLARE_STAGING_WORKER \
       NETLIFY_AUTH_TOKEN NETLIFY_SITE_ID NETLIFY_OUTPUT_DIRECTORY NETLIFY_DEPLOY_MESSAGE \
       RENDER_API_KEY RENDER_SERVICE_ID RENDER_SERVICE_NAME RENDER_DEPLOY_HOOK_URL \
       FLY_API_TOKEN FLY_APP_NAME FLY_ORG FLY_MACHINE_COUNT FLY_CONFIG FLY_STRATEGY \
@@ -278,6 +278,12 @@ run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINE
   CLOUDFLARE_ACCOUNT_ID=acc_1 DEPLOY_ENVIRONMENT=staging
 assert_equals "cloudflare: a named Workers environment is selected with --env" \
   "wrangler deploy --env staging" "$CMD"
+
+run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINEL" \
+  CLOUDFLARE_ACCOUNT_ID=acc_1 DEPLOY_ENVIRONMENT=staging CLOUDFLARE_STAGING_WORKER=my-mvp-staging
+assert_equals "cloudflare: a staging Worker of its own is published without --env" "wrangler deploy" "$CMD"
+assert_true "cloudflare: and the receipt still says staging" \
+  "grep -q '\"environment\": \"staging\"' '$REPORT_DIR/deployment.json'"
 
 run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINEL" \
   CLOUDFLARE_ACCOUNT_ID=acc_1 CLOUDFLARE_DEPLOY_MESSAGE=1.2.3

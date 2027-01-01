@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added a question to the firewall of a site published to Workers, asked before publishing and before going back: when it refuses the machine although the key was sent, nothing is published, except a rollback on purpose, and a release that is live stays; a page that answers 403 by itself is told apart by its own security headers'
+time: '2026-12-31T22:29:48.775121687Z'

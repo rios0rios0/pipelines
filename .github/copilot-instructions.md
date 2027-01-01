@@ -403,7 +403,9 @@ Two rules govern this family and must not be relaxed:
 
 On GitHub Actions each provider also gets a **composed workflow**, `<toolchain>-<provider>.yaml`,
 so a consumer calls one `uses:` and writes no deployment job at all — `go-render.yaml`,
-`dart-cloudflare.yaml`, `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `static-cloudflare.yaml`. See the next section for the
+`dart-cloudflare.yaml`, `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `static-cloudflare.yaml`. The last one, and `yarn-` and
+`dart-cloudflare.yaml` when a caller names two Workers, publish with an API token limited to those
+two (`deploy/cloudflare/worker/run.sh`). See the next section for the
 rules those files follow; `make test ONLY=workflow-composition` enforces them.
 
 ### Workflow Composition Standard

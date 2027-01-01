@@ -21,7 +21,21 @@ fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
 holds() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
 WORK="$(mktemp -d)" || exit 1
-trap 'rm -rf "$WORK"' EXIT
+# In a subshell, because the shared scripts set variables of their own.
+YQ="$(
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/pinned-versions.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/verify-download.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPTS_DIR/global/scripts/shared/resolve-yq.sh"
+  resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
+)"
+[ -n "$YQ" ] || { echo 'could not resolve mikefarah/yq; cannot run this suite' >&2; exit 1; }
+# The hosts below run in the background, and end with this script.
+# shellcheck disable=SC2046  # one argument for each of them
+trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$WORK"' EXIT
+trap 'exit 130' INT TERM HUP
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/site/public"
 
 echo "1. The guard of the Worker"
@@ -35,6 +49,7 @@ printf '%s\n' "$asked" >> "$WORK/curl.stdin"
 case "$asked" in
   *'/accounts/fixture-account/pages/projects"'*) printf '%s' "$PAGES_STATUS" ;;
   *'/accounts/fixture-account/workers/subdomain"'*) printf '%s' "$WORKERS_STATUS" ;;
+  *'"https://example.com/"'*) printf 'HTTP/2 %s\r\n%s\r\n\r\nstatus %s\n' "${SITE_STATUS:-200}" "${SITE_ANSWERS:-server: fixture}" "${SITE_STATUS:-200}" ;;
   *) printf '%s' "$CURL_ANSWER" ;;
 esac
 STUB
@@ -101,22 +116,133 @@ holds "publishes production from its folder, at no second address and with the 4
 holds "names no route and no domain" "! grep -qE 'route|domain|pattern' '$WORK/site/wrangler.json'"
 guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com'
 holds "publishes staging to its own Worker, at its own host alone" \
-  "jq -e '.name == \"example-staging\" and .env.staging.name == \"example-staging\" and .env.staging.workers_dev == false' '$WORK/site/wrangler.json' > /dev/null"
+  "jq -e '.name == \"example-staging\" and .workers_dev == false and (has(\"env\") | not)' '$WORK/site/wrangler.json' > /dev/null"
 guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://example-staging.account.workers.dev'
 holds "and at its workers.dev address when that is the one named" \
-  "jq -e '.env.staging.workers_dev and .workers_dev' '$WORK/site/wrangler.json' > /dev/null"
+  "jq -e '.workers_dev' '$WORK/site/wrangler.json' > /dev/null"
 rm -f "$WORK/site/wrangler.json"; : > "$WORK/site/wrangler.toml"
 guard configure
 refused "to replace the project's own configuration" 'has a wrangler.toml of its own'
 rm -f "$WORK/site/wrangler.toml"
 
-guard rollback CLOUDFLARE_VERSION_ID='version-before'
+# The Worker as the run of 1.2.3 left it, and as it is when the run of 1.2.4 came after.
+OURS='{"success":true,"result":{"deployments":[{"annotations":{"workers/message":"1.2.3"},"versions":[{"version_id":"version-ours","percentage":100}]}]}}'
+NEWER="${OURS//1.2.3/1.2.4}"
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS"
 holds "goes back to the version noted before" \
   "[ $CODE -eq 0 ] && grep -qF 'data = \"{\\\"strategy\\\":\\\"percentage\\\",\\\"versions\\\":[{\\\"version_id\\\":\\\"version-before\\\",\\\"percentage\\\":100}]' '$WORK/curl.stdin'"
-guard rollback CLOUDFLARE_VERSION_ID=''
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$NEWER"
+holds "leaves a newer release of another run alone, and says so" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF \"serves '1.2.4' and not '1.2.3'\" <<< \"\$OUT\""
+guard rollback CLOUDFLARE_VERSION_ID='version-before'
+holds "leaves a version without a message alone" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
+guard rollback CLOUDFLARE_VERSION_ID='version-ours' CURL_ANSWER="$OURS"
+holds "takes nothing back when the run published nothing" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'published nothing' <<< \"\$OUT\""
+KEY='X-Fixture: fixture-key-placeholder'
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403'
+holds "keeps a release its check could not see, because the firewall refused the machine" \
+  "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'saw the firewall and not the page' <<< \"\$OUT\""
+holds "reads which version is live after the site had its time to answer" \
+  "[ \"\$(grep -E '^url = ' '$WORK/curl.stdin' | sed 's/.*example.com.*/site/;s/.*deployments.*/live/' | tr '\n' ' ')\" = 'site live ' ]"
+guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' \
+  SITE_ANSWERS="$(printf 'cf-mitigated: challenge\r\ncontent-security-policy: fixture')"
+holds "takes a challenge for the firewall, whatever headers it has" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
+for own in 'Content-Security-Policy: fixture' 'x-content-type-options: nosniff'; do
+  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
+  holds "goes back from a page that answers 403 by itself (${own%%:*})" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
+  guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
+  holds "and publishes its repair" "[ $CODE -eq 0 ]"
+done
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ROLLBACK='true'
+holds "publishes a rollback on purpose without asking the firewall" "[ $CODE -eq 0 ] && ! grep -q 'example.com/' '$WORK/curl.stdin'"
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ROLLBACK='false'
+refused 'to publish past the firewall on any other run' 'nothing was published'
+for answered in 200 404 500 000; do
+  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS="$answered"
+  holds "goes back from a broken page that answers $answered" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
+done
+guard check SITE_HEADERS="$KEY" SITE_STATUS='403'
+refused 'to publish what the check afterwards could not see' 'nothing was published'
+holds "shows the site its key on stdin alone" \
+  "grep -qxF 'header = \"$KEY\"' '$WORK/curl.stdin' && ! grep -q 'fixture-key' '$WORK/curl.argv'"
+guard check SITE_HEADERS="$KEY" SITE_STATUS='404'
+holds "publishes to an address that shows nothing yet" "[ $CODE -eq 0 ]"
+guard check SITE_STATUS='403'
+holds "asks no firewall that was given no key" "[ $CODE -eq 0 ]"
+guard rollback CLOUDFLARE_VERSION_ID='' CURL_ANSWER="$OURS"
 refused 'to go back when there is nothing before' "no earlier version of 'example'"
 guard rollback CLOUDFLARE_VERSION_ID='x' CURL_ANSWER='{"success":false,"errors":[{"message":"nope"}]}'
-refused 'to call a refused rollback done' 'the new version is still live'
+refused 'to change what it could not read' 'nothing was changed: nope'
+
+# A project with code of its own keeps its `wrangler.toml`; `complete` adds what differs between the two.
+OWN_CONFIG=$'main = \'worker.js\'\n\n[assets]\ndirectory = \'public\'\nbinding = \'ASSETS\'\n\n[observability.logs]\nenabled = true'
+complete() { printf '%s\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"; guard complete "$@"; }
+# toml <jq expression>: a value of the completed file, read by a real TOML parser.
+toml() { "$YQ" -p toml -o json '.' "$WORK/site/wrangler.toml" | jq -c "$1"; }
+
+complete CLOUDFLARE_WORKER_VARS='API_URL NOTE' API_URL='https://api.example.com' NOTE='a "quoted" \ value'
+holds "completes the project's own configuration for production, at no second address" \
+  "[ $CODE -eq 0 ] && [ '$(toml '[.name, .workers_dev, .preview_urls, has("env")]')' = '[\"example\",false,false,false]' ]"
+holds "keeps what the project wrote" \
+  "[ '$(toml '[.main, .assets.binding, .observability.logs.enabled]')' = '[\"worker.js\",\"ASSETS\",true]' ]"
+if [ "$(toml '.vars.API_URL + "|" + .vars.NOTE' | jq -r .)" = 'https://api.example.com|a "quoted" \ value' ]; then
+  pass "gives the code the variables it reads, whatever they hold"
+else
+  fail "gives the code the variables it reads, whatever they hold"
+fi
+holds "prints no value" "! grep -q 'api.example.com' <<< \"\$OUT\""
+complete SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com' CLOUDFLARE_WORKER_VARS='API_URL' API_URL='https://api.example.com'
+holds "completes it for staging" \
+  "[ '$(toml '[.name, .vars.API_URL, has("env")]')' = '[\"example-staging\",\"https://api.example.com\",false]' ]"
+# What a Worker gets is the part of the file that the command selects: with `--env`, wrangler leaves out
+# the bindings and `define` of the top level, and only warns.
+published() {
+  printf '%s\n\n[define]\nFLAG = "1"\n\n[[kv_namespaces]]\nbinding = "CACHE"\nid = "fixture"\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
+  guard complete SITE_ENVIRONMENT="$1" SITE_URL="https://$1.example.com"
+  (cd "$WORK/site" && env SCRIPTS_DIR="$SCRIPTS_DIR" DEPLOY_DRY_RUN='true' DEPLOY_ENVIRONMENT="$1" CLOUDFLARE_TARGET='workers' \
+    CLOUDFLARE_STAGING_WORKER='example-staging' CLOUDFLARE_PRODUCTION_WORKER='example' \
+    CLOUDFLARE_API_TOKEN='fixture-token-placeholder' CLOUDFLARE_ACCOUNT_ID='fixture' \
+    sh "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh") > /dev/null 2>&1
+  selected="$(sed -n 's/.* --env \([^ ]*\).*/\1/p' "$WORK/site/build/reports/deploy-cloudflare/command.txt")"
+  toml "$([ -z "$selected" ] || echo ".env[\"$selected\"] | ")[.name, .kv_namespaces[0].binding, .define.FLAG]"
+}
+holds "gives both Workers the bindings and constants of the project" \
+  "[ '$(published staging) $(published production)' = '[\"example-staging\",\"CACHE\",\"1\"] [\"example\",\"CACHE\",\"1\"]' ]"
+rm -rf "$WORK/site/build"
+complete CLOUDFLARE_WORKER_VARS='API_URL' API_URL=''
+refused 'a variable that is empty, naming it' 'worker_vars names API_URL, which is empty'
+complete CLOUDFLARE_WORKER_VARS='API-URL'
+refused 'a name that is no variable' "holds 'API-URL'"
+for taken in "route = 'example.com/*'" "name = 'other'" "vars = { A = 'b' }"; do
+  printf '%s\n%s\n' "$taken" "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
+  guard complete
+  refused "a configuration that sets this itself: $taken" 'sets what this pipeline writes itself'
+done
+for taken in '[vars]' '[env.staging]' '[[routes]]'; do
+  printf '%s\n%s\n' "$OWN_CONFIG" "$taken" > "$WORK/site/wrangler.toml"
+  guard complete
+  refused "a configuration with the table $taken" 'sets what this pipeline writes itself'
+done
+rm -f "$WORK/site/wrangler.toml"
+guard complete
+refused 'a project without a configuration' 'has no wrangler.toml'
+
+wait_for() {
+  guard wait SITE_COMMIT='new' STATIC_VERSION_FILE='assets/version.json' SITE_WAIT_SECONDS='0' SITE_WAIT_ATTEMPTS='9' \
+    SITE_HEADERS=$'X-Fixture: fixture-key-placeholder\n' "$@"
+}
+wait_for CURL_ANSWER='{"commit":"new"}'
+holds "waits until the address answers the new version five times in a row" \
+  "[ $CODE -eq 0 ] && [ \"\$(grep -c 'url = \"https://example.com/assets/version.json\"' '$WORK/curl.stdin')\" -eq 5 ]"
+holds "sends the site its header, off the command line, and follows no redirect" \
+  "grep -qxF 'header = \"X-Fixture: fixture-key-placeholder\"' '$WORK/curl.stdin' && ! grep -q 'fixture-key' '$WORK/curl.argv' && ! grep -q 'location' '$WORK/curl.stdin'"
+wait_for CURL_ANSWER='{"commit":"old"}'
+refused 'an address that keeps the old version' "the last answer named 'old'"
+wait_for CURL_ANSWER='<!doctype html>'
+refused 'an address that answers a page for the file' "the last answer named 'nothing'"
+wait_for CURL_ANSWER='{"commit":"new"}' SITE_URL='https://example.account.workers.dev'
+holds "sends a workers.dev address no key" "[ $CODE -eq 0 ] && ! grep -q 'fixture-key' '$WORK/curl.stdin'"
 
 echo "2. The folder is completed before it is used"
 
@@ -264,13 +390,49 @@ holds "a deployment requires only checks that exist (unknown:$unknown)" "[ -z '$
 holds "no key is sent to a workers.dev address" \
   "grep -E '^ +headers: ' '$WORKFLOWS/static-cloudflare.yaml' | grep -qF \"inputs.staging_url, '.workers.dev') && secrets.smoke_headers\""
 # shellcheck disable=SC2016  # the expression is looked for as it is written
-holds "a rollback somebody asked for is never undone" \
-  "grep -A 1 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF '&& !inputs.allow_rollback'"
-
-# A job that runs out of time is cancelled, not failed.
+for workflow in yarn dart static; do
+  holds "$workflow: every way back can ask the firewall" \
+    "[ \"\$(grep -A14 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml' | grep -c 'SITE_HEADERS:')\" -eq \"\$(grep -c 'worker/run.sh rollback' '$WORKFLOWS/$workflow-cloudflare.yaml')\" ]"
+done
+# Every step that goes back, in every job, and what follows from its condition.
+for workflow in yarn dart static; do
+  JOBS="$("$YQ" -o json '.jobs' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  CONDITIONS="$(jq -c '[.[].steps[]? | select((.run // "") | endswith("run.sh rollback")) | .if]' <<< "$JOBS")"
+  holds "$workflow: a rollback somebody asked for is never undone" \
+    "jq -e 'length == 1 and all(endswith(\" && inputs.rollback_on_failure && !inputs.allow_rollback\") or endswith(\" && inputs.rollback_on_failure && github.ref_type == \u0027tag\u0027 && !inputs.allow_rollback\"))' <<< \"\$CONDITIONS\" > /dev/null"
+  # A job that runs out of time is cancelled, not failed.
+  holds "$workflow: a cancelled run and a broken publication are taken back too" \
+    "jq -e 'all(startswith(\"(failure() || cancelled()) && steps.publish.outcome != \u0027skipped\u0027 && \"))' <<< \"\$CONDITIONS\" > /dev/null"
+  # shellcheck disable=SC2016  # the expression is looked for as it is written
+  holds "$workflow: the guard is told of a rollback somebody asked for" \
+    "jq -e '[.[].steps[]? | select((.run // \"\") | contains(\"run.sh check\")) | .env.SITE_ROLLBACK] == [\"\${{ inputs.allow_rollback }}\"]' <<< \"\$JOBS\" > /dev/null"
+  # Outside that job another run could take a version for the one before that is about to be taken back.
+  holds "$workflow: publishes, checks and goes back in the one job that no other deployment runs beside" \
+    "jq -e '[to_entries[] | select(.value.steps[]? | (.run // \"\") | test(\"worker/run.sh|VERIFY_COMMAND\")) | .key] | unique == [\"deployment-cloudflare\"]' <<< \"\$JOBS\" > /dev/null"
+  # The gate's answer is old after a wait, and "Re-run failed jobs" does not ask the gate again.
+  # shellcheck disable=SC2016  # the expression is looked for as it is written
+  holds "$workflow: asks the release guard once more before it publishes, as the gate does, and fails on a no" \
+    "jq -e '
+      [.[\"deployment-release-guard\"].steps[] | select((.uses // \"\") | contains(\"/release-guard@\"))][0] as \$gate
+      | .[\"deployment-cloudflare\"].steps as \$steps
+      | def at(f): [\$steps | to_entries[] | select(.value | f) | .key][0];
+        at((.uses // \"\") | contains(\"/release-guard@\")) as \$asks
+      | \$steps[\$asks] as \$ask | \$steps[\$asks + 1] as \$refuse
+      | \$asks < at((.run // \"\") | contains(\"run.sh check\")) and \$ask.uses == \$gate.uses and \$ask.with == \$gate.with
+        and \$ask.if == \"github.ref_type == \u0027tag\u0027\"
+        and \$refuse.if == \"github.ref_type == \u0027tag\u0027 && steps.\" + \$ask.id + \".outputs.deploy != \u0027true\u0027\"
+        and (\$refuse.run | contains(\"A newer release exists\") and endswith(\"&& exit 1\"))
+    ' <<< \"\$JOBS\" > /dev/null"
+  # A hanging step would hold the group of the Worker for hours.
+  holds "$workflow: publishing and the project's check end by themselves" \
+    "jq -e '[.[\"deployment-cloudflare\"].steps[] | select(.id == \"publish\" or ((.run // \"\") | contains(\"VERIFY_COMMAND\"))) | .[\"timeout-minutes\"]] == [60, 30]' <<< \"\$JOBS\" > /dev/null"
+done
+STATIC_JOBS="$JOBS"
+holds "static: checks the published site after publishing and before it goes back" \
+  "jq -e '[.[\"deployment-cloudflare\"].steps[] | if .id == \"publish\" then \"publish\" elif (.uses // \"\") | endswith(\"/30-tests/browser\") then \"check\" elif (.run // \"\") | endswith(\"rollback\") then \"back\" else empty end] == [\"publish\", \"check\", \"back\"]' <<< \"\$STATIC_JOBS\" > /dev/null"
 # shellcheck disable=SC2016  # the expression is looked for as it is written
-holds "a check that ran out of time or was cancelled goes back too" \
-  "grep -A 6 \"name: 'Go back to the version before'\" '$WORKFLOWS/static-cloudflare.yaml' | grep -qF 'if: \"(failure() || cancelled()) && '"
+holds "one Worker gets one deployment at a time" \
+  "jq -e '.[\"deployment-cloudflare\"].concurrency | .[\"cancel-in-progress\"] == false and (.group | startswith(\"cloudflare-worker-\") and contains(\"inputs.production_worker || inputs.staging_worker\"))' <<< \"\$STATIC_JOBS\" > /dev/null"
 
 echo "6. Hosts that misbehave, in a real browser"
 
@@ -317,12 +479,52 @@ const ours = await listen('ours', (request, response) => {
 writeFileSync(`${folder}/address`, `http://127.0.0.1:${ours}`);
 SCRIPT
 
+# running <mark> [name]: the processes a run started, found by the variable they all inherit from it.
+running() {
+  local process
+  for process in $(grep -lzxF -- "FIXTURE_MARK=$1" /proc/[0-9]*/environ 2> /dev/null); do
+    process="${process%/environ}"
+    [ -z "${2:-}" ] || [ "$(cat "$process/comm" 2> /dev/null)" = "$2" ] || continue
+    echo "${process#/proc/}"
+  done
+}
+
+# is_clean <folder>: within ten seconds no process of the run is left, nor anything it wrote for itself.
+# npm keeps one cache there for all runs, `node-compile-cache`, when it has to install the tools.
+is_clean() {
+  local folder="$1" left
+  for _ in $(seq 50); do
+    left="$(find "$folder/tmp" -mindepth 1 -maxdepth 1 ! -name node-compile-cache -printf '%f ')"
+    [ -z "$(running "$folder")" ] && [ -z "$left" ] && return 0
+    sleep 0.2
+  done
+  echo "    left behind: $(running "$folder" | wc -l) processes, and $left"
+  return 1
+}
+
+# interrupt <signal> <whom>: starts a check of a page that never answers, and sends the signal once the
+# local server runs: to run.sh alone (`script`) or to every process of the run (`all`), but the server's.
+interrupt() {
+  local folder="$WORK/hang" run
+  (cd "$folder" && exec env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
+    TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" "$STATIC/browser/run.sh") > /dev/null 2>&1 & run=$!
+  for _ in $(seq 150); do [ -n "$(running "$folder" workerd)" ] && break; sleep 0.2; done
+  STARTED="$(running "$folder" workerd)"
+  if [ "$2" = 'all' ]; then
+    # shellcheck disable=SC2046  # one argument for each process
+    kill -s "$1" "$run" $(pgrep -P "$run") 2> /dev/null
+  else
+    kill -s "$1" "$run"
+  fi
+  wait "$run" 2> /dev/null
+}
+
 CHROME="${STATIC_BROWSER:-$(command -v google-chrome || command -v chromium || true)}"
 
 # misbehave <mode>: checks a host that misbehaves that way, leaves OUT, CODE, REPORT and the hosts' logs.
 misbehave() {
   local mode="$1" folder="$WORK/$1" hosts
-  mkdir -p "$folder/public/fonts"
+  mkdir -p "$folder/public/fonts" "$folder/tmp"
   echo 'a font' > "$folder/public/fonts/a.woff2"
   echo '<!DOCTYPE html><html lang="en"><title>Fixture</title><body><h1>Fixture</h1><a href="/">home</a></body></html>' \
     | tee "$folder/public/index.html" > "$folder/public/404.html"
@@ -334,7 +536,8 @@ misbehave() {
   for _ in $(seq 50); do [ -s "$folder/address" ] && break; sleep 0.1; done
   OUT="$(cd "$folder" && env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
     STATIC_HEADERS='X-Fixture: fixture-key-placeholder' STATIC_ANSWER_TIMEOUT=1500 \
-    timeout 300 "$STATIC/browser/run.sh" 2>&1)"
+    TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" \
+    timeout --foreground 300 "$STATIC/browser/run.sh" 2>&1)"
   CODE=$?
   kill "$hosts"; wait "$hosts" 2> /dev/null
   REPORT="$folder/build/reports/static-site/faults.json"
@@ -368,11 +571,87 @@ if [ -n "$CHROME" ]; then
   holds "an address that never answers is a fault, in the report too" \
     "[ $CODE -eq 1 ] && grep -q '\"/: does not answer' '$REPORT' && grep -q 'FAILED: ' <<< \"\$OUT\""
   holds "and its error never prints the key" "! grep -q 'fixture-key' <<< \"\$OUT\" && ! grep -q 'fixture-key' '$REPORT'"
+
+  if [ -r /proc/self/environ ]; then
+    for mode in redirect keep types script running hang; do
+      holds "a finished run leaves no process and no folder ($mode)" "is_clean '$WORK/$mode'"
+    done
+    for signal in INT TERM HUP KILL; do
+      interrupt "$signal" all
+      holds "a run ended by $signal had a server, and leaves no process and no folder" \
+        "[ -n '$STARTED' ] && is_clean '$WORK/hang'"
+    done
+    interrupt TERM script
+    holds "nor does one where the signal reaches the script alone" "[ -n '$STARTED' ] && is_clean '$WORK/hang'"
+  fi
 elif [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
   fail "a Chrome to run this section with"
 else
   echo "  SKIP: no Chrome here; name one in STATIC_BROWSER"
 fi
+
+echo "7. An application with code of its own, on two Workers"
+
+# steps <workflow> <jq expression>: a value of the workflow. `step` finds a step of the deployment
+# job by its name or its id, and `added` holds the steps only the two Workers have.
+steps() {
+  "$YQ" -o json '.' "$WORKFLOWS/$1-cloudflare.yaml" | jq -r '
+    .jobs["deployment-cloudflare"].steps as $steps
+    | def step($key): first($steps[] | select(.id == $key or .name == $key));
+      [step("worker"), step("Wait for the new version"), step("Run the project\u0027s own check"), step("Go back to the version before")] as $added
+    | '"$2"
+}
+if [ "$(steps yarn '$added')" = "$(steps dart '$added')" ]; then
+  pass "yarn and dart run the same steps"
+else
+  fail "yarn and dart run the same steps"
+fi
+for workflow in yarn dart; do
+  DEFAULTS="$(steps "$workflow" '.on.workflow_call.inputs | [.target.default, .staging_worker.default, .production_worker.default] | tojson')"
+  GUARD="$(steps "$workflow" 'step("worker").if')"
+  BEHIND="$(steps "$workflow" '$added[1:] | all(.if | contains("steps.worker.outputs.environment"))')"
+  if [ "$DEFAULTS $BEHIND" = '["pages","",""] true' ] \
+    && [ "$GUARD" = "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')" ]; then
+    pass "$workflow: a caller that names no Worker gets none of them"
+  else
+    fail "$workflow: a caller that names no Worker gets none of them"
+  fi
+  if [ "$(steps "$workflow" 'step("publish").with.environment')" = '${{ steps.worker.outputs.environment || env.DEPLOY_ENVIRONMENT }}' ]; then
+    pass "$workflow: and is published to the environment it was before"
+  else
+    fail "$workflow: and is published to the environment it was before"
+  fi
+  if [ "$(steps "$workflow" '$added[3].if')" = "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]; then
+    pass "$workflow: goes back on production alone, and never on a rollback asked for"
+  else
+    fail "$workflow: goes back on production alone, and never on a rollback asked for"
+  fi
+  CONCURRENCY="$("$YQ" -o json '.jobs["deployment-cloudflare"].concurrency' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  if jq -e '.["cancel-in-progress"] == false and (.group | contains("format(\u0027cloudflare-worker-{0}\u0027, github.ref_type == \u0027tag\u0027 && inputs.production_worker || inputs.staging_worker) || format(") and contains("github.run_id"))' <<< "$CONCURRENCY" > /dev/null; then
+    pass "$workflow: one Worker gets one deployment at a time, and a caller without them waits for nobody"
+  else
+    fail "$workflow: one Worker gets one deployment at a time, and a caller without them waits for nobody"
+  fi
+  if steps "$workflow" '$added[2].env.SITE_HEADERS' | grep -qF "inputs.staging_url, '.workers.dev') && secrets.smoke_headers || ''"; then
+    pass "$workflow: gives the project's check no key for a workers.dev address"
+  else
+    fail "$workflow: gives the project's check no key for a workers.dev address"
+  fi
+
+  # The end of the build command, as the job runs it, with and without the two Workers.
+  steps "$workflow" 'step("publish").with.build_command | split("${{ inputs.build_command }}")[1]' > "$WORK/tail.sh"
+  mkdir -p "$WORK/app/dist"; printf '%s\n' "$OWN_CONFIG" > "$WORK/app/wrangler.toml"; cp "$WORK/app/wrangler.toml" "$WORK/app.before"
+  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
+  holds "$workflow: leaves the build of a caller without them alone" \
+    "cmp -s '$WORK/app/wrangler.toml' '$WORK/app.before' && [ -z \"\$(ls '$WORK/app/dist')\" ]"
+  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" CLOUDFLARE_STAGING_WORKER='example-staging' \
+    CLOUDFLARE_PRODUCTION_WORKER='example' SITE_ENVIRONMENT='production' SITE_URL='https://example.com' SITE_COMMIT='abc' \
+    SITE_VERSION='1.2.3' STATIC_SITE_DIRECTORY='dist' STATIC_VERSION_FILE='assets/version.json' \
+    bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
+  holds "$workflow: writes the version and the name of the Worker for one with them" \
+    "grep -qx 'name = \"example\"' '$WORK/app/wrangler.toml' && [ \"\$(jq -r .commit '$WORK/app/dist/assets/version.json')\" = 'abc' ]"
+  rm -rf "$WORK/app"
+done
 
 echo ""
 echo "Passed: $PASS"

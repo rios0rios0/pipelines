@@ -17,6 +17,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { extname, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { collectReferences, findLayoutFaults, readContent, watchPolicy } from './in-page.mjs';
 import { judgeLighthouse } from './lighthouse.mjs';
@@ -104,11 +105,20 @@ const freePort = () =>
     });
   });
 
+// A cancelled job ends at once. Its server and its browser end with this process.
+['SIGINT', 'SIGTERM', 'SIGHUP'].forEach((signal) => process.once(signal, () => process.exit(130)));
+
+/** Ends the local server and removes its folder. `serve.mjs` does the same when this process is killed. */
+let stopServer = async () => undefined;
+
 /** Serves the folder with Cloudflare's own local server and answers its address. */
 const serveFolder = async () => {
   const port = await freePort();
   const inspector = await freePort();
   const folder = mkdtempSync(join(tmpdir(), 'static-site-'));
+  // What the browser and Lighthouse write goes with the folder too. SonarCloud takes any use of TMPDIR
+  // for a folder everybody can write to; `mkdtemp` made this one, and only this user can open it.
+  process.env.TMPDIR = folder; // NOSONAR
   // The settings the deployment uses (`deploy/cloudflare/worker/run.sh`), so both answer the same way.
   const settings = JSON.parse(readFileSync(new URL('worker.json', import.meta.url), 'utf8'));
   const config = join(folder, 'wrangler.json');
@@ -116,12 +126,13 @@ const serveFolder = async () => {
   const server = spawn(
     process.execPath,
     [
+      fileURLToPath(new URL('serve.mjs', import.meta.url)), folder, process.execPath,
       join(env('STATIC_TOOLS'), 'node_modules/wrangler/bin/wrangler.js'),
       'dev', '--config', config, '--ip', '127.0.0.1', '--port', String(port),
       '--inspector-port', String(inspector), '--persist-to', folder,
     ],
     {
-      cwd: folder,
+      // Out of this process's group, so that a signal to the group does not stop it before it cleaned up.
       detached: true,
       env: { ...process.env, STATIC_HEADERS: '', CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: folder },
     },
@@ -129,15 +140,11 @@ const serveFolder = async () => {
   let output = '';
   server.stdout.on('data', (chunk) => { output += chunk; });
   server.stderr.on('data', (chunk) => { output += chunk; });
-  // The whole group: wrangler starts processes of its own.
-  const stopServer = () => {
-    try {
-      process.kill(-server.pid, 'SIGKILL');
-    } catch {
-      // It has already ended.
-    }
+  const ended = new Promise((resolve) => { server.once('exit', resolve); });
+  stopServer = () => {
+    server.stdin.end();
+    return ended;
   };
-  process.once('exit', stopServer);
 
   const address = `http://127.0.0.1:${port}`;
   for (let attempt = 0; attempt < 120 && server.exitCode === null; attempt += 1) {
@@ -610,6 +617,7 @@ if (isReachable) {
 }
 
 await browser.close();
+await stopServer();
 writeReport();
 const summary = faults.map((fault) => `  - ${fault}`).join('\n');
 notices.forEach((notice) => console.log(`::notice::${notice}`));

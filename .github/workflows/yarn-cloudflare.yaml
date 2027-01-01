@@ -1,4 +1,4 @@
-# JavaScript built with Yarn and deployed to Cloudflare Pages.
+# JavaScript built with Yarn and deployed to Cloudflare Pages, or to two Cloudflare Workers.
 #
 # `yarn.yaml` plus one deployment job, in the same shape `yarn-docker.yaml` is `yarn.yaml` plus two
 # delivery jobs. A consumer that ships an SPA to Pages calls this and writes no pipeline of its own.
@@ -84,6 +84,75 @@ on:
         required: false
         default: 'pages'
         description: "Cloudflare product: `pages` (static/SPA output) or `workers` (edge runtime)."
+      # The inputs from here to `rollback_on_failure` publish to two Workers instead of one project, with
+      # `target: 'workers'`. Without them nothing changes.
+      staging_worker:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Name of the Cloudflare Worker every ref that is not a tag is published to, with `target:
+          'workers'`. Naming the two Workers turns on the guards of `worker/run.sh`: the API token must be
+          limited to these two, which must exist already, because such a token can create none; the
+          project's `wrangler.toml` gets its name and its variables here; and the job waits until the
+          address answers the new version.
+      production_worker:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Name of the Cloudflare Worker a version tag is published to. Connect the site's domain to it
+          once, by hand: a deployment never touches a route or a domain. A Worker's `workers.dev`
+          address is on only when it is the address given here.
+      staging_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The address `staging_worker` answers at (e.g. ''https://staging.example.com'').'
+      production_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The address `production_worker` answers at (e.g. ''https://example.com'').'
+      worker_vars:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Names of build variables (`build_env`, `build_env_secrets`, `build_env_vars`) the Worker reads
+          when it runs, separated by spaces or lines. They are written into `[vars]` of `wrangler.toml`,
+          so the code and the bundle get the same value. Name only what every visitor may read. One that
+          is empty fails the job.
+      version_file:
+        type: 'string'
+        required: false
+        default: 'assets/version.json'
+        description: |
+          File added to `output_directory` with the version and the commit, by which the job knows the
+          new version from the old one. Only for the two Workers. The Worker's code must not answer it.
+      verify_command:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Shell of the project, run in bash from the repository root when the address answers the new
+          version. The build variables, `SITE_URL`, `SITE_ENVIRONMENT`, `SITE_COMMIT`, `SITE_VERSION`,
+          `SITE_USER_AGENT` and `SITE_HEADERS` (the lines of `smoke_headers`) are in its environment. A
+          failure fails the job. Only for the two Workers.
+      smoke_user_agent:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The name the check after the deployment gives itself, for a site whose firewall asks for one.'
+      rollback_on_failure:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          When a production release fails or is cancelled after it began to publish, make the version
+          that was live before it live again, unless another run published meanwhile. The run stays
+          red. Off by default, for the two Workers and for production only, and
+          never on a run with `allow_rollback`: the version before is then the one somebody just left.
       pages_project:
         type: 'string'
         required: false
@@ -206,7 +275,9 @@ on:
         default: false
         description: |
           Deploy a tag OLDER than the newest release tag in this repository: a rollback, on
-          purpose. Off by default, and honoured on a `workflow_dispatch` run only.
+          purpose. Off by default, and honoured on a `workflow_dispatch` run only. Pass it only from
+          a run started by hand, never as a fixed `true`: that would switch off the question to the
+          site's firewall and `rollback_on_failure` on every run.
 
           `deployment > release-guard` compares the tag a run deploys with the highest SemVer tag
           in the repository and skips the deployment of an older one, because a tag run starts
@@ -255,6 +326,13 @@ on:
       cloudflare_account_id:
         required: false
         description: 'Cloudflare account id, from the sidebar of any domain overview page.'
+      smoke_headers:
+        required: false
+        description: |
+          `Name: value` lines the check after the deployment sends to the deployed address, and to no
+          other host, for a site whose firewall refuses what is not a visitor's browser. Never sent to a
+          `workers.dev` address, which has no firewall. A name without a value is refused before
+          publishing. Only for the two Workers.
       build_env_secrets:
         required: false
         description: |
@@ -340,6 +418,12 @@ jobs:
     # not entitled to `production` cannot read its secrets, and `production` can refuse every ref
     # that is not a tag.
     environment: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+    # One deployment of a Worker at a time, so two releases cannot check, or take back, each other's
+    # version. GitHub keeps one more waiting: a third one takes its place. Without the two Workers the
+    # group is this job's own, and nothing waits.
+    concurrency:
+      group: "${{ inputs.target == 'workers' && inputs.production_worker != '' && format('cloudflare-worker-{0}', github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker) || format('cloudflare-{0}-{1}-{2}-{3}-{4}-{5}', github.run_id, github.run_attempt, inputs.deployment_environment, inputs.pages_project, inputs.pages_preview_branch, inputs.output_directory) }}"
+      cancel-in-progress: false
     # Only what is used, and only read. A called workflow can never hold more than its caller grants,
     # so requesting anything spare turns a working consumer into a permissions error --
     # `deployments: write` is the one to resist here, since `wrangler` records the deployment with
@@ -369,6 +453,18 @@ jobs:
           required_checks: "${{ inputs.deployment_required_checks }}"
           needs: "${{ toJSON(needs) }}"
           allow_rollback: "${{ inputs.allow_rollback }}"
+
+      # Asked again now that it is this run's turn: the gate's answer is old after waiting for another
+      # deployment, and "Re-run failed jobs" does not ask the gate again.
+      - id: 'still-newest'
+        if: "github.ref_type == 'tag'"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
+        with:
+          allow_rollback: "${{ inputs.allow_rollback }}"
+          require_default_branch: "${{ inputs.require_default_branch }}"
+      - name: 'Refuse a tag that a newer release replaced'
+        if: "github.ref_type == 'tag' && steps.still-newest.outputs.deploy != 'true'"
+        run: echo "::error::$GITHUB_REF_NAME was not published. A newer release exists, or the commit is not in the default branch; the step before says which." && exit 1
 
       # The `build_env*` values all write to `$GITHUB_ENV`, which lives outside the workspace
       # -- so they survive the deploy action's own checkout, and `build_command` sees them.
@@ -503,6 +599,42 @@ jobs:
           CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
 
+      # The guard of the two Workers, before anything is built. What the later steps need goes to
+      # `$GITHUB_ENV` here, so a caller without the two Workers sees no new variable.
+      - if: "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')"
+        uses: '$/github/global/abstracts/scripts-repo'
+
+      - id: 'worker'
+        name: 'Check the settings and the Worker'
+        if: "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')"
+        run: |
+          $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh check
+          CLOUDFLARE_WORKER_VARS="$(tr -s '[:space:]' ' ' <<< "$CLOUDFLARE_WORKER_VARS")"
+          for name in CLOUDFLARE_STAGING_WORKER CLOUDFLARE_PRODUCTION_WORKER CLOUDFLARE_WORKER_NAME \
+            CLOUDFLARE_WORKER_VARS CLOUDFLARE_DEPLOY_MESSAGE SITE_ENVIRONMENT SITE_URL SITE_COMMIT \
+            SITE_VERSION SITE_USER_AGENT STATIC_SITE_DIRECTORY STATIC_VERSION_FILE; do
+            printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          done
+          echo "environment=$SITE_ENVIRONMENT" >> "$GITHUB_OUTPUT"
+        shell: 'bash'
+        env:
+          CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
+          CLOUDFLARE_STAGING_WORKER: "${{ inputs.staging_worker }}"
+          CLOUDFLARE_PRODUCTION_WORKER: "${{ inputs.production_worker }}"
+          CLOUDFLARE_WORKER_NAME: "${{ github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker }}"
+          CLOUDFLARE_WORKER_VARS: "${{ inputs.worker_vars }}"
+          CLOUDFLARE_DEPLOY_MESSAGE: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+          SITE_ENVIRONMENT: "${{ github.ref_type == 'tag' && 'production' || 'staging' }}"
+          SITE_URL: "${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}"
+          SITE_COMMIT: "${{ github.sha }}"
+          SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+          SITE_USER_AGENT: "${{ inputs.smoke_user_agent }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
+          SITE_ROLLBACK: "${{ inputs.allow_rollback }}"
+          STATIC_SITE_DIRECTORY: "${{ inputs.output_directory }}"
+          STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+
       # Refused here rather than left to the deploy action, which reaches the same conclusion only
       # after checking the repository out, installing the toolchain and running the whole build --
       # and `wrangler` would not refuse it at all for `pages`, it would create a project named after
@@ -516,7 +648,9 @@ jobs:
           echo "deploying the $DEPLOY_ENVIRONMENT environment under the $PAGES_BRANCH pages branch"
         shell: 'bash'
 
-      - uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
+      - id: 'publish'
+        timeout-minutes: 60
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/cloudflare@main'
         with:
           cloudflare_api_token: "${{ secrets.cloudflare_api_token }}"
           cloudflare_account_id: "${{ secrets.cloudflare_account_id }}"
@@ -525,7 +659,7 @@ jobs:
           output_directory: "${{ inputs.output_directory }}"
           branch: "${{ env.PAGES_BRANCH }}"
           production_branch: "${{ inputs.pages_production_branch }}"
-          environment: "${{ env.DEPLOY_ENVIRONMENT }}"
+          environment: "${{ steps.worker.outputs.environment || env.DEPLOY_ENVIRONMENT }}"
           node_version: "${{ inputs.node_version }}"
           # Corepack is no longer bundled with Node 25+, and this action supplies its own Node
           # rather than taking one from a `setup-node` step the caller controls -- so corepack can
@@ -564,6 +698,42 @@ jobs:
             export PATH="$corepack_dir:$PATH"
             yarn install --immutable
             ${{ inputs.build_command }}
+            if [ -n "${CLOUDFLARE_PRODUCTION_WORKER:-}" ]; then
+              cd "$GITHUB_WORKSPACE"
+              $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
+              $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh complete
+            fi
+
+      # In this job and not in one of its own: the build variables and the project's files are here, and
+      # "Re-run failed jobs" then publishes again instead of checking the old version.
+      - name: 'Wait for the new version'
+        if: "steps.worker.outputs.environment != ''"
+        run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh wait
+        shell: 'bash'
+        env:
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
+
+      - name: "Run the project's own check"
+        if: "steps.worker.outputs.environment != '' && inputs.verify_command != ''"
+        timeout-minutes: 30
+        run: eval "$VERIFY_COMMAND"
+        shell: 'bash'
+        env:
+          VERIFY_COMMAND: "${{ inputs.verify_command }}"
+          # A `workers.dev` address has no firewall in front of it, so no key goes there.
+          SITE_HEADERS: "${{ !contains(github.ref_type == 'tag' && inputs.production_url || inputs.staging_url, '.workers.dev') && secrets.smoke_headers || '' }}"
+
+      # Also after a cancelled run and after a publication that failed: `wrangler deploy` makes the new
+      # version live first and does the rest afterwards. The script finds out what is live.
+      - name: 'Go back to the version before'
+        if: "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback"
+        run: $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh rollback
+        shell: 'bash'
+        env:
+          CLOUDFLARE_API_TOKEN: "${{ secrets.cloudflare_api_token }}"
+          CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
+          CLOUDFLARE_VERSION_ID: "${{ steps.worker.outputs.version_id }}"
+          SITE_HEADERS: "${{ secrets.smoke_headers }}"
     needs: [ 'yarn', 'deployment-release-guard' ]
     # `!failure()` rather than `success()` so a skipped upstream job does not take the deploy with
     # it -- on a tag every job inside `yarn.yaml` skips, and a bare `needs:` would stop production

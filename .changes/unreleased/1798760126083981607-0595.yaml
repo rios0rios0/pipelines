@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed `static-cloudflare.yaml` to check the published site inside `deployment > cloudflare` instead of in a job of its own, `smoke > deployed site`, so that the next deployment of the same Worker waits until this one is judged'
+time: '2026-12-31T23:35:26.088727964Z'

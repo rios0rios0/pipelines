@@ -18,6 +18,7 @@ static_require_site
 if [ -n "${STATIC_VERSION_FILE:-}" ]; then
   target="$STATIC_SITE_DIRECTORY/$STATIC_VERSION_FILE"
   if [ ! -f "$target" ]; then
+    mkdir -p "$(dirname "$target")"
     jq --null-input --arg version "${SITE_VERSION:-}" --arg commit "${SITE_COMMIT:-}" \
       '{version: $version, commit: $commit}' > "$target"
   fi

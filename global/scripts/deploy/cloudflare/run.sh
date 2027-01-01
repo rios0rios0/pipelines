@@ -155,8 +155,10 @@ case "$CLOUDFLARE_TARGET" in
     # `wrangler.toml`. Only pass `--env` when the consumer asked for a
     # non-production environment: `--env production` requires an `[env.production]`
     # section to exist, so sending it unconditionally would break every project
-    # that uses the plain top-level configuration.
-    if [ "$DEPLOY_ENVIRONMENT" != "production" ]; then
+    # that uses the plain top-level configuration. Nor with a staging Worker of its own:
+    # `worker/run.sh` wrote that Worker's name at the top level, and `--env` would leave the
+    # project's bindings out.
+    if [ "$DEPLOY_ENVIRONMENT" != "production" ] && [ -z "${CLOUDFLARE_STAGING_WORKER:-}" ]; then
       set -- "$@" --env "$DEPLOY_ENVIRONMENT"
     fi
 

@@ -3837,6 +3837,24 @@ auto-creation requires an org-scoped token (`flyctl tokens create org --org <org
 every app in the organisation. Leave `FLY_ORG` unset to keep the tighter app-scoped token, one per
 environment, and create the apps deliberately.
 
+`deployment > flyio` runs with that token, so `flyctl` and `crane` are never ones that the runner already
+has. Each deploy downloads the pinned versions, compares them with their checksums and deletes them
+afterwards. A runner that is kept between jobs still shares one machine with the jobs before. So keep
+production's token away from it: give each environment the token of its own app, and send the deploy of a
+tag to a runner that is thrown away. This needs `FLY_ORG` unset and both apps created:
+
+```yaml
+    with:
+      runs_on: '["self-hosted"]'
+      deployment_runs_on: "${{ github.ref_type == 'tag' && '[\"ubuntu-latest\"]' || '' }}"
+      fly_app_name_var: 'FLY_APP_NAME'
+    secrets:
+      fly_api_token: "${{ github.ref_type == 'tag' && secrets.FLY_PRODUCTION_TOKEN || secrets.FLY_STAGING_TOKEN }}"
+```
+
+Keep the order of the two secrets. When production's is missing, a tag gets the token of staging, which
+cannot touch the production app. The other way round, staging would get production's.
+
 The app to create is named by `FLY_APP_NAME`, or by `app = "..."` in the committed `fly.toml` when
 that variable is unset — the same two sources the deploy itself uses, so the configuration
 `fly_app_name` documents as optional is not one where `FLY_ORG` quietly does nothing. When neither

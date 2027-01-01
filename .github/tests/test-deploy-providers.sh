@@ -901,8 +901,10 @@ FLY_MINIMAL_BIN="$WORK_DIR/fly-minimal-bin"
 FLY_NET_BIN="$WORK_DIR/fly-network-bin"
 FLY_STUB_BIN="$WORK_DIR/fly-stub-bin"
 FLY_STUB_DIR="$WORK_DIR/fly-stub-records"
-mkdir -p "$FLY_MINIMAL_BIN" "$FLY_NET_BIN" "$FLY_STUB_BIN" "$FLY_STUB_DIR"
-for tool in sh env rm mkdir cat tr sed head dirname realpath uname mktemp awk grep; do
+FLY_RELEASE_DIR="$WORK_DIR/fly-releases"
+FLY_RUNNER_BIN="$WORK_DIR/fly-runner-bin"
+mkdir -p "$FLY_MINIMAL_BIN" "$FLY_NET_BIN" "$FLY_STUB_BIN" "$FLY_STUB_DIR" "$FLY_RELEASE_DIR" "$FLY_RUNNER_BIN"
+for tool in sh env rm mkdir cat tr sed head dirname realpath uname mktemp awk grep chmod cp tar gzip sha256sum; do
   toolPath="$(type -P "$tool" || true)"
   if [[ -n "$toolPath" ]]; then ln -sf "$toolPath" "$FLY_MINIMAL_BIN/$tool"; fi
 done
@@ -959,6 +961,36 @@ exit 0
 STUB
 chmod +x "$FLY_STUB_BIN/crane" "$FLY_STUB_BIN/flyctl"
 
+# The stand-ins arrive the way the real tools do: in a release archive that a `curl` hands over, with the
+# digest of that archive as the expected one. FLY_STUB_DOWNLOAD names what goes wrong with it.
+# A second pair waits on the runner, first on PATH and in `~/.local/bin`. It must never be called.
+for tool in crane flyctl; do
+  tar -czf "$FLY_RELEASE_DIR/$tool.tar.gz" -C "$FLY_STUB_BIN" "$tool"
+  printf '#!/bin/sh\necho "of the runner: %s $*" >> "$FLY_STUB_DIR/argv"\n' "$tool" > "$FLY_RUNNER_BIN/$tool"
+  chmod +x "$FLY_RUNNER_BIN/$tool"
+done
+# A whole archive that would install, with other tools in it: only the checksum can refuse it.
+tar -czf "$FLY_RELEASE_DIR/other.tar.gz" -C "$FLY_RUNNER_BIN" crane flyctl
+cat > "$FLY_RUNNER_BIN/curl" <<'STUB'
+#!/bin/sh
+for argument in "$@"; do
+  case "$argument" in
+    https://github.com/superfly/flyctl/releases/download/v*) archive=flyctl ;;
+    https://github.com/google/go-containerregistry/releases/download/v*) archive=crane ;;
+  esac
+  destination="$argument"
+done
+echo "$archive" >> "$FLY_STUB_DIR/downloads"
+case "${FLY_STUB_DOWNLOAD:-}" in
+  "$archive refused") exit 22 ;;
+  "$archive replaced") archive=other ;;
+esac
+cp "$FLY_RELEASE_DIR/$archive.tar.gz" "$destination"
+STUB
+chmod +x "$FLY_RUNNER_BIN/curl"
+release_digest() { sha256sum "$FLY_RELEASE_DIR/$1.tar.gz" | cut -d ' ' -f 1; }
+FLY_RELEASE_DIGESTS=("FLYCTL_SHA256_OVERRIDE=$(release_digest flyctl)" "CRANE_SHA256_OVERRIDE=$(release_digest crane)")
+
 # run_flyio_isolated <path> [VAR=value...]
 #
 # Runs the Fly.io script under `env -i` with exactly <path> on PATH and a scratch
@@ -971,7 +1003,9 @@ run_flyio_isolated() {
   local project_dir="$WORK_DIR/isolated-project"
   local home_dir="$WORK_DIR/isolated-home"
   rm -rf "$project_dir" "$home_dir" "$FLY_STUB_DIR"
-  mkdir -p "$project_dir" "$home_dir" "$FLY_STUB_DIR"
+  mkdir -p "$project_dir/tmp" "$home_dir/.local/bin" "$FLY_STUB_DIR"
+  cp "$FLY_RUNNER_BIN/crane" "$FLY_RUNNER_BIN/flyctl" "$home_dir/.local/bin/"
+  : > "$FLY_STUB_DIR/downloads"
   : > "$FLY_STUB_DIR/argv"
   : > "$FLY_STUB_DIR/network"
   : > "$FLY_STUB_DIR/docker-config"
@@ -982,6 +1016,7 @@ run_flyio_isolated() {
   (
     cd "$project_dir" || exit 1
     env -i PATH="$path" HOME="$home_dir" SCRIPTS_DIR="$SCRIPTS_DIR" \
+      TMPDIR="$project_dir/tmp" FLY_RELEASE_DIR="$FLY_RELEASE_DIR" "${FLY_RELEASE_DIGESTS[@]}" \
       FLY_STUB_DIR="$FLY_STUB_DIR" FLY_STUB_CHILD_DIGEST="$CHILD_DIGEST" "$@" \
       "$FLY_MINIMAL_BIN/sh" "$FLYIO_SH"
   ) > "$project_dir/out.txt" 2>&1 || STATUS=$?
@@ -1005,9 +1040,8 @@ assert_true "flyio: a dry run of a delivered image exits cleanly with no CLI on 
 assert_true "flyio: a dry run skips installing crane, and says so" \
   "grep -q 'DRY RUN: skipping installation of crane.' <<< \"\$OUT\""
 assert_true "flyio: a dry run downloads nothing" "[[ -z \"\$STUB_NETWORK\" ]]"
-assert_true "flyio: a dry run leaves no crane behind in HOME" "[[ ! -e '$WORK_DIR/isolated-home/.local/bin/crane' ]]"
 
-run_flyio_isolated "$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" DEPLOY_DRY_RUN=true \
+run_flyio_isolated "$FLY_RUNNER_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" DEPLOY_DRY_RUN=true \
   FLY_API_TOKEN="$SENTINEL" FLY_APP_NAME=my-mvp FLY_IMAGE="$DELIVERED" \
   FLY_IMAGE_REGISTRY_USERNAME=fixture-actor FLY_IMAGE_REGISTRY_PASSWORD="$SENTINEL"
 assert_true "flyio: a dry run with crane available still runs neither crane nor flyctl" \
@@ -1017,10 +1051,9 @@ assert_no_leak "flyio: a dry run never records the source registry's password"
 # The REAL path, against the stand-ins. Guarded first: these cases run the script
 # without DEPLOY_DRY_RUN, so they must provably reach the stand-ins and nothing
 # else -- the workstation running this suite may hold a logged-in flyctl.
-STUB_RESOLVES="$(env -i PATH="$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" \
-  "$FLY_MINIMAL_BIN/sh" -c 'command -v flyctl; command -v crane' 2>&1 || true)"
-if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; then
-  STUB_PATH="$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN"
+STUB_PATH="$FLY_RUNNER_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN"
+STUB_RESOLVES="$(env -i PATH="$STUB_PATH" "$FLY_MINIMAL_BIN/sh" -c 'command -v curl; command -v flyctl; command -v crane' 2>&1 || true)"
+if [[ "$STUB_RESOLVES" == "$FLY_RUNNER_BIN/curl"$'\n'"$FLY_RUNNER_BIN/flyctl"$'\n'"$FLY_RUNNER_BIN/crane" ]]; then
   FLY_TOKEN_FIXTURE="FlyV1 fm2_$SENTINEL,fm2_fixture-second"
 
   run_flyio_isolated "$STUB_PATH" FLY_API_TOKEN="$FLY_TOKEN_FIXTURE" FLY_APP_NAME=my-mvp \
@@ -1074,8 +1107,19 @@ if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; t
   assert_true "flyio: flyctl runs after the registry credentials are gone" \
     "[[ -s '$FLY_STUB_DIR/flyctl-credentials' ]] && ! grep -qv '^gone\$' '$FLY_STUB_DIR/flyctl-credentials'"
   assert_true "flyio: nothing was written to HOME/.docker" "[[ ! -e \"\$ISOLATED_HOME/.docker\" ]]"
-  assert_true "flyio: a real image deploy downloads nothing when both CLIs are present" \
-    "[[ -z \"\$STUB_NETWORK\" ]]"
+  # The sequence above is the one of the downloaded pair: the runner's own writes another line.
+  assert_equals "flyio: both tools are downloaded although the runner has them" $'flyctl\ncrane' \
+    "$(cat "$FLY_STUB_DIR/downloads")"
+  assert_true "flyio: and nothing of them is left behind" \
+    "[[ -z \"\$(find '$WORK_DIR/isolated-project/tmp' -mindepth 1)\" ]] && [[ \$(find '$WORK_DIR/isolated-home/.local' -type f | wc -l) -eq 2 && \$(grep -rl 'of the runner' '$WORK_DIR/isolated-home/.local' | wc -l) -eq 2 ]]"
+
+  # A tool that is not the expected one, or does not arrive, deploys nothing.
+  for wrong in 'flyctl refused' 'flyctl replaced' 'crane refused' 'crane replaced'; do
+    run_flyio_isolated "$STUB_PATH" FLY_API_TOKEN="$FLY_TOKEN_FIXTURE" FLY_APP_NAME=my-mvp \
+      FLY_IMAGE="$DELIVERED" FLY_STUB_DOWNLOAD="$wrong"
+    assert_true "flyio: with $wrong nothing runs, not even the runner's own" \
+      "[[ $STATUS -eq 1 && -z \"\$STUB_ARGV\" ]] && grep -q 'Nothing has been deployed' <<< \"\$OUT\""
+  done
 
   # Nothing is deployed when the image cannot be read or copied, and the
   # credentials are cleaned up on that path too.
@@ -1110,6 +1154,7 @@ if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; t
     FLY_IMAGE_REGISTRY_USERNAME=fixture-actor FLY_IMAGE_REGISTRY_PASSWORD="$SENTINEL-registry"
   assert_equals "flyio: with no image the real deploy builds from source and runs no crane" \
     "$FLY_SOURCE_BUILD" "$STUB_ARGV"
+  assert_equals "flyio: and downloads no crane" 'flyctl' "$(cat "$FLY_STUB_DIR/downloads")"
 else
   echo -e "${RED}  FAIL: the stand-in flyctl and crane are not what PATH resolves, so the real-path cases did not run${NC}"
   echo -e "${RED}        resolved: $STUB_RESOLVES${NC}"
@@ -1138,6 +1183,11 @@ assert_true "flyio: GitLab template documents FLY_IMAGE and its registry credent
 # never pushed.
 assert_true "flyio: the reusable workflow declares the fly_build_from_source opt-out, off by default" \
   "'$DEPLOY_WORKFLOWS' input-off '$GO_FLYIO' fly_build_from_source"
+assert_equals "flyio: only the job with the key can go to a runner of its own" \
+  "deployment-flyio: runs-on: \${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}" \
+  "$(awk '/^jobs:/ { on = 1 } on && /^  [a-z-]+:$/ { job = $1 } on && /deployment_runs_on/ { sub(/^ +/, ""); print job, $0 }' "$GO_FLYIO")"
+assert_equals "flyio: and by default it does not" "required: false default: ''" \
+  "$(awk '/^      deployment_runs_on:$/ { on = 1; next } on && /^      [a-z_]+:$/ { exit } on && /^        (required|default):/ { sub(/^ +/, ""); print }' "$GO_FLYIO" | paste -sd ' ' -)"
 assert_true "flyio: the reusable workflow refuses a run with no delivered image to deploy" \
   "grep -qF \"if: \\\"!inputs.fly_build_from_source && needs.go-docker.outputs.image == ''\\\"\" '$GO_FLYIO'"
 echo ""

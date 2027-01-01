@@ -635,9 +635,9 @@ small host any two heavy jobs together exhaust it, not only two analyses. `go-do
 `go-binary.yaml` give `delivery > docker` one too (`docker_runs_on`): the image build compiles the
 program once per platform, all at once, and with `promote_release` a release starts two of those
 builds within seconds, the bump merge's default-branch run and the tag run it dispatches.
-`yarn-cloudflare.yaml`, `dart-cloudflare.yaml` and `static-cloudflare.yaml` give
-`deployment > cloudflare` one (`deployment_runs_on`) for another reason: that job holds the API token,
-and a runner that is thrown away afterwards shares no machine with the jobs before it. The chain
+`yarn-cloudflare.yaml`, `dart-cloudflare.yaml`, `static-cloudflare.yaml` and `go-flyio.yaml` give their
+deployment job one (`deployment_runs_on`) for another reason: that job holds the key of the provider, and
+a runner that is thrown away afterwards shares no machine with the jobs before it. The chain
 parses as a declared-input selector, but a fallback reads correctly and still fails silently three
 ways, and the check reports each: a link after `runs_on` is never read, because `runs_on` always has
 a value; a link that is required or has a non-empty default never lets the job fall through, so the

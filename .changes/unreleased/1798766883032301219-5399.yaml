@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the input `deployment_runs_on` to `go-flyio.yaml`, which sends the job that holds the Fly token, `deployment > flyio`, to a runner of its own; empty, the default, leaves it on `runs_on`'
+time: '2027-01-01T01:28:03.041354011Z'

@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'fixed the Fly.io deploy running any `flyctl` and `crane` that was already on the runner, with the Fly token beside them; each deploy now downloads the pinned versions, compares them with their checksums and deletes them afterwards'
+time: '2027-01-01T01:28:02.742347132Z'

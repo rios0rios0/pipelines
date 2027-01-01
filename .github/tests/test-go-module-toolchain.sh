@@ -1013,9 +1013,14 @@ assert_empty "no waiver job or expiry date is left behind" \
 
 # A leg that runs, fails and is forgiven is worse than one that is honestly absent. Comment lines
 # are dropped before matching, for the reason `test-supply-chain.sh` gives about its own rules: a
-# check that forbids a pattern must not be failed by a paragraph explaining it.
-assert_empty "no continue-on-error hides a failing analysis" \
-  "$(grep -n 'continue-on-error' "$SELF_WORKFLOW" | grep -vE '^[0-9]+: *#' || true)"
+# check that forbids a pattern must not be failed by a paragraph explaining it. The job that only
+# uploads what the analysis found is left out: the analysis has decided before it starts.
+forgiven_jobs() {
+  awk '/^  [a-z_-]+:$/ { job = $1 } /^ *#/ { next } job != "management-report_results:" && /continue-on-error/ { print NR ": " $0 }' "$@"
+}
+assert_empty "no continue-on-error hides a failing analysis" "$(forgiven_jobs "$SELF_WORKFLOW")"
+assert_true "a forgiven analysis is reported" \
+  "[[ -n '$(sed 's/^  security-sast_codeql:$/&\n    continue-on-error: true/' "$SELF_WORKFLOW" | forgiven_jobs)' ]]"
 
 # The bundle `run.sh` installs -- GitLab CI, Azure DevOps, `make codeql` -- has to read the newest
 # directive too, and it is the EXTRACTOR that refuses one, not the toolchain: a prebuilt binary, so

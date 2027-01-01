@@ -197,8 +197,6 @@ configure() {
     "$(dirname "$(realpath "$0")")/../../../languages/static/browser/worker.json" > wrangler.json
 }
 
-# complete_config: the values are written as JSON strings, which TOML reads the same way. Top-level keys go
-# first and tables last, because TOML gives a key to the table above it.
 # take_built_site: put the files another job built where the project's `wrangler.toml` looks for them. That
 # job ran other people's packages, so it may add nothing to what the commit holds, and no link: wrangler
 # would publish the file behind it, and on this machine that can be the key.
@@ -214,6 +212,8 @@ take_built_site() {
   mv "$CLOUDFLARE_BUILT_SITE" "$STATIC_SITE_DIRECTORY"
 }
 
+# complete_config: the values are written as JSON strings, which TOML reads the same way. Top-level keys go
+# first and tables last, because TOML gives a key to the table above it.
 complete_config() {
   if [ -n "${CLOUDFLARE_BUILT_SITE:-}" ]; then
     take_built_site

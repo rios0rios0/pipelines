@@ -55,26 +55,24 @@ func stripLine(line string, inBlock bool) (string, bool) {
 			continue
 		}
 		current := line[i]
-		if current == '\\' && inString {
+		switch {
+		case inString && current == '\\':
 			kept.WriteString(line[i:min(i+escapeWidth, len(line))])
 			i += escapeWidth
 			continue
-		}
-		if current == '"' {
+		case current == '"':
 			inString = !inString
-		} else if !inString {
-			// Block comments are handled HERE, in the same string-aware pass as
-			// `#` and `//`, not by a regex beforehand. A pre-pass would delete a
-			// `/* */` sequence sitting inside a quoted string and take any
-			// `var.<name>` after it on the line with it.
-			if strings.HasPrefix(line[i:], "/*") {
-				inBlock = true
-				i += len("/*")
-				continue
-			}
-			if current == '#' || strings.HasPrefix(line[i:], "//") {
-				break
-			}
+		case inString:
+		// Block comments are handled HERE, in the same string-aware pass as
+		// `#` and `//`, not by a regex beforehand. A pre-pass would delete a
+		// `/* */` sequence sitting inside a quoted string and take any
+		// `var.<name>` after it on the line with it.
+		case strings.HasPrefix(line[i:], "/*"):
+			inBlock = true
+			i += len("/*")
+			continue
+		case current == '#' || strings.HasPrefix(line[i:], "//"):
+			return kept.String(), false
 		}
 		kept.WriteByte(current)
 		i++

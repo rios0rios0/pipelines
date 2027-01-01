@@ -65,6 +65,7 @@ if ! command -v osv-scanner > /dev/null 2>&1; then
     case "$OSV_ARCH" in
       amd64) OSV_DIGEST_ARCH="AMD64" ;;
       arm64) OSV_DIGEST_ARCH="ARM64" ;;
+      *) ;;
     esac
     OSV_SHA256=$(pinned_digest OSV_SCANNER "$OSV_DIGEST_ARCH") || exit 1
 

@@ -375,7 +375,7 @@ jobs:
                   // "not_an_api_error" | tostring
                 end
             end' "${EXECUTION_FILE}" 2> /dev/null)" || kind='unreadable'
-          case "${kind}" in '' | *[!a-z_]*) kind='unrecognised' ;; esac
+          case "${kind}" in '' | *[!a-z_]*) kind='unrecognised' ;; *) ;; esac
           case "${kind}" in
             rate_limit) reason='The Claude account reached a usage or rate limit' ;;
             billing_error) reason='The Claude account has no credit left' ;;

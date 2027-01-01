@@ -99,6 +99,7 @@ jobs:
             refs/tags/*)
               VERSION=$(printf '%s' "${BUILD_SOURCEBRANCHNAME:-}" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+([.-][0-9]+)?' | head -n 1)
               ;;
+            *) ;;
           esac
           if [ -z "$VERSION" ] && echo -n "$COMMIT_SUBJECT" | grep -Eq "$REGEX"; then
             VERSION=$(echo "$COMMIT_SUBJECT" | sed -En "s/$REGEX/\3\5\8/p" | head -n 1)
@@ -160,6 +161,7 @@ jobs:
                   # One tag per version: the newest commit that bumps to it.
                   case "$COLLECTED" in
                     *" $BUMP "*) continue ;;
+                    *) ;;
                   esac
                   COLLECTED="$COLLECTED$BUMP "
                   BATCHED_RELEASES="$BUMP=$COMMIT${BATCHED_RELEASES:+ }$BATCHED_RELEASES"
@@ -185,6 +187,7 @@ jobs:
                 fi
               fi
               ;;
+            *) ;;
           esac
           if [ -n "$BATCHED_RELEASES" ]; then
             echo "Bump commits below HEAD with no tag yet, tagged oldest first on their own commits: $BATCHED_RELEASES"
@@ -285,6 +288,7 @@ jobs:
                         continue
                       fi
                       ;;
+                    *) ;;
                   esac
                   break
                 done

@@ -51,6 +51,7 @@ build_version() {
     else
       case "${BUILD_SOURCEBRANCH:-}" in
         refs/tags/?*) _bv_version="${BUILD_SOURCEBRANCH#refs/tags/}" ;;
+        *) ;;
       esac
     fi
   fi
@@ -65,6 +66,7 @@ build_version() {
 
   case "$_bv_version" in
     "" | *[[:space:]]* | *[[:cntrl:]]*) return 1 ;;
+    *) ;;
   esac
 
   printf '%s\n' "$_bv_version"
@@ -81,6 +83,7 @@ build_version() {
 build_arg_name_is_valid() {
   case "${1:-}" in
     "" | [!A-Za-z_]* | *[!A-Za-z0-9_]*) return 1 ;;
+    *) ;;
   esac
 
   return 0

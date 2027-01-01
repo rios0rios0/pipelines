@@ -226,6 +226,7 @@ go_minor_is_newer() {
   for _gm_part in "$_gm_t_major" "$_gm_t_minor" "$_gm_b_major" "$_gm_b_minor"; do
     case "$_gm_part" in
       '' | *[!0-9]*) return 1 ;;
+      *) ;;
     esac
   done
   [ "$_gm_t_major" -gt "$_gm_b_major" ] && return 0
@@ -401,6 +402,7 @@ fi
 EXIT_CODE="$(cat "$GOLANGCI_TMP/status" 2> /dev/null)"
 case "$EXIT_CODE" in
   '' | *[!0-9]*) EXIT_CODE=1 ;;
+  *) ;;
 esac
 
 # A binary whose export-data reader is older than the toolchain fails every package with

@@ -264,6 +264,7 @@ if [ -z "$CHANGED_FILES" ]; then
     "$AUTOUPDATE_PREFIX"*)
       PENDING_ENTRIES=$(git show "origin/$TARGET_BRANCH:CHANGELOG.md" 2>/dev/null | awk '/^##[[:space:]]*\[Unreleased\]/{inside=1;next} /^##[[:space:]]*\[/{inside=0} inside && /^[[:space:]]*[-*][[:space:]]/{print;exit}' || true)
       ;;
+    *) ;;
   esac
 
   if [ -n "$PENDING_ENTRIES" ]; then

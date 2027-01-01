@@ -498,6 +498,7 @@ for REQUIRED in $REQUIRE_CHECKS_NAMES; do
   # whose failure mode is "approve everything" does not get to rely on should.
   case "$FOUND" in
     '' | *[!0-9]*) FOUND=0 ;;
+    *) ;;
   esac
   if [ "$FOUND" -ne 0 ]; then
     echo "OK: $REQUIRED"

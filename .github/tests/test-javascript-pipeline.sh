@@ -232,6 +232,7 @@ make_project() {
       printf '{"name":"scripted","version":"1.0.0","devDependencies":{"prettier":"^3.9.6"},"scripts":{"format:check":"echo RAN_PROJECT_SCRIPT; exit 3"}}\n' > "$dir/package.json"
       printf '{"singleQuote":true}\n' > "$dir/.prettierrc"
       ;;
+    *) ;;
   esac
 
   printf 'const   a=1\n' > "$dir/bad.js"

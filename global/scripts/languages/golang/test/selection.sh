@@ -167,6 +167,7 @@ ALL"*)
       GO_TEST_SELECTION_REASON="$(printf '%s\n' "$selection_verdict" | awk -F '\t' '$1 == "ALL" { print $2; exit }')"
       return 0
       ;;
+    *) ;;
   esac
 
   selection_read="$(go_test_selection_documents_read "$selection_verdict")"

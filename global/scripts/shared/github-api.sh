@@ -70,6 +70,7 @@ github_api() {
           continue
         fi
         ;;
+      *) ;;
     esac
     break
   done

@@ -156,6 +156,7 @@ require_seconds() {
   eval "_rs_value=\${$_rn_variable:-}"
   case "$_rs_value" in
     '' | *[!0-9]*) fail "$_rn_variable must be a whole number of seconds, got '$_rs_value'. $NOTHING_CHANGED" ;;
+    *) ;;
   esac
 }
 
@@ -165,6 +166,7 @@ require_name() {
   _rq_name="$2"
   case "$_rq_name" in
     '' | -* | *[!A-Za-z0-9_-]*) fail "$_rq_title '$_rq_name' is no name (letters, digits, '-' and '_'). $NOTHING_CHANGED" ;;
+    *) ;;
   esac
 }
 
@@ -299,6 +301,7 @@ check() {
     || fail "the release may take $_ch_longest seconds and its sign-in ends after $ECS_SESSION_SECONDS. Shorten the limits, or raise \`aws_role_duration\` and the role's longest session. $NOTHING_CHANGED"
   case "${ECS_IMAGE:-}" in
     *[!A-Za-z0-9._/:@-]*) fail "ECS_IMAGE is no image reference: '$ECS_IMAGE'. $NOTHING_CHANGED" ;;
+    *) ;;
   esac
   case "$ECS_CHECK_URL" in
     '' | https://*) ;;
@@ -313,6 +316,7 @@ check() {
     require_name 'the service or task' "$_ch_name"
     case "$_ch_seen" in
       *" $_ch_name "*) fail "'$_ch_name' is named twice. $NOTHING_CHANGED" ;;
+      *) ;;
     esac
     _ch_seen="$_ch_seen$_ch_name "
     going_back || check_definition "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
@@ -345,12 +349,14 @@ check() {
           *) fail "ECS_DESIRED_COUNT names '${_ch_name%%=*}', which is not one of the services. $NOTHING_CHANGED" ;;
         esac
         ;;
+      *) ;;
     esac
   done
   for _ch_name in $ECS_SERVICES; do
     case "$(wanted_copies "$_ch_name")" in
       '') ;;
       0* | *[!0-9]* | ????*) fail "ECS_DESIRED_COUNT asks for no good number of copies of '$_ch_name': one number from 1 on, or one '<service>=<number>' a line. $NOTHING_CHANGED" ;;
+      *) ;;
     esac
   done
   [ "$_ch_bad" -eq 0 ] || fail "the files in '$ECS_DIRECTORY' may not be released; each reason is above. $NOTHING_CHANGED"
@@ -576,6 +582,7 @@ check_version_of_image() {
   _cv_name="${ECS_IMAGE%%@*}"
   case "${_cv_name##*/}" in
     *:*) _cv_name="${_cv_name%:*}" ;;
+    *) ;;
   esac
   # A digest wins over a tag that stands beside it.
   case "$ECS_IMAGE" in
@@ -1016,6 +1023,7 @@ while :; do
         check_address
       fi
       ;;
+    *) ;;
   esac
   if [ "$ADDRESS" = 'bad' ]; then
     if [ "$(state "$ECS_ADDRESS_SERVICE")" = 'changing' ]; then

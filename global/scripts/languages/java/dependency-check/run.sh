@@ -65,21 +65,25 @@ datafeedUrl="${NVD_DATAFEED_URL:-}"
 # key at all, because the datafeed fallback below would never engage.
 case "${NVD_API_KEY:-}" in
   '$('*) NVD_API_KEY='' ;;
+  *) ;;
 esac
 case "${NVD_DATAFEED_URL:-}" in
   '$('*) datafeedUrl='' ;;
+  *) ;;
 esac
 export NVD_API_KEY
 
 apiMaxAgeDays="${NVD_API_MAX_AGE_DAYS:-7}"
 case "$apiMaxAgeDays" in
   '$('*) apiMaxAgeDays=7 ;;
+  *) ;;
 esac
 case "$apiMaxAgeDays" in
   ''|*[!0-9]*)
     echo "ERROR: NVD_API_MAX_AGE_DAYS must be a whole number of days; got '$apiMaxAgeDays'."
     exit 1
     ;;
+  *) ;;
 esac
 
 # A run that populated the database all the way through leaves this marker behind; one killed

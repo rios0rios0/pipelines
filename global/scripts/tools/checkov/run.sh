@@ -397,6 +397,7 @@ PY
           fi
         fi
         ;;
+      *) ;;
     esac
   done
   exec 3<&-

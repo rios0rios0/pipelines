@@ -54,7 +54,7 @@ ci_repo() {
 # Whether $1 is a word of the list $2.
 is_listed() {
   local word="$1" words="$2"
-  case " $words " in *" $word "*) return 0 ;; esac
+  case " $words " in *" $word "*) return 0 ;; *) ;; esac
   return 1
 }
 
@@ -160,7 +160,7 @@ echo "Every consumable .mk is a recorded decision"
 WRITES_ONLY_REPORTS='dotnet java javascript php ruby static'
 for mk in "$SCRIPTS_DIR"/makefiles/*.mk; do
   lang="$(basename "$mk" .mk)"
-  case " $WRITES_ONLY_REPORTS " in *" $lang "*) continue ;; esac
+  case " $WRITES_ONLY_REPORTS " in *" $lang "*) continue ;; *) ;; esac
   assert_true "$lang ships a fragment, or belongs on the writes-only-reports list" \
     "[ -f '$SCRIPTS_DIR/global/gitignore/$lang' ]"
 done

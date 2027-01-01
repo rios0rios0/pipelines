@@ -150,6 +150,7 @@ yaml_query() {
 for variable in $(compgen -e); do
   case "$variable" in
     DART_* | FLUTTER_* | PUB_* | PREFIX | REPORT_PATH | GITHUB_PATH | TF_BUILD) unset "$variable" ;;
+    *) ;;
   esac
 done
 HERMETIC_HOME="$WORK_DIR/home"

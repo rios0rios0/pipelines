@@ -71,6 +71,7 @@ run_template() {
   case "$name" in
     github) shell+=(-eo pipefail) ;;
     gitlab) shell=(sh -e) ;;
+    *) ;;
   esac
   SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$name.sh"
 }

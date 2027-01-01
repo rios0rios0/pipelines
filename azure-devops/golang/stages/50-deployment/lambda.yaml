@@ -299,9 +299,11 @@ stages:
                     # passed to `sam` unless it holds a real value.
                     case "${STACK_NAME:-}" in
                       '$('*) STACK_NAME='' ;;
+                      *) ;;
                     esac
                     case "${PARAMETER_OVERRIDES:-}" in
                       '$('*) PARAMETER_OVERRIDES='' ;;
+                      *) ;;
                     esac
 
                     # Build the command as positional parameters and run it directly. Assembling a
@@ -355,9 +357,11 @@ stages:
               # passed to `sam` unless it holds a real value.
               case "${STACK_NAME:-}" in
                 '$('*) STACK_NAME='' ;;
+                *) ;;
               esac
               case "${PARAMETER_OVERRIDES:-}" in
                 '$('*) PARAMETER_OVERRIDES='' ;;
+                *) ;;
               esac
 
               # Build the command as positional parameters and run it directly. Assembling a

@@ -622,6 +622,7 @@ jobs:
             [2-9] | [1-9][0-9])
               if [ "$TEST_SHARDS" -le "$TEST_SHARDS_MAX" ]; then valid='yes'; fi
               ;;
+            *) ;;
           esac
           if [ -z "$valid" ]; then
             echo "::error::test_shards is '$TEST_SHARDS', but it takes a whole number from 1 to $TEST_SHARDS_MAX"
@@ -653,6 +654,7 @@ jobs:
               [1-9] | [1-9][0-9])
                 if [ -d "$entry" ] && [ "$name" -le "$TEST_SHARDS" ]; then expected='yes'; fi
                 ;;
+              *) ;;
             esac
             [ -n "$expected" ] || unexpected="$unexpected $name"
           done

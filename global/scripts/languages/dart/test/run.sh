@@ -99,6 +99,7 @@ fi
 # A shard hands its events over; the reports are written where they are joined.
 case "$DART_TEST_SHARD" in
   '' | merged) dart_global_activate junitreport tojunit ;;
+  *) ;;
 esac
 
 echo ""

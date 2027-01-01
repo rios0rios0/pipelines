@@ -414,7 +414,7 @@ terraform_init_take_retry_budget() {
     return 0
   fi
   terraform_init_spent="$(cat "${TF_INIT_RETRY_SPENT_FILE}" 2> /dev/null)"
-  case "${terraform_init_spent}" in '' | *[!0-9]*) terraform_init_spent=0 ;; esac
+  case "${terraform_init_spent}" in '' | *[!0-9]*) terraform_init_spent=0 ;; *) ;; esac
   terraform_init_left=$((${TF_INIT_RETRY_BUDGET:-300} - terraform_init_spent))
   if [ "${terraform_init_left}" -le 0 ]; then
     return 1

@@ -353,6 +353,7 @@ uses_reference_exemption() {
       echo "local"
       return 0
       ;;
+    *) ;;
   esac
   _ref_sha=${_ref_uses##*@}
   if [ "$_ref_sha" != "$_ref_uses" ] && printf '%s' "$_ref_sha" | grep -Eq '^[0-9a-f]{40}$'; then
@@ -416,6 +417,7 @@ multicriteria_id_taken() {
   _it_taken="$2"
   case ",$_it_taken," in
     *",$_it_id,"*) return 0 ;;
+    *) ;;
   esac
   has_sonar_property "sonar.issue.ignore.multicriteria.$_it_id.ruleKey"
 }

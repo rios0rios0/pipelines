@@ -223,6 +223,7 @@ while :; do
       ?*)
         remove_asset "${landed%% *}"
         ;;
+      *) ;;
     esac
   fi
   if [ "$try" -ge "$attempts" ]; then

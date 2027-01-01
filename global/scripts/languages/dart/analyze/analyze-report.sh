@@ -67,6 +67,7 @@ resolve_walk() {
         [ -n "$_rw_path" ] || _rw_path=/
         continue
         ;;
+      *) ;;
     esac
     if [ "$_rw_path" = / ]; then _rw_next="/$_rw_name"; else _rw_next="$_rw_path/$_rw_name"; fi
     if [ -L "$_rw_next" ] && [ "$_rw_depth" -lt 40 ] && _rw_target="$(readlink "$_rw_next")"; then

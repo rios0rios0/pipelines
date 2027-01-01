@@ -117,6 +117,7 @@ python_findings() {
     [[ -f "$root/$path" ]] || continue
     case "$path" in
       *.py | *.pyi | *.pyw | *.ipynb) echo "$path: a Python source file" ;;
+      *) ;;
     esac
     if head -n 1 "$root/$path" 2> /dev/null | grep -qE '^#!.*python'; then
       echo "$path: a Python shebang"

@@ -92,6 +92,7 @@ case "$REPOSITORY_VISIBILITY" in
     echo "::notice::Build provenance is not attested: ${GITHUB_REPOSITORY} is ${REPOSITORY_VISIBILITY}, and artifact attestations for a private or internal repository need GitHub Enterprise Cloud. This pipeline attests the releases of public repositories."
     decide false
     ;;
+  *) ;;
 esac
 
 # 2. An OIDC token. Its absence is the common case -- every caller before it granted

@@ -123,6 +123,7 @@ if [ -n "${FLY_MACHINE_COUNT:-}" ]; then
       echo "Nothing has been deployed. Check the value for stray whitespace or quotes." >&2
       exit 1
       ;;
+    *) ;;
   esac
 fi
 

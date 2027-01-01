@@ -95,6 +95,7 @@ case "$TOTAL_COUNT$RESULT_COUNT" in
     echo "ERROR: could not count the findings in $*." >&2
     exit 1
     ;;
+  *) ;;
 esac
 SUPPRESSED=$((TOTAL_COUNT - RESULT_COUNT))
 

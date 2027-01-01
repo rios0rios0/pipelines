@@ -109,6 +109,7 @@ if [ -z "$RG_TAG" ]; then
   else
     case "${BUILD_SOURCEBRANCH:-}" in
       refs/tags/?*) RG_TAG="${BUILD_SOURCEBRANCH#refs/tags/}" ;;
+      *) ;;
     esac
   fi
 fi

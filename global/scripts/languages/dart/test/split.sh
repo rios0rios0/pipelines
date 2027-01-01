@@ -69,6 +69,7 @@ dart_split_number() {
   _dsn_most="$3"
   case "$_dsn_value" in
     [1-9] | [1-9][0-9]) [ "$_dsn_value" -le "$_dsn_most" ] && return 0 ;;
+    *) ;;
   esac
   dart_split_error "$_dsn_name is '$_dsn_value', but it takes a whole number from 1 to $_dsn_most"
   return 1
@@ -95,6 +96,7 @@ dart_split_validate() {
         dart_split_error "test_args holds '$_dsv_argument', which test_shards and test_files_per_process decide themselves"
         return 1
         ;;
+      *) ;;
     esac
   done
   unset _dsv_argument
@@ -400,6 +402,7 @@ dart_split_merge() {
     _dsm_shard="${_dsm_dir##*/}"
     case "$_dsm_shard" in
       [1-9] | [1-9][0-9]) [ "$_dsm_shard" -le "$DART_TEST_SHARDS" ] && continue ;;
+      *) ;;
     esac
     dart_split_error "'$_dsm_shard' was handed over beside shards 1 to $DART_TEST_SHARDS, and no shard of this run is called that"
     _dsm_result=1

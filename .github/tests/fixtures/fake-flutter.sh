@@ -25,7 +25,7 @@ set -u
 [[ "${1:-}" = 'test' ]] || { echo 'Flutter 3.50.4'; exit 0; }
 entries=()
 for argument in "${@:2}"; do
-  case "$argument" in *.dart) entries+=("$argument") ;; esac
+  case "$argument" in *.dart) entries+=("$argument") ;; *) ;; esac
 done
 [[ "${#entries[@]}" -gt 0 ]] || mapfile -t entries < <(find test -name '*_test.dart' | sort)
 

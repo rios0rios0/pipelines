@@ -44,6 +44,7 @@ integration_env_apply() {
     integration_env_line="${integration_env_line%"$(printf '\r')"}"
     case "$integration_env_line" in
       '' | '#'*) continue ;;
+      *) ;;
     esac
     case "$integration_env_line" in
       *[![:space:]]*) ;;
@@ -55,6 +56,7 @@ integration_env_apply() {
         echo "GO_TEST_INTEGRATION_ENV line $integration_env_line_number is not NAME=value (NAME: letters, digits and underscores, not starting with a digit)" >&2
         return 1
         ;;
+      *) ;;
     esac
     # shellcheck disable=SC2163  # exports the NAME=value the line holds, by design
     export "$integration_env_line"

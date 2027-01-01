@@ -208,6 +208,7 @@ gitlab_includes() {
       "$REMOTE_PREFIX"*) printf '%s\n' "${entry#"$REMOTE_PREFIX"}" ;;
       /*) printf '%s\n' "${entry#/}" ;;
       ?*) printf '%s\n' "$entry" ;;
+      *) ;;
     esac
   done < <("$YQ" eval '(.include // []) | ((select(tag == "!!seq") | .[]), select(tag != "!!seq")) | (select(tag == "!!str") // .remote // .local // "")' "$SCRIPTS_DIR/$document" 2> /dev/null)
 }
@@ -302,6 +303,7 @@ gitlab_lines() {
         fi
       done
       ;;
+    *) ;;
   esac
 }
 

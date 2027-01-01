@@ -52,6 +52,7 @@ list_main_dirs_with_grep() {
     [[ -n "$file" ]] || continue
     case "$file" in
       *_test.go) continue ;;
+      *) ;;
     esac
     if grep -qE '^package[[:space:]]+main([[:space:]]|//|/\*|$)' "$file"; then
       dirname "$file"

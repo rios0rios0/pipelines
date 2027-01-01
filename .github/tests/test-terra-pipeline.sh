@@ -188,6 +188,7 @@ unforwarded_stages() {
         forwarded=0
         ;;
       "$POOL_FORWARD") forwarded=1 ;;
+      *) ;;
     esac
   done < "$template_file"
   [[ "$forwarded" -eq 1 ]] || echo "$current"
@@ -215,6 +216,7 @@ stage_pool_gaps() {
       *)
         case "${line%%#*}" in
           *pool:*) echo "a pool set some other way: $line" ;;
+          *) ;;
         esac
         ;;
     esac

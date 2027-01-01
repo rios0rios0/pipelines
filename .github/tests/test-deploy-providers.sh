@@ -2088,6 +2088,7 @@ while IFS=$'\t' read -r wiring_file wiring_needs; do
       base="${wiring_file%%-*}"
       wiring_expected="\${{ format('{{\"$base\":{0},\"deployment-release-guard\":{1}}}', toJSON(needs.$base), toJSON(needs.deployment-release-guard)) }}"
       ;;
+    *) ;;
   esac
   assert_equals "require-checks: $wiring_file hands the gate its job's needs" \
     "$wiring_expected" "$wiring_needs"

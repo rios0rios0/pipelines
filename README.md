@@ -775,7 +775,9 @@ Workers, `deployment > cloudflare` does this:
 3. It completes the project's own `wrangler.toml`: the name of the Worker, its `workers.dev` address
    (off, unless that is the address you gave) and the variables `worker_vars` names. They come from
    the build, so the code and the bundle get the same value. The project's file must not set any of
-   these, nor a route: connect the domain to the Worker once, by hand.
+   these, nor a route: connect the domain to the Worker once, by hand. Everything else in the file is
+   the same for both Workers, bindings included: with a database or a KV namespace in it, staging reads
+   and writes the same data as production.
 4. It publishes, and waits until the address answers the new version five times in a row.
 5. It runs `verify_command`. When a production release fails or is cancelled after it began to publish,
    `rollback_on_failure` makes the version before it live again, unless another run published

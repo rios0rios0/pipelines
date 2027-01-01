@@ -116,10 +116,10 @@ holds "publishes production from its folder, at no second address and with the 4
 holds "names no route and no domain" "! grep -qE 'route|domain|pattern' '$WORK/site/wrangler.json'"
 guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com'
 holds "publishes staging to its own Worker, at its own host alone" \
-  "jq -e '.name == \"example-staging\" and .env.staging.name == \"example-staging\" and .env.staging.workers_dev == false' '$WORK/site/wrangler.json' > /dev/null"
+  "jq -e '.name == \"example-staging\" and .workers_dev == false and (has(\"env\") | not)' '$WORK/site/wrangler.json' > /dev/null"
 guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://example-staging.account.workers.dev'
 holds "and at its workers.dev address when that is the one named" \
-  "jq -e '.env.staging.workers_dev and .workers_dev' '$WORK/site/wrangler.json' > /dev/null"
+  "jq -e '.workers_dev' '$WORK/site/wrangler.json' > /dev/null"
 rm -f "$WORK/site/wrangler.json"; : > "$WORK/site/wrangler.toml"
 guard configure
 refused "to replace the project's own configuration" 'has a wrangler.toml of its own'
@@ -193,8 +193,23 @@ else
 fi
 holds "prints no value" "! grep -q 'api.example.com' <<< \"\$OUT\""
 complete SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com' CLOUDFLARE_WORKER_VARS='API_URL' API_URL='https://api.example.com'
-holds "completes it for staging, with the variables an environment does not inherit" \
-  "[ '$(toml '[.name, .env.staging.name, .env.staging.vars.API_URL]')' = '[\"example-staging\",\"example-staging\",\"https://api.example.com\"]' ]"
+holds "completes it for staging" \
+  "[ '$(toml '[.name, .vars.API_URL, has("env")]')' = '[\"example-staging\",\"https://api.example.com\",false]' ]"
+# What a Worker gets is the part of the file that the command selects: with `--env`, wrangler leaves out
+# the bindings and `define` of the top level, and only warns.
+published() {
+  printf '%s\n\n[define]\nFLAG = "1"\n\n[[kv_namespaces]]\nbinding = "CACHE"\nid = "fixture"\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
+  guard complete SITE_ENVIRONMENT="$1" SITE_URL="https://$1.example.com"
+  (cd "$WORK/site" && env SCRIPTS_DIR="$SCRIPTS_DIR" DEPLOY_DRY_RUN='true' DEPLOY_ENVIRONMENT="$1" CLOUDFLARE_TARGET='workers' \
+    CLOUDFLARE_STAGING_WORKER='example-staging' CLOUDFLARE_PRODUCTION_WORKER='example' \
+    CLOUDFLARE_API_TOKEN='fixture-token-placeholder' CLOUDFLARE_ACCOUNT_ID='fixture' \
+    sh "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh") > /dev/null 2>&1
+  selected="$(sed -n 's/.* --env \([^ ]*\).*/\1/p' "$WORK/site/build/reports/deploy-cloudflare/command.txt")"
+  toml "$([ -z "$selected" ] || echo ".env[\"$selected\"] | ")[.name, .kv_namespaces[0].binding, .define.FLAG]"
+}
+holds "gives both Workers the bindings and constants of the project" \
+  "[ '$(published staging) $(published production)' = '[\"example-staging\",\"CACHE\",\"1\"] [\"example\",\"CACHE\",\"1\"]' ]"
+rm -rf "$WORK/site/build"
 complete CLOUDFLARE_WORKER_VARS='API_URL' API_URL=''
 refused 'a variable that is empty, naming it' 'worker_vars names API_URL, which is empty'
 complete CLOUDFLARE_WORKER_VARS='API-URL'

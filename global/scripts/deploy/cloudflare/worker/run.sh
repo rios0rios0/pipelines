@@ -8,9 +8,9 @@
 #                      version, a Worker that is missing or closed to this token, and a token that
 #                      reaches more than its Workers. Writes
 #                      `version_id`, the version now live, to GITHUB_OUTPUT.
-#   run.sh configure   write `wrangler.json` in the current folder, for `wrangler deploy` (production)
-#                      or `wrangler deploy --env staging`. It names no route and no domain, so a
-#                      deployment leaves them as they are. For a site of plain files.
+#   run.sh configure   write `wrangler.json` in the current folder, for `wrangler deploy`. It names
+#                      no route and no domain, so a deployment leaves them as they are. For a site of
+#                      plain files.
 #   run.sh complete    the same for a project with code of its own: write into the project's own
 #                      `wrangler.toml` what differs between staging and production, which is the name of
 #                      the Worker, its second addresses and the variables CLOUDFLARE_WORKER_VARS names.
@@ -182,11 +182,8 @@ configure() {
     workers_dev='true'
   fi
   # The settings the browser checks serve the folder with, so that both answer the same way.
-  jq --arg directory "./$STATIC_SITE_DIRECTORY" --arg worker "$worker" --arg environment "$SITE_ENVIRONMENT" \
-    --argjson workers_dev "$workers_dev" \
-    '.assets.directory = $directory
-     | {name: $worker, workers_dev: $workers_dev, preview_urls: false} as $own
-     | . + $own + if $environment == "production" then {} else {env: {($environment): $own}} end' \
+  jq --arg directory "./$STATIC_SITE_DIRECTORY" --arg worker "$worker" --argjson workers_dev "$workers_dev" \
+    '.assets.directory = $directory | . + {name: $worker, workers_dev: $workers_dev, preview_urls: false}' \
     "$(dirname "$(realpath "$0")")/../../../languages/static/browser/worker.json" > wrangler.json
 }
 
@@ -218,17 +215,11 @@ complete_config() {
 "
   done
 
-  own="name = \"$worker\"
-workers_dev = $workers_dev
-preview_urls = false
-"
+  # No `[env.staging]`: wrangler would leave the project's bindings and `define` out of staging.
   {
-    printf '%s\n' "$own"
+    printf 'name = "%s"\nworkers_dev = %s\npreview_urls = false\n\n' "$worker" "$workers_dev"
     cat wrangler.toml
     printf '\n[vars]\n%s' "$vars"
-    if [ "$SITE_ENVIRONMENT" != 'production' ]; then
-      printf '\n[env.%s]\n%s\n[env.%s.vars]\n%s' "$SITE_ENVIRONMENT" "$own" "$SITE_ENVIRONMENT" "$vars"
-    fi
   } > wrangler.toml.new
   mv wrangler.toml.new wrangler.toml
   echo "wrangler.toml publishes to '$worker', with the variables: ${CLOUDFLARE_WORKER_VARS:-none}"

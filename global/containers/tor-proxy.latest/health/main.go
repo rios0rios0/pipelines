@@ -19,6 +19,7 @@ func doRequest(site string) string {
 		if errHttpClient != nil {
 			logger.Errorf("HTTP Client creation returned an error... %s", errHttpClient)
 		} else {
+			defer func() { _ = result.Body.Close() }()
 			body, errReading := ioutil.ReadAll(result.Body)
 			if errReading != nil {
 				logger.Errorf("It wasn't able to parse the body response... %s", errReading)

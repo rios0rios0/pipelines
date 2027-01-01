@@ -22,6 +22,12 @@ const (
 	sonarProjectDir = "SONAR_PROJECT_DIR"
 )
 
+// stepDirectoryKey is where a step says in which folder it runs.
+const stepDirectoryKey = "working-directory"
+
+// missing ends the finding about a thing that is not there.
+const missing = " is missing entirely"
+
 // projectScript is where the scripts that drive a project's own toolchain live.
 const projectScript = "/global/scripts/languages/"
 
@@ -138,7 +144,7 @@ func (c *checker) checkWorkflows() error {
 	for _, name := range names {
 		path := filepath.Join(c.root, ".github", "workflows", name)
 		if !isFile(path) {
-			c.emit("declared", name+" is missing entirely")
+			c.emit("declared", name+missing)
 			continue
 		}
 		document, err := yamldoc.Load(path, yamldoc.Options{})
@@ -189,7 +195,7 @@ func (c *checker) checkWorkflowStep(where, job string, step *yamldoc.Node) {
 	uses := text(step.Get("uses"))
 	with := step.Get("with")
 	if repositoryWide()[job] {
-		if with.Has("working_directory") || step.Has("working-directory") {
+		if with.Has("working_directory") || step.Has(stepDirectoryKey) {
 			c.emit("repository_wide", where+" scopes a repository-wide scan to the project")
 		}
 		return
@@ -208,7 +214,7 @@ func (c *checker) checkWorkflowStep(where, job string, step *yamldoc.Node) {
 	script := text(step.Get("run"))
 	c.checkSonar(where, step, script)
 	if script != "" && (projectCommand.MatchString(script) || strings.Contains(script, projectScript)) &&
-		!step.Get("working-directory").Is(scope) {
+		!step.Get(stepDirectoryKey).Is(scope) {
 		lines := filetext.Lines(strings.TrimSpace(script))
 		c.emit("threaded", fmt.Sprintf("%s: a project command runs in the workspace root: %s",
 			where, strings.TrimSpace(lines[len(lines)-1])))
@@ -227,7 +233,7 @@ func stageName(uses string) string {
 }
 
 func (c *checker) checkRuby(where string, with *yamldoc.Node) {
-	if !with.Get("working-directory").Is(scope) {
+	if !with.Get(stepDirectoryKey).Is(scope) {
 		c.emit("threaded", where+": ruby/setup-ruby has no `working-directory`")
 	}
 	version := with.Get("ruby-version").StrOr("")
@@ -258,7 +264,7 @@ func (c *checker) checkSonar(where string, step *yamldoc.Node, script string) {
 	if !strings.Contains(strings.ReplaceAll(script, `\`, "/"), sonarRunner) {
 		return
 	}
-	if step.Has("working-directory") {
+	if step.Has(stepDirectoryKey) {
 		c.emit("sonar", where+": the Sonar scan is scoped to the project, so it stops analysing the rest of "+
 			"the repository")
 	}
@@ -292,7 +298,7 @@ func (c *checker) checkActions() error {
 	for _, relative := range actions() {
 		path := filepath.Join(c.root, relative)
 		if !isFile(path) {
-			c.emit("declared", relative+" is missing entirely")
+			c.emit("declared", relative+missing)
 			continue
 		}
 		document, err := yamldoc.Load(path, yamldoc.Options{})
@@ -319,7 +325,7 @@ func (c *checker) checkActionStep(where string, step *yamldoc.Node) {
 	}
 	script := text(step.Get("run"))
 	if script != "" && (projectCommand.MatchString(script) || strings.Contains(script, projectScript)) &&
-		!step.Get("working-directory").Is(scope) {
+		!step.Get(stepDirectoryKey).Is(scope) {
 		c.emit("threaded", where+": a project command runs in the workspace root")
 	}
 }
@@ -330,7 +336,7 @@ func (c *checker) checkActionStep(where string, step *yamldoc.Node) {
 func (c *checker) checkSonarRunner() error {
 	path := filepath.Join(c.root, sonarRunner)
 	if !isFile(path) {
-		c.emit("sonar", sonarRunner+" is missing entirely")
+		c.emit("sonar", sonarRunner+missing)
 		return nil
 	}
 	runner, err := os.ReadFile(path)

@@ -20,6 +20,9 @@ const (
 	analysisOutput   = "steps.analyze.outputs.sarif-output"
 )
 
+// forgivenKey lets a step fail without failing its job.
+const forgivenKey = "continue-on-error"
+
 // actionPathReference is how a step reaches a script: through the directory
 // the runner unpacked the action into.
 var actionPathReference = regexp.MustCompile(`\$GITHUB_ACTION_PATH/([^"[:space:]]+)`)
@@ -93,7 +96,7 @@ func checkComposite(actionPath, root string, output io.Writer) error {
 	c.checkGate(actionPath, root)
 	c.checkUpload()
 	for index, step := range c.steps {
-		if step.Get("continue-on-error").Truthy() && index != c.upload {
+		if step.Get(forgivenKey).Truthy() && index != c.upload {
 			c.report(
 				fmt.Sprintf("step %d (%s) is continue-on-error; only the upload may be", index, step.Get("name").Str()),
 			)
@@ -131,7 +134,7 @@ func (c *composite) checkGate(actionPath, root string) {
 	if step.Has("if") {
 		c.report("the gate step carries an if:, so something can skip it")
 	}
-	if step.Get("continue-on-error").Truthy() {
+	if step.Get(forgivenKey).Truthy() {
 		c.report("the gate step is continue-on-error, so a finding fails nothing")
 	}
 	if !strings.Contains(step.Get("env").StrOr("")+run, analysisOutput) {
@@ -250,7 +253,7 @@ func (c *composite) checkUpload() {
 	}
 	step := c.steps[c.upload]
 	condition := step.Get("if").StrOr("")
-	if !step.Get("continue-on-error").IsTrue() {
+	if !step.Get(forgivenKey).IsTrue() {
 		c.report("the upload step is not continue-on-error, so a refused upload fails the job")
 	}
 	if !strings.Contains(condition, "always()") {

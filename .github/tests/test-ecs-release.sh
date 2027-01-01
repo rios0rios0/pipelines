@@ -58,15 +58,16 @@ STAND_INS="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$WORK_DIR/runner:$PATH"
 
 # definition <name> [jq filter]: a good definition of one container, changed by the filter.
 definition() {
-  mkdir -p "$PROJECT/ecs/$1"
-  jq -n --arg family "shop-$1" '{
+  local definition_name="$1" filter="${2:-}"
+  mkdir -p "$PROJECT/ecs/$definition_name"
+  jq -n --arg family "shop-$definition_name" '{
     family: $family, networkMode: "awsvpc", requiresCompatibilities: ["FARGATE"], cpu: "256", memory: "512",
     containerDefinitions: [{
       name: "app", image: "<IMAGE>", stopTimeout: 90,
       environment: [{name: "LOG_LEVEL", value: "info"}],
       secrets: [{name: "DATABASE_URL", valueFrom: "/shop/DATABASE_URL"}],
       logConfiguration: {logDriver: "awslogs", options: {"awslogs-group": "/shop", "awslogs-stream-prefix": "once"}}
-    }]}' | jq "${2:-.}" > "$PROJECT/ecs/$1/task-definition.json"
+    }]}' | jq "${filter:-.}" > "$PROJECT/ecs/$definition_name/task-definition.json"
 }
 
 # fresh: a project with the services web and worker, two and one copies, and a one-time task.
@@ -97,9 +98,9 @@ run() {
 }
 failed() { [[ "$STATUS" -ne 0 && "$STATUS" -ne 124 ]]; }
 passed() { [[ "$STATUS" -eq 0 ]]; }
-says() { grep -qF -- "$1" <<< "$OUT"; }
-asked() { grep -qE -- "$1" <<< "$ARGV"; }
-output() { sed -n "s/^$1=//p" "$FAKE/output"; }
+says() { local sentence="$1"; grep -qF -- "$sentence" <<< "$OUT"; }
+asked() { local pattern="$1"; grep -qE -- "$pattern" <<< "$ARGV"; }
+output() { local key="$1"; sed -n "s/^$key=//p" "$FAKE/output"; }
 changed_nothing() { [[ -z "$(grep 'ecs update-service' <<< "$ARGV" | grep -v -- '--generate-cli-skeleton')" ]]; }
 
 echo 'Test 1: "stable" is not "released"'
@@ -141,11 +142,12 @@ run deploy
 assert 'blue/green reaches Amazon as it is written' grep -qx '{"strategy":"BLUE_GREEN","bakeTimeInMinutes":5}' "$FAKE/web.way"
 assert 'each service has its own way' grep -q '"maximumPercent":100' "$FAKE/worker.way"
 refused_way() { # refused_way <description> <JSON> <sentence>
+  local description="$1" settings="$2" sentence="$3"
   fresh
-  echo "$2" > "$PROJECT/ecs/web/service.json"
+  echo "$settings" > "$PROJECT/ecs/web/service.json"
   run check
-  assert "refused: $1" failed
-  assert "  and it says why" says "$3"
+  assert "refused: $description" failed
+  assert "  and it says why" says "$sentence"
 }
 refused_way 'blue/green without a bake time' '{"deploymentConfiguration": {"strategy": "BLUE_GREEN"}}' 'bakeTimeInMinutes'
 refused_way 'rolling without its percentages' '{"deploymentConfiguration": {"strategy": "ROLLING"}}' 'minimumHealthyPercent'
@@ -308,11 +310,12 @@ assert '  nor when the registry answers that it is another version' failed
 
 echo 'Test 9: secrets'
 refused() { # refused <description> <jq filter> <sentence>
+  local description="$1" filter="$2" sentence="$3"
   fresh
-  definition web "$2"
+  definition web "$filter"
   run check
-  assert "refused: $1" failed
-  assert '  and it says why' says "$3"
+  assert "refused: $description" failed
+  assert '  and it says why' says "$sentence"
   assert '  without the value' not says "$SENTINEL"
 }
 for name in JWT_SECRET DB_PASSWORD GITHUB_TOKEN STRIPE_API_KEY SIGNING_KEY SENTRY_DSN DATABASE_URL; do
@@ -412,7 +415,7 @@ for file in "$ACTION" "$WORKFLOW"; do
 done
 
 echo 'Test 13: the action and the workflow'
-inputs_of() { awk '/^(  workflow_call:|inputs:)/{on=1} /^(    outputs:|outputs:|jobs:)/{on=0} on' "$1" | sed -nE "s/^ {$2}([a-z_]+):\$/\1/p" | sort; }
+inputs_of() { local interface_file="$1" indent="$2"; awk '/^(  workflow_call:|inputs:)/{on=1} /^(    outputs:|outputs:|jobs:)/{on=0} on' "$interface_file" | sed -nE "s/^ {$indent}([a-z_]+):\$/\1/p" | sort; }
 handed="$(sed -n "/50-deployment\/ecs@/,/^    needs:/s/^          \([a-z_]*\): .*/\1/p" "$WORKFLOW" | sort)"
 assert 'the workflow hands over only inputs that the action has' test -z "$(comm -23 <(echo "$handed") <(inputs_of "$ACTION" 2))"
 read_by_script="$(sed -nE 's/^#   (ECS_[A-Z_]+|ECR_REPOSITORY).*/\1/p' "$RUN_SH" | sort -u)"
@@ -422,7 +425,7 @@ for step in 'check$' 'deploy/ecs/run.sh deploy'; do
   missing="$(comm -23 <(grep -vE 'POLL|ROLLBACK|REGISTRY_' <<< "$read_by_script") <(sort <<< "$given"))"
   assert "the step '$step' hands over every setting of the script" test -z "$missing"
 done
-line_of() { grep -nE "$1" "$ACTION" | head -1 | cut -d: -f1; }
+line_of() { local pattern="$1"; grep -nE "$pattern" "$ACTION" | head -1 | cut -d: -f1; }
 assert 'the files are checked before the sign-in' test "$(line_of "name: 'Check'")" -lt "$(line_of 'configure-aws-credentials')"
 assert 'there is no input for a key of Amazon' not grep -qiE '^ +(aws_)?(access|secret).*key' "$ACTION" "$WORKFLOW"
 assert 'the job asks for the short-lived identity' grep -q "id-token: 'write'" "$WORKFLOW"
@@ -562,7 +565,8 @@ echo 'Test 16: only merged code or a release tag is ever checked out'
 REFUSE="$SCRIPTS_DIR/github/global/stages/50-deployment/ecs/refuse-ref.sh"
 OUT=''
 may_release() { # may_release <event> <ref> [default branch]
-  env -i PATH="$PATH" GITHUB_EVENT_NAME="$1" GITHUB_REF="$2" DEFAULT_BRANCH="${3-main}" "$REFUSE"
+  local event_name="$1" ref_name="$2"
+  env -i PATH="$PATH" GITHUB_EVENT_NAME="$event_name" GITHUB_REF="$ref_name" DEFAULT_BRANCH="${3-main}" "$REFUSE"
 }
 for event in push workflow_dispatch; do
   assert "$event on the default branch is released" may_release "$event" refs/heads/main

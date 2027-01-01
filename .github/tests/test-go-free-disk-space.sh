@@ -189,7 +189,8 @@ else
   FORWARDED='${{ parameters.FREE_DISK_SPACE }}'
   CONDITION='${{ if eq(parameters.FREE_DISK_SPACE, true) }}'
   declared() {
-    "$YQ" eval '.parameters[] | select(.name == "FREE_DISK_SPACE") | .type + "|" + (.default | tostring)' "$1"
+    local template="$1"
+    "$YQ" eval '.parameters[] | select(.name == "FREE_DISK_SPACE") | .type + "|" + (.default | tostring)' "$template"
   }
 
   # when

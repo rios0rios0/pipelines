@@ -70,11 +70,12 @@ chmod +x "$TEST_DIR/bin/terraform" "$TEST_DIR/bin/sleep"
 
 # new_dir <name> <failures before success>
 new_dir() {
-  mkdir -p "$TEST_DIR/$1"
-  echo "$2" > "$TEST_DIR/$1/.fails"
-  : > "$TEST_DIR/$1/.calls"
+  local directory_name="$1" failures="$2"
+  mkdir -p "$TEST_DIR/$directory_name"
+  echo "$failures" > "$TEST_DIR/$directory_name/.fails"
+  : > "$TEST_DIR/$directory_name/.calls"
 }
-calls() { wc -l < "$TEST_DIR/$1/.calls" | tr -d ' '; }
+calls() { local directory_name="$1"; wc -l < "$TEST_DIR/$directory_name/.calls" | tr -d ' '; }
 sleeps() { if [ -f "$TEST_DIR/sleeps" ]; then paste -sd' ' "$TEST_DIR/sleeps"; else echo ''; fi; }
 total_sleep() { if [ -f "$TEST_DIR/sleeps" ]; then awk '{ s += $1 } END { print s + 0 }' "$TEST_DIR/sleeps"; else echo 0; fi; }
 
@@ -83,9 +84,11 @@ total_sleep() { if [ -f "$TEST_DIR/sleeps" ]; then awk '{ s += $1 } END { print 
 # `<dir> <rc>` line per directory.
 run_dirs() {
   local -a vars=()
-  while [ "$1" != '--' ]; do
-    vars+=("$1")
+  local variable="$1"
+  while [ "$variable" != '--' ]; do
+    vars+=("$variable")
     shift
+    variable="$1"
   done
   shift
   rm -f "$TEST_DIR/sleeps"

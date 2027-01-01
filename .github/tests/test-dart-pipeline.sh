@@ -161,10 +161,11 @@ mkdir -p "$HERMETIC_HOME"
 # own HOME nor any other directory that sits beside a pub cache's
 # `global_packages`, wherever PUB_CACHE pointed.
 hermetic_path() {
+  local search_path="$1"
   local entry
   local kept=""
   local -a entries
-  IFS=: read -r -a entries <<< "$1"
+  IFS=: read -r -a entries <<< "$search_path"
   for entry in "${entries[@]}"; do
     if [[ -z "$entry" || "${entry%/}" == "$HOME/.pub-cache/bin" || -d "${entry%/}/../global_packages" ]]; then
       continue
@@ -1416,13 +1417,14 @@ STUB
 chmod +x "$PROBE_WORK/bin/curl"
 
 probe() {
+  local stub_statuses="$1" attempts="${2:-}" delay="${3:-}"
   # probe <statuses> [attempts] [delay] -- runs the probe against the stub; PROBE_EXIT and
   # PROBE_CALLS come back, and its output lands in $PROBE_WORK/probe.out.
   : > "$PROBE_WORK/curl.log"
   set +e
-  PATH="$PROBE_WORK/bin:$PATH" CURL_STUB_STATUSES="$1" CURL_STUB_LOG="$PROBE_WORK/curl.log" \
-    SEMGREP_PROBE_ATTEMPTS="${2:-3}" SEMGREP_PROBE_RETRY_DELAY="${3:-0}" \
-    sh -c '. "$1"; semgrep_registry_pack_exists "p/dart"' sh "$PROBE_WORK/probe.sh" > "$PROBE_WORK/probe.out" 2>&1
+  PATH="$PROBE_WORK/bin:$PATH" CURL_STUB_STATUSES="$stub_statuses" CURL_STUB_LOG="$PROBE_WORK/curl.log" \
+    SEMGREP_PROBE_ATTEMPTS="${attempts:-3}" SEMGREP_PROBE_RETRY_DELAY="${delay:-0}" \
+    sh -c '. "$0"; semgrep_registry_pack_exists "p/dart"' "$PROBE_WORK/probe.sh" > "$PROBE_WORK/probe.out" 2>&1
   PROBE_EXIT=$?
   set -e
   PROBE_CALLS="$(wc -l < "$PROBE_WORK/curl.log" | tr -d ' ')"
@@ -2055,22 +2057,24 @@ EOF
   }
 
   # field <name> <output>: the value of a `name=value` line a job printed
-  field() { sed -n "s/^$1=//p" <<< "$2"; }
+  field() { local key="$1" text="$2"; sed -n "s/^$key=//p" <<< "$text"; }
 
   # reports <flutter>: the version a fixture `flutter` reports, read with `sed`
   # alone, as `pin_job` reads it
-  reports() { "$1" --version --machine 2> /dev/null | sed -n 's/^.*"frameworkVersion": "\([^"]*\)".*$/\1/p'; }
+  reports() { local flutter_path="$1"; "$flutter_path" --version --machine 2> /dev/null | sed -n 's/^.*"frameworkVersion": "\([^"]*\)".*$/\1/p'; }
 
   # fingerprint <dir>: changes when anything under <dir> is added, removed,
   # renamed or rewritten
   fingerprint() {
-    { find "$1" -print | LC_ALL=C sort; find "$1" -type f -exec cksum {} + | LC_ALL=C sort; } | cksum
+    local sdk_root="$1"
+    { find "$sdk_root" -print | LC_ALL=C sort; find "$sdk_root" -type f -exec cksum {} + | LC_ALL=C sort; } | cksum
   }
 
   # version_of <sdk-root>: what `dart_flutter_sdk_version` reads there
   version_of() {
+    local sdk_root="$1"
     hermetic env PATH="$PIN_PATH" sh -c \
-      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_sdk_version "$1"' sh "$1"
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_sdk_version "$1"' sh "$sdk_root"
   }
 
   # stale_host <home>: a self-hosted runner's HOME after an earlier pin -- 3.47.0
@@ -2078,10 +2082,11 @@ EOF
   # scripts put on PATH. The state of the runners that built with an older
   # Flutter whatever FLUTTER_VERSION said.
   stale_host() {
-    fake_flutter_sdk "$1/.local/share/flutter" 3.47.0 json
-    mkdir -p "$1/.local/bin"
-    ln -s "$1/.local/share/flutter/bin/flutter" "$1/.local/bin/flutter"
-    ln -s "$1/.local/share/flutter/bin/dart" "$1/.local/bin/dart"
+    local host_home="$1"
+    fake_flutter_sdk "$host_home/.local/share/flutter" 3.47.0 json
+    mkdir -p "$host_home/.local/bin"
+    ln -s "$host_home/.local/share/flutter/bin/flutter" "$host_home/.local/bin/flutter"
+    ln -s "$host_home/.local/share/flutter/bin/dart" "$host_home/.local/bin/dart"
   }
 
   echo "  (the pin)"

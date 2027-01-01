@@ -77,7 +77,8 @@ EXPANSION="$("$EXPANDER")" || {
 }
 
 select_findings() {
-  printf '%s\n' "$EXPANSION" | awk -F '\t' -v group="$1" '$1 == group { sub(/^[^\t]*\t/, ""); print }'
+  local wanted_group="$1"
+  printf '%s\n' "$EXPANSION" | awk -F '\t' -v group="$wanted_group" '$1 == group { sub(/^[^\t]*\t/, ""); print }'
 }
 
 # Reported FIRST because it invalidates the two below: a template that does not

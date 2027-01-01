@@ -521,11 +521,13 @@ module_bom() {
 }
 # call_args <n>: the argv of the n-th call, one argument per line.
 call_args() {
-  printf '%s\n' "$ARGV_ALL" | awk -v n="$1" '/^=== end of call$/ { call++; next } call == n - 1 { print }'
+  local call_number="$1"
+  printf '%s\n' "$ARGV_ALL" | awk -v n="$call_number" '/^=== end of call$/ { call++; next } call == n - 1 { print }'
 }
 # field_of <n> <field>: the value the n-th call sent for a form field, or nothing.
 field_of() {
-  call_args "$1" | sed -n "s|^$2=||p" | head -n 1
+  local call_number="$1" field_name="$2"
+  call_args "$call_number" | sed -n "s|^$field_name=||p" | head -n 1
 }
 MODULE_BOMS=(
   ['api']="$(module_bom 'example.test/api' 'v1.2.3')"

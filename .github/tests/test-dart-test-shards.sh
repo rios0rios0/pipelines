@@ -38,25 +38,30 @@ pass() {
 }
 
 fail() {
-  echo -e "${RED}  FAIL: $1${NC}"
-  if [[ -n "${2:-}" ]]; then printf '%s\n' "$2" | sed 's/^/        /'; fi
+  local description="$1" detail="${2:-}"
+  echo -e "${RED}  FAIL: $description${NC}"
+  if [[ -n "$detail" ]]; then printf '%s\n' "$detail" | sed 's/^/        /'; fi
   TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
 assert_empty() { # assert_empty <description> <findings>
-  if [[ -z "$2" ]]; then pass "$1"; else fail "$1" "$2"; fi
+  local description="$1" findings="$2"
+  if [[ -z "$findings" ]]; then pass "$description"; else fail "$description" "$findings"; fi
 }
 
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1" "expected $(printf '%q' "$2"), got $(printf '%q' "$3")"; fi
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then pass "$description"; else fail "$description" "expected $(printf '%q' "$expected"), got $(printf '%q' "$actual")"; fi
 }
 
 assert_contains() { # assert_contains <description> <needle> <haystack>
-  if [[ "$3" == *"$2"* ]]; then pass "$1"; else fail "$1" "$(printf 'no %q in:\n%s' "$2" "$3")"; fi
+  local description="$1" needle="$2" haystack="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then pass "$description"; else fail "$description" "$(printf 'no %q in:\n%s' "$needle" "$haystack")"; fi
 }
 
 assert_lacks() { # assert_lacks <description> <needle> <haystack>
-  if [[ "$3" != *"$2"* ]]; then pass "$1"; else fail "$1" "$(printf '%q in:\n%s' "$2" "$3")"; fi
+  local description="$1" needle="$2" haystack="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then pass "$description"; else fail "$description" "$(printf '%q in:\n%s' "$needle" "$haystack")"; fi
 }
 
 echo "================================"
@@ -119,14 +124,15 @@ run_suite() {
 
 # results <project>: `<file> <test> <result>` of every test the published events hold.
 results() {
-  jq -rs --arg root "$1/" '
+  local project="$1"
+  jq -rs --arg root "$project/" '
     (map(select(.type == "suite") | {("\(.suite.id)"): (.suite.path | ltrimstr($root))}) | add) as $suites
     | (map(select(.type == "testStart") | {("\(.test.id)"): [$suites["\(.test.suiteID)"], .test.name]}) | add) as $tests
     | .[] | select(.type == "testDone" and .hidden == false) | ($tests["\(.testID)"] + [.result]) | join(" ")
-  ' "$1/build/reports/test-results.json" | LC_ALL=C sort
+  ' "$project/build/reports/test-results.json" | LC_ALL=C sort
 }
 
-leftovers() { find "$1/test" -name '.dart_test_processes'; }
+leftovers() { local project_directory="$1"; find "$project_directory/test" -name '.dart_test_processes'; }
 
 echo "Test 1: with neither input, the runner does what it always did"
 directory="$(project)"
@@ -255,7 +261,7 @@ assert_eq "...and no file ran twice" "$(tr ' ' '\n' <<< "$RAN" | sort -u | wc -l
 echo ""
 
 echo "Test 8: who shares a process"
-plan() { (cd "$1" && "$PLAN" "$2" "$3"); }
+plan() { local project="$1" shard_index="$2" shard_count="$3"; (cd "$project" && "$PLAN" "$shard_index" "$shard_count"); }
 # groups: one line per process, its files, from a plan.
 groups() { awk -F '\t' '{ files[$2] = files[$2] " " $4 } END { for (p in files) print files[p] }' | LC_ALL=C sort; }
 directory="$(mktemp -d "$WORK_DIR/plan.XXXXXX")" || exit 1
@@ -403,12 +409,13 @@ assert_lacks "...and prints no coverage" 'COVERAGE_PERCENT' "$OUT"
 intact="$HANDOFF"
 # broken <description> <what the merge must say> <command run inside a copy of the hand-off>
 broken() {
+  local description="$1" needle="$2" break_command="$3"
   HANDOFF="$(mktemp -d "$WORK_DIR/handoff.XXXXXX")" || exit 1
   cp -R "$intact/." "$HANDOFF/" || exit 1
-  (cd "$HANDOFF" && eval "$3") || exit 1
+  (cd "$HANDOFF" && eval "$break_command") || exit 1
   merge 3
-  assert_eq "$1 fails it" 1 "$RC"
-  assert_contains "...by name" "$2" "$OUT"
+  assert_eq "$description fails it" 1 "$RC"
+  assert_contains "...by name" "$needle" "$OUT"
   assert_lacks "...and prints no coverage" 'COVERAGE_PERCENT' "$OUT"
 }
 first="$(head -n 1 "$intact/1/files.tsv" | cut -f 2)"
@@ -471,7 +478,7 @@ if ! "$CHECKER" "$SCRIPTS_DIR" > "$FINDINGS"; then
   echo -e "${RED}./internal/testsuites/darttestshards could not read the workflows, so no assertion can run${NC}"
   exit 1
 fi
-group() { awk -F '\t' -v group="$1" '$1 == group { sub(/^[^\t]*\t/, ""); print }' "$FINDINGS"; }
+group() { local group_name="$1"; awk -F '\t' -v group="$group_name" '$1 == group { sub(/^[^\t]*\t/, ""); print }' "$FINDINGS"; }
 assert_empty "both inputs are optional numbers defaulting to 1, declared and forwarded by every workflow composed on dart.yaml" \
   "$(group input)"
 assert_empty "the default 'tests > test:all' is the job it was, but for its two additions" "$(group default)"

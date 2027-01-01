@@ -34,20 +34,24 @@ success=true
 covered="$(mktemp)"
 trap 'rm -f "$covered"' EXIT
 emit() { jq -nc "$@"; }
-has() { grep -q "^// fake: $1\$" "$2"; }
+has() { local marker="$1" file="$2"; grep -q "^// fake: $marker\$" "$file"; }
 started() { # started <test id> <suite id> <group ids> <name> [url]
-  emit --argjson i "$1" --argjson s "$2" --argjson g "$3" --arg n "$4" --arg u "${5:-}" \
+  local test_id="$1" suite_id="$2" group_ids="$3" name="$4" url="${5:-}"
+  emit --argjson i "$test_id" --argjson s "$suite_id" --argjson g "$group_ids" --arg n "$name" --arg u "$url" \
     '{test: {id: $i, name: $n, suiteID: $s, groupIDs: $g, metadata: {skip: false, skipReason: null}, line: (if $u == "" then null else 9 end), column: null, url: (if $u == "" then null else $u end)}, type: "testStart", time: 1}'
 }
 threw() { # threw <test id> <error> <stack>
+  local test_id="$1" error="$2" stack="$3"
   success=false
-  emit --argjson i "$1" --arg e "$2" --arg s "$3" '{testID: $i, error: $e, stackTrace: $s, isFailure: true, type: "error", time: 2}'
+  emit --argjson i "$test_id" --arg e "$error" --arg s "$stack" '{testID: $i, error: $e, stackTrace: $s, isFailure: true, type: "error", time: 2}'
 }
 ended() { # ended <test id> <result> <hidden>
-  emit --argjson i "$1" --arg r "$2" --argjson h "$3" '{testID: $i, result: $r, skipped: false, hidden: $h, type: "testDone", time: 3}'
+  local test_id="$1" outcome="$2" hidden="$3"
+  emit --argjson i "$test_id" --arg r "$outcome" --argjson h "$hidden" '{testID: $i, result: $r, skipped: false, hidden: $h, type: "testDone", time: 3}'
 }
 group() { # group <id> <suite id> <parent> <name> <tests>
-  emit --argjson i "$1" --argjson s "$2" --argjson p "$3" --arg n "$4" --argjson c "$5" \
+  local group_id="$1" suite_id="$2" parent="$3" name="$4" tests="$5"
+  emit --argjson i "$group_id" --argjson s "$suite_id" --argjson p "$parent" --arg n "$name" --argjson c "$tests" \
     '{group: {id: $i, suiteID: $s, parentID: $p, name: $n, metadata: {skip: false, skipReason: null}, testCount: $c, line: null, column: null, url: null}, type: "group", time: 1}'
 }
 

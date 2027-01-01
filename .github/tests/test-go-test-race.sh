@@ -140,9 +140,9 @@ run_runner() {
 # runner, which puts an escape sequence between `FAIL` and the colon after it.
 plain_log() { sed 's/\x1b\[[0-9;]*m//g' "$LOG"; }
 # failed_test <test name>: "yes" when the runner reported that test failing.
-failed_test() { plain_log | grep -qE "FAIL:? .*$1" && echo yes || echo no; }
-said() { plain_log | grep -qF -- "$1" && echo yes || echo no; }
-mode_of() { head -1 "$1/coverage.txt" 2>/dev/null || echo 'no coverage.txt'; }
+failed_test() { local test_name="$1"; plain_log | grep -qE "FAIL:? .*$test_name" && echo yes || echo no; }
+said() { local text="$1"; plain_log | grep -qF -- "$text" && echo yes || echo no; }
+mode_of() { local report_directory="$1"; head -1 "$report_directory/coverage.txt" 2>/dev/null || echo 'no coverage.txt'; }
 
 echo "== off by default: the racing tests pass ==" >&2
 run_runner "$RACY" default

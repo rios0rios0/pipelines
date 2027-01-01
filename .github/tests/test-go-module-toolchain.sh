@@ -186,10 +186,11 @@ echo "1b. The root module is paired with every template that builds it"
 # `pinned-versions.sh` names the dependency-updates runner in a comment, and every
 # installer sources it.
 code() {
+  local file="$1" first_line="${2:-}" last_line="${3:-}"
   if [[ $# -eq 3 ]]; then
-    sed -n "${2},${3}p" "$1"
+    sed -n "$first_line,${last_line}p" "$file"
   else
-    cat "$1"
+    cat "$file"
   fi | grep -vE '^[[:space:]]*#'
 }
 
@@ -309,17 +310,19 @@ github_findings() {
 
 # gitlab_block <file> <job> -- the lines of a top-level GitLab CI job, comments dropped.
 gitlab_block() {
-  awk -v job="$2" '
+  local file="$1" job_name="$2"
+  awk -v job="$job_name" '
     { line = $0; sub(/[ \t]+$/, "", line) }
     line == job ":" { inside = 1; next }
     inside && /^[^ #]/ { exit }
     inside && !/^[ \t]*#/ { print }
-  ' "$1"
+  ' "$file"
 }
 
 # gitlab_key <key> -- on stdin a job's lines; those of one of its keys.
 gitlab_key() {
-  awk -v key="$1" '
+  local key_name="$1"
+  awk -v key="$key_name" '
     index($0, "  " key ":") == 1 { inside = 1; print; next }
     inside && /^  [^ ]/ { exit }
     inside { print }
@@ -328,9 +331,10 @@ gitlab_key() {
 
 # gitlab_includes <root> <file> -- the files of this repository a template includes.
 gitlab_includes() {
-  grep -oE "remote: *'https://raw\.githubusercontent\.com/rios0rios0/pipelines/[^/']+/[^']+'" "$2" \
+  local tree="$1" file="$2"
+  grep -oE "remote: *'https://raw\.githubusercontent\.com/rios0rios0/pipelines/[^/']+/[^']+'" "$file" \
     | sed -E "s|.*/rios0rios0/pipelines/[^/]+/||; s|'$||" | while IFS= read -r path; do
-      [[ -f "$1/$path" ]] && echo "$1/$path"
+      [[ -f "$tree/$path" ]] && echo "$tree/$path"
     done
   return 0
 }
@@ -347,14 +351,15 @@ gitlab_files() {
 
 # gitlab_definition <root> <file> <job> -- the file defining a job the template can see.
 gitlab_definition() {
+  local tree="$1" file="$2" job_name="$3"
   local candidate
   while IFS= read -r candidate; do
-    if awk -v job="$3" '{ line = $0; sub(/[ \t]+$/, "", line) } line == job ":" { found = 1; exit } END { exit !found }' \
+    if awk -v job="$job_name" '{ line = $0; sub(/[ \t]+$/, "", line) } line == job ":" { found = 1; exit } END { exit !found }' \
       "$candidate"; then
       echo "$candidate"
       return 0
     fi
-  done < <(gitlab_files "$1" "$2" | awk '!seen[$0]++')
+  done < <(gitlab_files "$tree" "$file" | awk '!seen[$0]++')
   return 0
 }
 
@@ -482,6 +487,7 @@ gitlab_findings() {
 # azure_jobs <file> -- `first last name` for every `- job:` of a template, a job ending at
 # the next line indented no deeper than its own `-`.
 azure_jobs() {
+  local file="$1"
   awk '
     function flush() { if (name != "") print start, last, name; name = "" }
     {
@@ -497,7 +503,7 @@ azure_jobs() {
       if (name != "") last = NR
     }
     END { flush() }
-  ' "$1"
+  ' "$file"
 }
 
 # azure_text <root> <file> <first> <last> [depth] -- a job's lines, comments dropped, with
@@ -777,7 +783,8 @@ YAML
   azure_findings "$TREE" 1.25.0 > "$FIXTURE/azure-fixture.txt" || true
   # fired <file> <pattern> -- true when a fixture's findings hold a line matching the pattern.
   fired() {
-    grep -qE "$2" "$FIXTURE/$1-fixture.txt"
+    local fixture_name="$1" pattern="$2"
+    grep -qE "$pattern" "$FIXTURE/$fixture_name-fixture.txt"
   }
   assert_true "the GitHub rule fires on a job with no pinned Go" "fired github 'job no_go: .*no .go-version.'"
   assert_true "the GitHub rule fires on a job with an older Go" "fired github \"job old_go: go-version '1.24.9'\""

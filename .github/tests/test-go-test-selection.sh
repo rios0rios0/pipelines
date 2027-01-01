@@ -167,9 +167,9 @@ run_case() { # run_case <case> <mode> <base> <change command...>
     cp "$FIXTURE/go-test-selection.txt" "$SANDBOX/$name.selection" 2> /dev/null || :
     fixture_git clean -qfdx
 }
-ran() { grep -o 'testcase[^>]*name="Test[A-Za-z]*"' "$SANDBOX/$1.junit" 2> /dev/null \
+ran() { local case_name="$1"; grep -o 'testcase[^>]*name="Test[A-Za-z]*"' "$SANDBOX/$case_name.junit" 2> /dev/null \
     | sed 's/.*name="//; s/"$//' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
-rc() { cat "$SANDBOX/$1.rc"; }
+rc() { local case_name="$1"; cat "$SANDBOX/$case_name.rc"; }
 
 echo "== a change in a reaches every package that depends on it ==" >&2
 run_case change-a affected main sh -c 'printf "func Extra() int { return 1 }\n" >> internal/a/a.go'

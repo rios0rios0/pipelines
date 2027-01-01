@@ -53,13 +53,15 @@ ci_repo() {
 
 # Whether $1 is a word of the list $2.
 is_listed() {
-  case " $2 " in *" $1 "*) return 0 ;; esac
+  local word="$1" words="$2"
+  case " $words " in *" $word "*) return 0 ;; esac
   return 1
 }
 
 # The fragments a run of the generator on $1 reports it wrote, comma-separated.
 fragments_of() {
-  gi "$1" | sed -n 's/.*fragments: //p; s/^Already up to date: \.gitignore (\(.*\))$/\1/p'
+  local project_directory="$1"
+  gi "$project_directory" | sed -n 's/.*fragments: //p; s/^Already up to date: \.gitignore (\(.*\))$/\1/p'
 }
 
 # Build a consumer repo at $1 including the language fragment named in $2.

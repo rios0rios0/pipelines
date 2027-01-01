@@ -69,7 +69,8 @@ mkdir -p "$WORK/bin" "$WORK/repos" || exit 1
 # script_block <file> <n> -- the body of the n-th `script: |` block, dedented: the bash the agent
 # runs for that step.
 script_block() {
-  awk -v want="$2" '
+  local document="$1" display_name="$2"
+  awk -v want="$display_name" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     !inside && /^ *- script: \|$/ {
       if (++count == want) { inside = 1; key = indent($0) + 2; body = -1 }
@@ -82,7 +83,7 @@ script_block() {
       lines[++n] = substr($0, body + 1)
     }
     END { while (n > 0 && lines[n] == "") { n-- } for (i = 1; i <= n; i++) { print lines[i] } }
-  ' "$1"
+  ' "$document"
 }
 
 script_block "$RELEASE" 1 > "$WORK/extract.sh"
@@ -109,13 +110,14 @@ assert_true "the job runs on the branch the consumer names" \
 # render <script> <commit> -- the script with the agent's macros filled in, the way the agent
 # substitutes them into the text before bash runs it. This run is build 500 of definition 7.
 render() {
-  sed -e "s/[$](Build\.SourceVersion)/$2/g" \
+  local script="$1" source_version="$2"
+  sed -e "s/[$](Build\.SourceVersion)/$source_version/g" \
       -e 's|[$](System\.TeamFoundationCollectionUri)|https://dev.example.invalid/org/|g' \
       -e 's/[$](System\.TeamProject)/project/g' \
       -e 's/[$](System\.DefinitionId)/7/g' \
       -e 's/[$](Build\.BuildId)/500/g' \
       -e 's/[$](Build\.Repository\.ID)/repository-id/g' \
-      -e 's/[$](System\.AccessToken)/fixture-token-placeholder/g' "$1"
+      -e 's/[$](System\.AccessToken)/fixture-token-placeholder/g' "$script"
 }
 assert_eq "no agent macro is left unfilled in the rendered scripts" "" \
   "$(cat "$WORK/extract.sh" "$WORK/create-tag.sh" | render /dev/stdin 0000000 | grep -oE '\$\([A-Za-z]+\.[A-Za-z.]+\)' | sort -u | tr '\n' ' ')"
@@ -167,17 +169,19 @@ chmod +x "$WORK/bin/curl" "$WORK/bin/sleep" || exit 1
 # vso_var <output> <name> -- the value a step set with `##vso[task.setvariable]`, which the agent
 # hands to the next step as an environment variable.
 vso_var() {
-  sed -n "s/^##vso\[task\.setvariable variable=$2\]//p" "$1" | tail -n 1
+  local output_file="$1" variable_name="$2"
+  sed -n "s/^##vso\[task\.setvariable variable=$variable_name\]//p" "$output_file" | tail -n 1
 }
 
 # builds_response <previous run's commit> <later run's commit> -- the builds query's answer: a
 # run queued AFTER this one (501, which the job must skip) and the run queued just before it
 # (499), newest first, as the API orders them. `none` answers with no run at all.
 builds_response() {
-  if [[ "$1" == 'none' ]]; then
+  local previous_sha="$1" current_sha="$2"
+  if [[ "$previous_sha" == 'none' ]]; then
     printf '{"count":0,"value":[]}'
   else
-    printf '{"count":2,"value":[{"id":501,"sourceVersion":"%s"},{"id":499,"sourceVersion":"%s"}]}' "$2" "$1"
+    printf '{"count":2,"value":[{"id":501,"sourceVersion":"%s"},{"id":499,"sourceVersion":"%s"}]}' "$current_sha" "$previous_sha"
   fi
 }
 
@@ -278,7 +282,8 @@ bump() {
 
 # released <repo> <version> [commit] -- the version's tag, as a previous run created it.
 released() {
-  git -C "$1" tag -a "$2" -m "$2" "${3:-HEAD}"
+  local repository="$1" tag_name="$2" tagged_commit="${3:-}"
+  git -C "$repository" tag -a "$tag_name" -m "$tag_name" "${tagged_commit:-HEAD}"
 }
 
 # ---------------------------------------------------------------------------------------------

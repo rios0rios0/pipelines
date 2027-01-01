@@ -22,19 +22,21 @@
 # and a caller reporting it says what it found.
 
 venv_distribution_version() {
+  _vdv_venv="$1"
+  _vdv_name="$2"
   _vdv_found=''
   # `<name>-[0-9]*`: a version always starts with a digit, so another
   # distribution whose name merely begins with `<name>-` is never read.
-  for _vdv_metadata in "$1"/lib/python*/site-packages/"$2"-[0-9]*.dist-info/METADATA; do
+  for _vdv_metadata in "$_vdv_venv"/lib/python*/site-packages/"$_vdv_name"-[0-9]*.dist-info/METADATA; do
     [ -f "$_vdv_metadata" ] || continue
     if [ -n "$_vdv_found" ]; then
-      echo "<more than one $2 distribution>"
+      echo "<more than one $_vdv_name distribution>"
       return 0
     fi
     _vdv_found="$_vdv_metadata"
   done
   if [ -z "$_vdv_found" ]; then
-    echo "<no $2 distribution>"
+    echo "<no $_vdv_name distribution>"
     return 0
   fi
   sed -n 's/^Version: *//p' "$_vdv_found" | head -n 1

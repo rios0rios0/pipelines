@@ -56,11 +56,12 @@ check() {
 # header below and then one two-space-indented import path per selected package,
 # so the block ends at the first line that is not indented that way.
 selected_packages() {
+    local log_file="$1"
     awk '
         /^Testing integration code in the following packages:$/ { grab = 1; next }
         grab && /^  [^ ]/ { sub(/^  /, ""); print; next }
         grab { exit }
-    ' "$1"
+    ' "$log_file"
 }
 
 # Writes a module whose five packages cover every branch of the selection.
@@ -417,9 +418,10 @@ EOF
 # Each case writes to its own file: the path is read with os.Getenv, so it also
 # keys `go test`'s result cache, and a cached pass would never write the file.
 deadline_minutes() { # deadline_minutes <case> [GO_TEST_INTEGRATION_TIMEOUT]
-    local out="$SANDBOX/deadline-$1.txt" log="$SANDBOX/deadline-$1.log"
+    local case_name="$1" timeout="${2:-}"
+    local out="$SANDBOX/deadline-$case_name.txt" log="$SANDBOX/deadline-$case_name.log"
     if [ $# -ge 2 ]; then
-        (cd "$DEADLINE" && DEADLINE_FILE="$out" GO_TEST_INTEGRATION_TIMEOUT="$2" "$RUN_SH") > "$log" 2>&1
+        (cd "$DEADLINE" && DEADLINE_FILE="$out" GO_TEST_INTEGRATION_TIMEOUT="$timeout" "$RUN_SH") > "$log" 2>&1
     else
         (cd "$DEADLINE" && env -u GO_TEST_INTEGRATION_TIMEOUT DEADLINE_FILE="$out" "$RUN_SH") > "$log" 2>&1
     fi || { echo "    runner failed (rc=$?), tail of $log:" >&2; tail -20 "$log" >&2; }
@@ -533,17 +535,18 @@ EOF
 # Each case writes to its own files, for the result-cache reason given above.
 # Runs the runner with GO_TEST_INTEGRATION_ENV set to $2, or unset without $2.
 run_env_case() { # run_env_case <case> [GO_TEST_INTEGRATION_ENV]
-    local out="$SANDBOX/env-$1.txt" unit_out="$SANDBOX/env-$1-unit.txt" log="$SANDBOX/env-$1.log"
+    local case_name="$1" extra_env="${2:-}"
+    local out="$SANDBOX/env-$case_name.txt" unit_out="$SANDBOX/env-$case_name-unit.txt" log="$SANDBOX/env-$case_name.log"
     if [ $# -ge 2 ]; then
-        (cd "$ENVFIX" && ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" GO_TEST_INTEGRATION_ENV="$2" \
+        (cd "$ENVFIX" && ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" GO_TEST_INTEGRATION_ENV="$extra_env" \
             env -u GOGC -u GOMEMLIMIT -u ODD_VALUE "$RUN_SH") > "$log" 2>&1
     else
         (cd "$ENVFIX" && env -u GO_TEST_INTEGRATION_ENV -u GOGC -u GOMEMLIMIT -u ODD_VALUE \
             ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" "$RUN_SH") > "$log" 2>&1
     fi
 }
-seen_env() { cat "$SANDBOX/env-$1.txt" 2>/dev/null || echo "not-run"; }
-seen_unit_env() { cat "$SANDBOX/env-$1-unit.txt" 2>/dev/null || echo "not-run"; }
+seen_env() { local case_name="$1"; cat "$SANDBOX/env-$case_name.txt" 2>/dev/null || echo "not-run"; }
+seen_unit_env() { local case_name="$1"; cat "$SANDBOX/env-$case_name-unit.txt" 2>/dev/null || echo "not-run"; }
 
 run_env_case unset || fail "the runner fails without GO_TEST_INTEGRATION_ENV (see $SANDBOX/env-unset.log)"
 check "without GO_TEST_INTEGRATION_ENV phase 2 sees none of its variables" \

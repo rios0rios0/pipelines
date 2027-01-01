@@ -50,10 +50,11 @@ resolve_yq "$TEST_TMPDIR/yqbin" || { echo "could not resolve mikefarah/yq, so no
 
 # extract_step <platform> <template> <yq selector of the script>
 extract_step() {
-  "$YQ" eval "$3" "$REPO_ROOT/$2" | sed -n '/=== Changelog Check ===/,$p;/^echo "Checking changelog modifications/,$p' \
-    > "$TEST_TMPDIR/$1.sh"
-  grep -q 'AUTOUPDATE_PREFIX=' "$TEST_TMPDIR/$1.sh" \
-    || { echo "could not extract the changelog check from $2" >&2; exit 1; }
+  local name="$1" template="$2" query="$3"
+  "$YQ" eval "$query" "$REPO_ROOT/$template" | sed -n '/=== Changelog Check ===/,$p;/^echo "Checking changelog modifications/,$p' \
+    > "$TEST_TMPDIR/$name.sh"
+  grep -q 'AUTOUPDATE_PREFIX=' "$TEST_TMPDIR/$name.sh" \
+    || { echo "could not extract the changelog check from $template" >&2; exit 1; }
 }
 extract_step github 'github/global/stages/10-code-check/basic-checks/action.yaml' \
   '.runs.steps[] | select(.name == "Check changelog entries") | .run'
@@ -65,12 +66,13 @@ extract_step gitlab 'gitlab/global/stages/10-code-check/basic-checks.yaml' \
 # run_template <platform>: runs that platform's changelog check in the current fixture, in the shell
 # its runner uses.
 run_template() {
+  local name="$1"
   local shell=(bash --noprofile --norc)
-  case "$1" in
+  case "$name" in
     github) shell+=(-eo pipefail) ;;
     gitlab) shell=(sh -e) ;;
   esac
-  SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$1.sh"
+  SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$name.sh"
 }
 
 # Helper: create a bare "origin" repo and a working clone with a main branch
@@ -127,8 +129,8 @@ CHANGELOG
 }
 
 # assert_pass / assert_fail <description>: the verdict of all three templates.
-assert_pass() { assert_templates pass "$1"; }
-assert_fail() { assert_templates fail "$1"; }
+assert_pass() { local description="$1"; assert_templates pass "$description"; }
+assert_fail() { local description="$1"; assert_templates fail "$description"; }
 assert_templates() {
   local expected="$1" platform verdict
   for platform in github azure-devops gitlab; do
@@ -788,7 +790,7 @@ done
 # The documentation refresh is one block, the same text in all four, so that its list of
 # paths cannot mean one thing on one platform and another elsewhere. The scripts extracted
 # from the templates have already lost the YAML's indentation.
-refresh_block() { sed -n '/^# The weekly documentation refresh/,/^fi$/p' "$1"; }
+refresh_block() { local file="$1"; sed -n '/^# The weekly documentation refresh/,/^fi$/p' "$file"; }
 for platform in github azure-devops gitlab; do
   if [[ -n "$(refresh_block "$REAL_SCRIPT")" ]] \
     && diff <(refresh_block "$REAL_SCRIPT") <(refresh_block "$TEST_TMPDIR/$platform.sh"); then

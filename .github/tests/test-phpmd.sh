@@ -92,6 +92,7 @@ RUN=0
 # Runs the real script in a fresh project directory against a `phpmd` of that version. Sets
 # OUTPUT and STATUS, CALL to the analysis call phpmd received, and REPORT to the report it wrote.
 run_phpmd() {
+  local phpmd_version="$1" exit_status="$2" error_output="${3:-}"
   RUN=$((RUN + 1))
   local project="$TEST_DIR/project-$RUN"
   local calls="$TEST_DIR/calls-$RUN"
@@ -99,8 +100,8 @@ run_phpmd() {
   : > "$calls"
   STATUS=0
   OUTPUT="$(cd "$project" && env -i PATH="$TEST_DIR/shim:$PATH" HOME="$TEST_DIR/home" \
-    SCRIPTS_DIR="$REPO_ROOT" FAKE_PHPMD_CALLS="$calls" FAKE_PHPMD_VERSION="$1" \
-    FAKE_PHPMD_EXIT="$2" FAKE_PHPMD_STDERR="${3:-}" \
+    SCRIPTS_DIR="$REPO_ROOT" FAKE_PHPMD_CALLS="$calls" FAKE_PHPMD_VERSION="$phpmd_version" \
+    FAKE_PHPMD_EXIT="$exit_status" FAKE_PHPMD_STDERR="$error_output" \
     sh "$PHPMD_SCRIPT" 2>&1)" || STATUS=$?
   CALL="$(cat "$calls")"
   REPORT="$project/build/reports/phpmd/phpmd.json"

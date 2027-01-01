@@ -93,7 +93,8 @@ fi
 FINDINGS="$("$CHECKER")" || { echo -e "${RED}Could not read the workflows${NC}"; exit 1; }
 
 select_findings() {
-  echo "$FINDINGS" | awk -F '\t' -v kind="$1" '$1 == kind { print $2 }'
+  local wanted_kind="$1"
+  echo "$FINDINGS" | awk -F '\t' -v kind="$wanted_kind" '$1 == kind { print $2 }'
 }
 
 echo "1. Every report upload is continue-on-error"

@@ -47,7 +47,7 @@ assert() {
   fi
 }
 not() { ! "$@"; }
-has() { grep -qF -- "$2" <<< "$1"; } # has <text> <needle>
+has() { local text="$1" needle="$2"; grep -qF -- "$needle" <<< "$text"; } # has <text> <needle>
 
 cleanup() {
   rm -rf "$TEST_DIR"
@@ -57,7 +57,8 @@ trap cleanup EXIT
 # The block of the step whose artifact is <name> (an ERE): from its `- task:`
 # line to the line before the next list item.
 publish_task() {
-  awk -v want="$1" '
+  local condition_name="$1"
+  awk -v want="$condition_name" '
     /^ *- (task|bash|script|template):/ {
       if (block != "" && found) { printf "%s", block; done = 1; exit }
       block = ""; found = 0

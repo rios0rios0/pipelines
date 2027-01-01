@@ -182,7 +182,8 @@ run_with_fixtures() {
 
 # Print the path of the log written by the run that produced a properties file.
 run_log() {
-  echo "$(dirname "$1")/run.log"
+  local properties_file="$1"
+  echo "$(dirname "$properties_file")/run.log"
 }
 
 # Print the exit code of the run that produced a properties file.
@@ -252,7 +253,8 @@ make_fixtures() {
 
 # Number of lines defining exactly the given key (`key=`), as the scanner reads them.
 count_key() {
-  grep -c "^$(printf '%s' "$1" | sed 's/\./\\./g')=" "$2" || true
+  local property_key="$1" properties_file="$2"
+  grep -c "^$(printf '%s' "$property_key" | sed 's/\./\\./g')=" "$properties_file" || true
 }
 
 # The values run.sh derives when sonar-project.properties classifies nothing.

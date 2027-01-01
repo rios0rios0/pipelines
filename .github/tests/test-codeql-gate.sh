@@ -156,7 +156,7 @@ gate() {
   )
 }
 
-status_of() { printf '%s\n' "$1" | tail -n 1; }
+status_of() { local scan_output="$1"; printf '%s\n' "$scan_output" | tail -n 1; }
 
 echo "=== CodeQL findings gate ==="
 echo ""
@@ -292,10 +292,11 @@ chmod +x "$STUB_BIN/codeql" || exit 1
 
 # scan <project> <fingerprint> -- runs `run.sh python` there and prints its output and `exit=<n>`.
 scan() {
+  local project="$1" fingerprint="$2"
   (
-    cd "$1" || exit 99
+    cd "$project" || exit 99
     HOME="$TEST_DIR/home" PATH="$STUB_BIN:$PATH" SCRIPTS_DIR="$SCRIPTS_DIR" CODEQL_SOURCE_SCOPE=tree \
-      CODEQL_STUB_FINGERPRINT="$2" "$RUN_SH" python 2>&1
+      CODEQL_STUB_FINGERPRINT="$fingerprint" "$RUN_SH" python 2>&1
     echo "exit=$?"
   )
 }

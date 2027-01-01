@@ -10,18 +10,21 @@
 # Takes only <name> from <folder>/<name>.tar.gz, which `download_verified` has already compared with its
 # digest, and deletes the archive.
 unpack_release_tool() {
-  if ! tar -xzf "$2/$1.tar.gz" -C "$2" "$1" || [ ! -f "$2/$1" ]; then
-    echo "ERROR: failed to extract '$1' from its release archive (corrupt download or no space left)." >&2
+  _ur_tool="$1"
+  _ur_folder="$2"
+  if ! tar -xzf "$_ur_folder/$_ur_tool.tar.gz" -C "$_ur_folder" "$_ur_tool" || [ ! -f "$_ur_folder/$_ur_tool" ]; then
+    echo "ERROR: failed to extract '$_ur_tool' from its release archive (corrupt download or no space left)." >&2
     return 1
   fi
-  rm -f "$2/$1.tar.gz"
-  chmod +x "$2/$1"
+  rm -f "$_ur_folder/$_ur_tool.tar.gz"
+  chmod +x "$_ur_folder/$_ur_tool"
 }
 
 # install_crane <folder>
 #
 # The pinned `crane`, which copies an image from one registry to another with no Docker daemon.
 install_crane() {
+  _ic_folder="$1"
   case "$(uname -m)" in
     x86_64)        _ic_arch="x86_64"; _ic_digest_arch="X86_64" ;;
     aarch64|arm64) _ic_arch="arm64";  _ic_digest_arch="ARM64" ;;
@@ -34,7 +37,7 @@ install_crane() {
   echo "Installing crane v$CRANE_VERSION (Linux/$_ic_arch)..."
   download_verified \
     "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_${_ic_arch}.tar.gz" \
-    "$1/crane.tar.gz" \
+    "$_ic_folder/crane.tar.gz" \
     "$_ic_sha256" || return 1
-  unpack_release_tool crane "$1"
+  unpack_release_tool crane "$_ic_folder"
 }

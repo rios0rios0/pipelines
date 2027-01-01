@@ -80,7 +80,8 @@ resolve_yq "$TEST_DIR/yqbin" || {
 
 # declared_gate prints the type and default of a file's `ENABLE_SECURITY_GATE`, as `type|default`.
 declared_gate() {
-  "$YQ" eval '.parameters[] | select(.name == "ENABLE_SECURITY_GATE") | .type + "|" + (.default | tostring)' "$1" 2> /dev/null
+  local template="$1"
+  "$YQ" eval '.parameters[] | select(.name == "ENABLE_SECURITY_GATE") | .type + "|" + (.default | tostring)' "$template" 2> /dev/null
 }
 
 echo "=========================================="

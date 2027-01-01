@@ -284,7 +284,8 @@ EOF
 
   # Emits `filesystem_mirror` blocks for the newline-separated list in $1.
   provider_mirror_emit_mirrors() {
-    printf '%s\n' "$1" | while IFS= read -r provider_mirror_dir; do
+    provider_mirror_emitted="$1"
+    printf '%s\n' "$provider_mirror_emitted" | while IFS= read -r provider_mirror_dir; do
       [ -n "${provider_mirror_dir}" ] || continue
       # HCL string literals take backslash escapes, so both metacharacters have to
       # be escaped -- backslash first, or it would double-escape the quotes added
@@ -366,13 +367,17 @@ provider_mirror_canonical() {
 # back to the default and warn instead of hard-failing: the retry loop's whole
 # purpose is resilience, so a typo'd knob must not be able to sink the suite.
 validate_positive_int() {
+  _pi_value="$1"
+  _pi_least="$2"
+  _pi_default="$3"
+  _pi_name="$4"
   # $1=value  $2=min allowed  $3=default  $4=var name (for the warning)
-  case "$1" in
+  case "$_pi_value" in
     '' | *[!0-9]*) ;; # empty / non-digit → warn
-    *) if [ "$1" -ge "$2" ]; then printf '%s' "$1"; return 0; fi ;;
+    *) if [ "$_pi_value" -ge "$_pi_least" ]; then printf '%s' "$_pi_value"; return 0; fi ;;
   esac
-  echo "  warning: $4='$1' is not an integer >= $2; falling back to default ($3)." >&2
-  printf '%s' "$3"
+  echo "  warning: $_pi_name='$_pi_value' is not an integer >= $_pi_least; falling back to default ($_pi_default)." >&2
+  printf '%s' "$_pi_default"
 }
 
 # Normalises the retry knobs once per run. Callers invoke this before their loop

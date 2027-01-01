@@ -500,8 +500,9 @@ fi
 # Strip XML headers and the outer <testsuites> wrapper from each file,
 # keeping all inner <testsuite> elements (one per package).
 extract_testsuites() {
-  [ -f "$1" ] || return 0
-  sed '/<\?xml /d; /<testsuites/d; /<\/testsuites>/d' "$1" 2>/dev/null || true
+  testsuites_file="$1"
+  [ -f "$testsuites_file" ] || return 0
+  sed '/<\?xml /d; /<testsuites/d; /<\/testsuites>/d' "$testsuites_file" 2>/dev/null || true
 }
 {
   echo '<?xml version="1.0" encoding="UTF-8"?>'

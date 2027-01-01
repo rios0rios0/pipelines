@@ -163,7 +163,7 @@ run_scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2>/dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2>/dev/null; }
 
 echo "Testing what a Go CodeQL scan's build does to the pipelines checkout..."
 echo ""

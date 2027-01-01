@@ -17,12 +17,13 @@ PASSED=0
 FAILED=0
 
 assert_equals() { # assert_equals <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    echo -e "${GREEN}  PASS: $1${NC}"
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    echo -e "${GREEN}  PASS: $description${NC}"
     PASSED=$((PASSED + 1))
   else
-    echo -e "${RED}  FAIL: $1${NC}"
-    printf '         expected: %q\n         actual:   %q\n' "$2" "$3"
+    echo -e "${RED}  FAIL: $description${NC}"
+    printf '         expected: %q\n         actual:   %q\n' "$expected" "$actual"
     FAILED=$((FAILED + 1))
   fi
 }

@@ -63,7 +63,8 @@ argocd_discover_charts() {
 # Prints the values file of every scenario of chart $1, one per line. Nothing
 # when the chart has none, which is its single scenario, the defaults.
 argocd_chart_scenarios() {
-  for _cs_values in "$1"/ci/*-values.yaml; do
+  _cs_chart="$1"
+  for _cs_values in "${_cs_chart}"/ci/*-values.yaml; do
     if [ -f "${_cs_values}" ]; then
       printf '%s\n' "${_cs_values}"
     fi
@@ -77,7 +78,8 @@ argocd_scenario_name() {
 }
 
 argocd_is_library_chart() {
-  grep -Eq "^type:[[:space:]]*[\"']?library" "$1/Chart.yaml"
+  _lc_chart="$1"
+  grep -Eq "^type:[[:space:]]*[\"']?library" "${_lc_chart}/Chart.yaml"
 }
 
 # `helm dependency list` prints a table ending at a blank line, whose last column
@@ -86,7 +88,8 @@ argocd_is_library_chart() {
 # load prints no table, so this finds nothing missing, and the lint or the render
 # that comes next says what is wrong with it.
 argocd_chart_misses_dependencies() {
-  helm dependency list "$1" 2> /dev/null | awk '
+  _cm_chart="$1"
+  helm dependency list "${_cm_chart}" 2> /dev/null | awk '
     NR == 1 { next }
     NF == 0 { exit }
     $NF != "ok" && $NF != "unpacked" { missing = 1 }
@@ -100,10 +103,11 @@ argocd_chart_misses_dependencies() {
 # repository the consumer already added is left alone, because it is added with
 # its credentials, in `PRE_STEPS`, and a second entry for the URL would have none.
 argocd_add_dependency_repositories() {
+  _ar_chart="$1"
   _ar_known="$(helm repo list 2> /dev/null | awk -F '\t' '
     NR > 1 { gsub(/ /, "", $2); sub(/\/$/, "", $2); print $2 }
   ')"
-  _ar_urls="$(helm dependency list "$1" 2> /dev/null | awk -F '\t' '
+  _ar_urls="$(helm dependency list "${_ar_chart}" 2> /dev/null | awk -F '\t' '
     NR == 1 { next }
     NF == 0 { exit }
     { gsub(/ /, "", $3); sub(/\/$/, "", $3) }
@@ -118,9 +122,10 @@ argocd_add_dependency_repositories() {
 }
 
 argocd_build_dependencies() {
-  if argocd_chart_misses_dependencies "$1"; then
-    argocd_add_dependency_repositories "$1" || return 1
-    helm dependency build "$1"
+  _bd_chart="$1"
+  if argocd_chart_misses_dependencies "${_bd_chart}"; then
+    argocd_add_dependency_repositories "${_bd_chart}" || return 1
+    helm dependency build "${_bd_chart}"
   fi
 }
 
@@ -140,7 +145,9 @@ argocd_escape_xml() {
 # failure the diagnostic goes to the log as well, so a reader never has to open
 # an artifact to see the reason.
 argocd_record() {
-  _rc_name="$(printf '%s' "$1" | argocd_escape_xml)"
+  _rc_scenario="$1"
+  _rc_log="${2:-}"
+  _rc_name="$(printf '%s' "${_rc_scenario}" | argocd_escape_xml)"
   _ARGOCD_TOTAL=$((_ARGOCD_TOTAL + 1))
   if [ "$#" -eq 1 ]; then
     echo 'ok'
@@ -148,14 +155,14 @@ argocd_record() {
     return 0
   fi
   echo 'FAILED'
-  cat "$2"
-  printf '%s\n' "$1" >> "${_ARGOCD_WORK}/failed"
+  cat "${_rc_log}"
+  printf '%s\n' "${_rc_scenario}" >> "${_ARGOCD_WORK}/failed"
   {
     printf '    <testcase classname="%s" name="%s">\n' "${_ARGOCD_SUITE}" "${_rc_name}"
     printf '      <failure message="%s"><![CDATA[\n' "${_rc_name}"
     # `]]>` in a diagnostic would close the section early, and a control
     # character is not XML at all, even in CDATA.
-    tr -d '\000-\010\013\014\016-\037' < "$2" | sed 's/]]>/]]]]><![CDATA[>/g'
+    tr -d '\000-\010\013\014\016-\037' < "${_rc_log}" | sed 's/]]>/]]]]><![CDATA[>/g'
     printf '\n]]></failure>\n    </testcase>\n'
   } >> "${_ARGOCD_WORK}/cases"
 }
@@ -174,10 +181,15 @@ argocd_write_junit() {
 
 # argocd_run_one <verb> <callback> <chart> <scenario> <values file, or empty>
 argocd_run_one() {
-  _ro_name="$3 (scenario: $4)"
-  printf '%s %s ... ' "$1" "${_ro_name}"
+  _ro_verb="$1"
+  _ro_command="$2"
+  _ro_chart="$3"
+  _ro_scenario="$4"
+  _ro_values="$5"
+  _ro_name="${_ro_chart} (scenario: ${_ro_scenario})"
+  printf '%s %s ... ' "${_ro_verb}" "${_ro_name}"
   # stdin stays out of it: the callers read their lists from it.
-  if "$2" "$3" "$4" "$5" < /dev/null > "${_ARGOCD_WORK}/log" 2>&1; then
+  if "${_ro_command}" "${_ro_chart}" "${_ro_scenario}" "${_ro_values}" < /dev/null > "${_ARGOCD_WORK}/log" 2>&1; then
     argocd_record "${_ro_name}"
   else
     argocd_record "${_ro_name}" "${_ARGOCD_WORK}/log"
@@ -193,6 +205,8 @@ argocd_run_one() {
 # when anything failed. A repository with no chart in it passes, as a repository
 # with no Dockerfile passes Hadolint: the chart roots are checked separately.
 argocd_run_scenarios() {
+  _rs_verb="$2"
+  _rs_command="$3"
   _ARGOCD_SUITE="$1"
   _ARGOCD_TOTAL=0
   argocd_check_chart_roots || return 1
@@ -221,11 +235,11 @@ argocd_run_scenarios() {
     fi
     argocd_chart_scenarios "${_rs_chart}" > "${_ARGOCD_WORK}/scenarios"
     if [ ! -s "${_ARGOCD_WORK}/scenarios" ]; then
-      argocd_run_one "$2" "$3" "${_rs_chart}" 'default' ''
+      argocd_run_one "${_rs_verb}" "${_rs_command}" "${_rs_chart}" 'default' ''
       continue
     fi
     while IFS= read -r _rs_values; do
-      argocd_run_one "$2" "$3" "${_rs_chart}" "$(argocd_scenario_name "${_rs_values}")" "${_rs_values}"
+      argocd_run_one "${_rs_verb}" "${_rs_command}" "${_rs_chart}" "$(argocd_scenario_name "${_rs_values}")" "${_rs_values}"
     done < "${_ARGOCD_WORK}/scenarios"
   done < "${_ARGOCD_WORK}/charts"
 

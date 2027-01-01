@@ -101,7 +101,8 @@ FINDINGS="$("$CHECKER" check)" || {
 }
 
 select_findings() {
-  printf '%s\n' "$FINDINGS" | awk -F '\t' -v group="$1" '$1 == group { sub(/^[^\t]*\t/, ""); print }'
+  local wanted_group="$1"
+  printf '%s\n' "$FINDINGS" | awk -F '\t' -v group="$wanted_group" '$1 == group { sub(/^[^\t]*\t/, ""); print }'
 }
 
 # Reported FIRST because it invalidates everything below: a template that does

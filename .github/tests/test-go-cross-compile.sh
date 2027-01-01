@@ -63,7 +63,7 @@ run_case() {
     echo $? > "$state/status"
 }
 
-peak() { sort -n "$1/concurrency" | tail -n 1; }
+peak() { local record_directory="$1"; sort -n "$record_directory/concurrency" | tail -n 1; }
 
 # --- every target passes, two at a time ------------------------------------------
 run_case all-pass 2 ''

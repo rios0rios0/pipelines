@@ -64,10 +64,13 @@ dart_split_warn() {
 
 # dart_split_number <name> <value> <largest>
 dart_split_number() {
-  case "$2" in
-    [1-9] | [1-9][0-9]) [ "$2" -le "$3" ] && return 0 ;;
+  _dsn_name="$1"
+  _dsn_value="$2"
+  _dsn_most="$3"
+  case "$_dsn_value" in
+    [1-9] | [1-9][0-9]) [ "$_dsn_value" -le "$_dsn_most" ] && return 0 ;;
   esac
-  dart_split_error "$1 is '$2', but it takes a whole number from 1 to $3"
+  dart_split_error "$_dsn_name is '$_dsn_value', but it takes a whole number from 1 to $_dsn_most"
   return 1
 }
 
@@ -103,6 +106,7 @@ dart_split_clean() {
 
 # dart_split_stop <exit status>
 dart_split_stop() {
+  _dso_status="$1"
   trap - EXIT HUP INT TERM
   if [ -n "$DART_SPLIT_PID" ]; then
     # `|| true`: under `set -e` the status of a killed command would end this here.
@@ -110,7 +114,7 @@ dart_split_stop() {
     wait "$DART_SPLIT_PID" 2> /dev/null || true
   fi
   dart_split_clean
-  exit "$1"
+  exit "$_dso_status"
 }
 
 # dart_split_flutter <processes> <events>
@@ -119,13 +123,14 @@ dart_split_stop() {
 # coverage at `coverage/lcov.info`. In the background, so that a cancelled job
 # reaches the traps at once rather than when the suite ends.
 dart_split_flutter() {
+  _dsf_entries="$1"
   _dsf_events="$2"
   _dsf_ifs="$IFS"
   IFS='
 '
   set -f
   # shellcheck disable=SC2046 # one argument per line
-  set -- $(awk -F '\t' '!seen[$1]++ { print $1 }' "$1")
+  set -- $(awk -F '\t' '!seen[$1]++ { print $1 }' "$_dsf_entries")
   set +f
   IFS="$_dsf_ifs"
 
@@ -149,21 +154,28 @@ dart_split_flutter() {
 
 # dart_split_read <processes> <events> <first id> <records>
 dart_split_read() {
-  jq -nRr --arg root "$(pwd -P)" --rawfile plan "$1" --argjson base "$3" \
-    -f "$DART_SPLIT_DIR/split-events.jq" < "$2" > "$4"
+  _dsr_plan="$1"
+  _dsr_events="$2"
+  _dsr_base="$3"
+  _dsr_records="$4"
+  jq -nRr --arg root "$(pwd -P)" --rawfile plan "$_dsr_plan" --argjson base "$_dsr_base" \
+    -f "$DART_SPLIT_DIR/split-events.jq" < "$_dsr_events" > "$_dsr_records"
 }
 
 # dart_split_verdicts <verdict> <records>: the files that ended so.
 dart_split_verdicts() {
-  awk -F '\t' -v verdict="$1" '$1 == "V" && $2 == verdict { print $3 }' "$2"
+  _dsv_verdict="$1"
+  _dsv_records="$2"
+  awk -F '\t' -v verdict="$_dsv_verdict" '$1 == "V" && $2 == verdict { print $3 }' "$_dsv_records"
 }
 
 # dart_split_failures <records> [heading]: what every failed test said, for the
 # log.
 dart_split_failures() {
+  _dsa_records="$1"
   # One jq for all of them: a broken shared helper fails thousands at once.
   jq -Rr --arg heading "${2:-FAILED}" 'select(startswith("T\t")) | split("\t") | (.[2] | fromjson) as $test
-    | "\n--- \($heading): \(.[1])\n    \($test.name)\n\($test.said)"' "$1"
+    | "\n--- \($heading): \(.[1])\n    \($test.name)\n\($test.said)"' "$_dsa_records"
 }
 
 # dart_split_problem <flutter's exit status> <records> [again]
@@ -172,18 +184,21 @@ dart_split_failures() {
 # `again` it may leave no coverage: the few files of a second run can be ones
 # that reach no source of the project.
 dart_split_problem() {
-  _dsp_success="$(awk -F '\t' '$1 == "R" { print $2 }' "$2")"
-  _dsp_failed="$(awk -F '\t' '$1 == "V" && $2 != "passed" { n++ } END { print n + 0 }' "$2")"
+  _dsp_status="$1"
+  _dsp_records="$2"
+  _dsp_note="${3:-}"
+  _dsp_success="$(awk -F '\t' '$1 == "R" { print $2 }' "$_dsp_records")"
+  _dsp_failed="$(awk -F '\t' '$1 == "V" && $2 != "passed" { n++ } END { print n + 0 }' "$_dsp_records")"
   if [ "$_dsp_success" = 'none' ]; then
-    echo "\`flutter test\` stopped before its end (exit status $1): it crashed or was killed"
-  elif grep -q '^D	' "$2"; then
-    echo "a test process died, or did not run every test it held: $(awk -F '\t' '$1 == "D" { for (i = 2; i <= NF; i++) printf "%s%s", (n++ ? ", " : ""), $i }' "$2")"
-  elif [ ! -s coverage/lcov.info ] && [ "$_dsp_failed" -eq 0 ] && [ -z "${3:-}" ]; then
-    echo "\`flutter test\` left no coverage (exit status $1)"
-  elif [ "$_dsp_failed" -eq 0 ] && { [ "$1" -ne 0 ] || [ "$_dsp_success" != 'true' ]; }; then
-    echo "\`flutter test\` failed (exit status $1) and names no failed test"
-  elif [ "$_dsp_failed" -gt 0 ] && [ "$1" -ne 1 ]; then
-    echo "\`flutter test\` ended with exit status $1"
+    echo "\`flutter test\` stopped before its end (exit status $_dsp_status): it crashed or was killed"
+  elif grep -q '^D	' "$_dsp_records"; then
+    echo "a test process died, or did not run every test it held: $(awk -F '\t' '$1 == "D" { for (i = 2; i <= NF; i++) printf "%s%s", (n++ ? ", " : ""), $i }' "$_dsp_records")"
+  elif [ ! -s coverage/lcov.info ] && [ "$_dsp_failed" -eq 0 ] && [ -z "$_dsp_note" ]; then
+    echo "\`flutter test\` left no coverage (exit status $_dsp_status)"
+  elif [ "$_dsp_failed" -eq 0 ] && { [ "$_dsp_status" -ne 0 ] || [ "$_dsp_success" != 'true' ]; }; then
+    echo "\`flutter test\` failed (exit status $_dsp_status) and names no failed test"
+  elif [ "$_dsp_failed" -gt 0 ] && [ "$_dsp_status" -ne 1 ]; then
+    echo "\`flutter test\` ended with exit status $_dsp_status"
   fi
 }
 
@@ -192,6 +207,7 @@ dart_split_problem() {
 # Run this job's share of the suite and write its events, in the names a run of
 # one process per file gives them. Leaves the records in `records.tsv`.
 dart_split_tests() {
+  _dst_merged="$1"
   _dst_work="$DART_TOOL_REPORT_PATH"
   _dst_records="$_dst_work/records.tsv"
   trap dart_split_clean EXIT
@@ -236,7 +252,7 @@ dart_split_tests() {
   fi
 
   dart_split_failures "$_dst_records"
-  dart_split_events "$_dst_result" "$_dst_records" > "$1" || return 1
+  dart_split_events "$_dst_result" "$_dst_records" > "$_dst_merged" || return 1
   awk -F '\t' -v processes="$(cut -f 1 "$_dst_work/processes.tsv" | LC_ALL=C sort -u | awk 'END { print NR }')" '
     $1 == "V" { files++; if ($2 != "passed") bad++ }
     END { printf "\n%d test file(s) in %d process(es): %d passed, %d did not\n", files, processes, files - bad, bad }
@@ -307,13 +323,16 @@ dart_split_again() {
 
 # dart_split_events <result> <records>: the event stream of those records.
 dart_split_events() {
+  _dse_status="$1"
+  _dse_records="$2"
   echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":0,"type":"start","time":0}'
-  sed -n 's/^E	[^	]*	//p' "$2"
-  dart_split_end "$1"
+  sed -n 's/^E	[^	]*	//p' "$_dse_records"
+  dart_split_end "$_dse_status"
 }
 
 dart_split_end() {
-  if [ "$1" -eq 0 ]; then _dse_success='true'; else _dse_success='false'; fi
+  _dsd_status="$1"
+  if [ "$_dsd_status" -eq 0 ]; then _dse_success='true'; else _dse_success='false'; fi
   printf '{"success":%s,"type":"done","time":0}\n' "$_dse_success"
 }
 
@@ -322,14 +341,16 @@ dart_split_end() {
 # Leave what `merged` needs from this shard in `<report root>/shards/<i>/`.
 # `shard.txt` last: a shard cut off before it is a shard that left nothing.
 dart_split_hand_off() {
-  _dsh_dir="$2/shards/$DART_TEST_SHARD"
-  rm -rf "$2/shards"
+  _dsh_status="$1"
+  _dsh_reports="$2"
+  _dsh_dir="$_dsh_reports/shards/$DART_TEST_SHARD"
+  rm -rf "$_dsh_reports/shards"
   mkdir -p "$_dsh_dir" || return 1
   [ -s "$_dst_records" ] || return 1
   sed -n 's/^V	//p' "$_dst_records" > "$_dsh_dir/files.tsv" || return 1
   sed -n 's/^E	[^	]*	//p' "$_dst_records" > "$_dsh_dir/events.json" || return 1
   if [ -s coverage/lcov.info ]; then cp coverage/lcov.info "$_dsh_dir/lcov.info" || return 1; fi
-  printf '%s/%s\n%s\n%s\n' "$DART_TEST_SHARD" "$DART_TEST_SHARDS" "$1" "$(pwd -P)" > "$_dsh_dir/shard.txt"
+  printf '%s/%s\n%s\n%s\n' "$DART_TEST_SHARD" "$DART_TEST_SHARDS" "$_dsh_status" "$(pwd -P)" > "$_dsh_dir/shard.txt"
 }
 
 # dart_split_merge <events> <report root>
@@ -339,12 +360,14 @@ dart_split_hand_off() {
 # every shard passed and together they ran every test file once: a figure over
 # part of the suite is not this project's coverage.
 dart_split_merge() {
-  _dsm_from="$2/shards"
+  _dsm_events="$1"
+  _dsm_reports="$2"
+  _dsm_from="$_dsm_reports/shards"
   _dsm_result=0
   _dsm_work="$DART_TOOL_REPORT_PATH"
   rm -f coverage/lcov.info
   : > "$_dsm_work/files.tsv"
-  echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":0,"type":"start","time":0}' > "$1"
+  echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":0,"type":"start","time":0}' > "$_dsm_events"
 
   if [ "${DART_TEST_SHARDS_RESULT:-}" != 'success' ]; then
     dart_split_error "not every shard passed (the shards finished '${DART_TEST_SHARDS_RESULT:-}'): the failed 'shard <i>/$DART_TEST_SHARDS' jobs say why"
@@ -368,7 +391,7 @@ dart_split_merge() {
         out = ""
         while (i = index($0, from)) { out = out substr($0, 1, i - 1) to; $0 = substr($0, i + length(from)) }
         print out $0
-      }' "$_dsm_dir/events.json" >> "$1" || _dsm_result=1
+      }' "$_dsm_dir/events.json" >> "$_dsm_events" || _dsm_result=1
     fi
     _dsm_shard=$((_dsm_shard + 1))
   done
@@ -405,7 +428,7 @@ dart_split_merge() {
     mkdir -p coverage
     LC_ALL=C awk -f "$DART_SPLIT_DIR/lcov-join.awk" "$_dsm_from"/*/lcov.info > coverage/lcov.info || _dsm_result=1
   fi
-  dart_split_end "$_dsm_result" >> "$1"
+  dart_split_end "$_dsm_result" >> "$_dsm_events"
   # Out of the published reports: they hold what one job leaves there.
   rm -rf "$_dsm_from"
   return "$_dsm_result"

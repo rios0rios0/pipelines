@@ -183,7 +183,7 @@ run_scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2>/dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2>/dev/null; }
 
 echo "Testing the source scope and threads of global/scripts/tools/codeql/run.sh..."
 echo ""

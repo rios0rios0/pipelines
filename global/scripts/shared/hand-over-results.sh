@@ -23,7 +23,8 @@ mkdir -p "$folder/tests"
 
 escaped_workspace="$(printf '%s' "${GITHUB_WORKSPACE:-$PWD}" | sed 's/[][\\.*^$|]/\\&/g')"
 copy() { # copy <file> <name in the folder>
-  sed "s|$escaped_workspace/||g" "$1" > "$folder/$2"
+  local source_file="$1" copied_name="$2"
+  sed "s|$escaped_workspace/||g" "$source_file" > "$folder/$copied_name"
 }
 
 failed=''

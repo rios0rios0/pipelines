@@ -75,8 +75,9 @@ if [ -f package.json ]; then
 fi
 
 js_has_fact() {
+  _hf_fact="$1"
   case " $PKG_FACTS " in
-    *" $1 "*) return 0 ;;
+    *" $_hf_fact "*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -117,11 +118,12 @@ fi
 # there -- and second-guessing it from a shared library is how a gate starts
 # reporting on files its owner deliberately excluded.
 run_project_script() {
-  echo "Running \"$PACKAGE_MANAGER run $1\"..."
+  _ps_script="$1"
+  echo "Running \"$PACKAGE_MANAGER run $_ps_script\"..."
   if [ "$PACKAGE_MANAGER" = 'yarn' ]; then
-    yarn "$1"
+    yarn "$_ps_script"
   else
-    npm run "$1"
+    npm run "$_ps_script"
   fi
 }
 

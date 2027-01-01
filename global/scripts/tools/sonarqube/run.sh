@@ -10,7 +10,8 @@ fi
 # - Replace whitespace and '/' with '_'
 # - Replace any remaining unsupported characters with '_'
 normalize_sonar_key() {
-  printf '%s' "$1" | tr '[:space:]/' '_' | sed 's/[^A-Za-z0-9._:-]/_/g'
+  _nk_text="$1"
+  printf '%s' "$_nk_text" | tr '[:space:]/' '_' | sed 's/[^A-Za-z0-9._:-]/_/g'
 }
 
 # Succeed when sonar-project.properties already defines the given key. The key
@@ -18,7 +19,8 @@ normalize_sonar_key() {
 # not match `sonar.tests.foo` and `sonar.issue.ignore.multicriteria` does not
 # match its own `.e1.ruleKey` entries.
 has_sonar_property() {
-  grep -Eq "^[[:space:]]*$(printf '%s' "$1" | sed 's/\./\\./g')[[:space:]]*=" sonar-project.properties 2>/dev/null
+  _hp_key="$1"
+  grep -Eq "^[[:space:]]*$(printf '%s' "$_hp_key" | sed 's/\./\\./g')[[:space:]]*=" sonar-project.properties 2>/dev/null
 }
 
 # Append `key=value` to sonar-project.properties unless the repository already
@@ -26,11 +28,13 @@ has_sonar_property() {
 # projectName, so declaring a key in the file is how a repository overrides
 # any default derived here.
 set_default_sonar_property() {
-  if has_sonar_property "$1"; then
-    echo "Keeping $1 from sonar-project.properties"
+  _dp_key="$1"
+  _dp_value="$2"
+  if has_sonar_property "$_dp_key"; then
+    echo "Keeping $_dp_key from sonar-project.properties"
   else
-    printf '%s=%s\n' "$1" "$2" >> sonar-project.properties
-    echo "Auto-derived $1=$2"
+    printf '%s=%s\n' "$_dp_key" "$_dp_value" >> sonar-project.properties
+    echo "Auto-derived $_dp_key=$_dp_value"
   fi
 }
 
@@ -106,6 +110,7 @@ fi
 # Succeed when $1 holds a coverage report in any of the shapes the test stages of
 # this repository produce.
 coverage_present_in() {
+  _cp_directory="$1"
   for pattern in \
     "coverage.out" \
     "coverage.txt" \
@@ -122,7 +127,7 @@ coverage_present_in() {
     "TestResults/*.xml" \
     "TestResults/Cobertura.xml"; do
     # shellcheck disable=SC2086
-    if ls "$1"/$pattern 1>/dev/null 2>&1; then
+    if ls "$_cp_directory"/$pattern 1>/dev/null 2>&1; then
       return 0
     fi
   done
@@ -137,8 +142,9 @@ coverage_present_in() {
 # arrives literally and fails `[ -f ]`. Re-splitting it in a nested loop would
 # undo exactly that: `my api/coverage.out` would become `my` and `api/coverage.out`.
 find_go_report() {
-  for _cov_file in "$1"/coverage.out "$1"/coverage.txt "$1"/coverage/coverage.out \
-    "$1"/coverage/coverage.txt "$1"/coverage/*.txt "$1"/coverage/*.out; do
+  _gr_directory="$1"
+  for _cov_file in "$_gr_directory"/coverage.out "$_gr_directory"/coverage.txt "$_gr_directory"/coverage/coverage.out \
+    "$_gr_directory"/coverage/coverage.txt "$_gr_directory"/coverage/*.txt "$_gr_directory"/coverage/*.out; do
     [ -f "$_cov_file" ] || continue
     printf '%s\n' "${_cov_file#./}"
     return 0
@@ -148,8 +154,9 @@ find_go_report() {
 
 # The same, for the two places Gradle and Maven put a JaCoCo XML report.
 find_jacoco_report() {
-  for _cov_file in "$1"/build/reports/jacoco/test/jacocoTestReport.xml \
-    "$1"/target/site/jacoco/jacoco.xml; do
+  _jr_directory="$1"
+  for _cov_file in "$_jr_directory"/build/reports/jacoco/test/jacocoTestReport.xml \
+    "$_jr_directory"/target/site/jacoco/jacoco.xml; do
     if [ -f "$_cov_file" ]; then
       printf '%s\n' "${_cov_file#./}"
       return 0
@@ -323,6 +330,7 @@ set_default_sonar_property sonar.test.exclusions '**/vendor/**,**/node_modules/*
 # without quotes, trailing comments or carriage returns. Anchored to a YAML key
 # (`^ indent [- ] uses:`) so prose and commented-out lines are not read.
 list_uses_references() {
+  _lr_file="$1"
   awk '
     /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/ {
       sub(/\r$/, "")
@@ -332,26 +340,27 @@ list_uses_references() {
       sub(/^["'\'']/, "")
       sub(/["'\'']$/, "")
       if ($0 != "") print
-    }' "$1"
+    }' "$_lr_file"
 }
 
 # Succeed and print why when the reference is exempt from the SHA-pin
 # requirement under this policy; fail silently otherwise. Owners compare
 # case-insensitively because GitHub resolves them that way.
 uses_reference_exemption() {
-  case "$1" in
+  _ref_uses="$1"
+  case "$_ref_uses" in
     ./*)
       echo "local"
       return 0
       ;;
   esac
-  _ref_sha=${1##*@}
-  if [ "$_ref_sha" != "$1" ] && printf '%s' "$_ref_sha" | grep -Eq '^[0-9a-f]{40}$'; then
+  _ref_sha=${_ref_uses##*@}
+  if [ "$_ref_sha" != "$_ref_uses" ] && printf '%s' "$_ref_sha" | grep -Eq '^[0-9a-f]{40}$'; then
     echo "SHA-pinned"
     return 0
   fi
-  _ref_owner=${1%%/*}
-  [ "$_ref_owner" != "$1" ] || return 1
+  _ref_owner=${_ref_uses%%/*}
+  [ "$_ref_owner" != "$_ref_uses" ] || return 1
   _ref_owner=$(printf '%s' "$_ref_owner" | tr '[:upper:]' '[:lower:]')
   for _trusted_owner in $SONAR_FIRST_PARTY_OWNER_LIST; do
     if [ "$_trusted_owner" = "$_ref_owner" ]; then
@@ -403,10 +412,12 @@ existing_multicriteria_ids() {
 
 # Succeed when the id is already used by the repository's own ignore rules.
 multicriteria_id_taken() {
-  case ",$2," in
-    *",$1,"*) return 0 ;;
+  _it_id="$1"
+  _it_taken="$2"
+  case ",$_it_taken," in
+    *",$_it_id,"*) return 0 ;;
   esac
-  has_sonar_property "sonar.issue.ignore.multicriteria.$1.ruleKey"
+  has_sonar_property "sonar.issue.ignore.multicriteria.$_it_id.ruleKey"
 }
 
 # Append one S7637 ignore rule per accepted file, then rewrite the single
@@ -414,6 +425,7 @@ multicriteria_id_taken() {
 # repository defined itself -- a second `sonar.issue.ignore.multicriteria=` line
 # would replace the first instead of extending it.
 write_first_party_ignores() {
+  _fp_references="$1"
   _fp_ids=$(existing_multicriteria_ids)
   { grep -Ev '^[[:space:]]*sonar\.issue\.ignore\.multicriteria[[:space:]]*=' sonar-project.properties || true; } > sonar-project.properties.tmp
   mv sonar-project.properties.tmp sonar-project.properties
@@ -431,7 +443,7 @@ write_first_party_ignores() {
     _fp_new_ids="${_fp_new_ids:+$_fp_new_ids,}fp$_fp_n"
     _fp_n=$((_fp_n + 1))
   done <<EOF
-$1
+$_fp_references
 EOF
   _fp_ids="${_fp_ids:+$_fp_ids,}$_fp_new_ids"
   printf 'sonar.issue.ignore.multicriteria=%s\n' "$_fp_ids" >> sonar-project.properties

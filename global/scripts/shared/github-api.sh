@@ -26,6 +26,7 @@
 # PATCH that sets a value, a POST the API refuses). Any other status is the caller's to judge,
 # because what a 403 or a 404 means differs from one call to the next.
 github_api() {
+  _ga_body="${4:-}"
   _ga_method="$1"
   _ga_url="$2"
   _ga_out="$3"
@@ -47,7 +48,7 @@ github_api() {
         --header 'Accept: application/vnd.github+json' \
         --header 'Content-Type: application/json' \
         --header 'X-GitHub-Api-Version: 2022-11-28' \
-        --data "$4" \
+        --data "$_ga_body" \
         "$_ga_url" 2>> "${_ga_out}.err")" || _ga_status='000'
     else
       _ga_status="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN:-}" | curl --silent --show-error \
@@ -107,7 +108,8 @@ github_api_upload() {
 # GitHub's error bodies are short JSON objects whose `message` says what went wrong; the excerpt
 # shows it without the step having to parse anything.
 github_api_excerpt() {
-  printf '%s %s' "$(head -c 400 "$1" 2> /dev/null | tr '\n' ' ')" "$(head -c 200 "${1}.err" 2> /dev/null | tr '\n' ' ')"
+  _ge_answer="$1"
+  printf '%s %s' "$(head -c 400 "$_ge_answer" 2> /dev/null | tr '\n' ' ')" "$(head -c 200 "$_ge_answer.err" 2> /dev/null | tr '\n' ' ')"
 }
 
 # github_api_tag_path <tag> -- a tag as one path segment of a URL.
@@ -116,5 +118,6 @@ github_api_excerpt() {
 # route from `releases/tags/app%2F1.2.3`; `%` and `#` would be read as an escape and a fragment.
 # A git tag cannot hold a space, `?`, `~`, `^`, `:` or `\`, so these three are all that need it.
 github_api_tag_path() {
-  printf '%s' "$1" | sed -e 's/%/%25/g' -e 's|/|%2F|g' -e 's/#/%23/g'
+  _gat_tag="$1"
+  printf '%s' "$_gat_tag" | sed -e 's/%/%25/g' -e 's|/|%2F|g' -e 's/#/%23/g'
 }

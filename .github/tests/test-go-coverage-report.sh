@@ -82,23 +82,25 @@ FIXTURE
 # second argument leaves the variable unset, which is every consumer that did not
 # opt in.
 run_report() { # run_report <case> [GO_COVERAGE_IGNORE_GENERATED]
-    local log="$SANDBOX/$1.log"
+    local case_name="$1" ignore_generated="${2:-}"
+    local log="$SANDBOX/$case_name.log"
 
     rm -f "$MODULE/cobertura.xml" "$MODULE/coverage.txt"
     if [ "$#" -gt 1 ]; then
-        (cd "$MODULE" && GO_COVERAGE_IGNORE_GENERATED="$2" "$RUN_SH") > "$log" 2>&1
+        (cd "$MODULE" && GO_COVERAGE_IGNORE_GENERATED="$ignore_generated" "$RUN_SH") > "$log" 2>&1
     else
         (cd "$MODULE" && env -u GO_COVERAGE_IGNORE_GENERATED "$RUN_SH") > "$log" 2>&1
     fi
     local status=$?
     if [ "$status" -ne 0 ]; then
-        fail "the runner exited $status on the $1 case"
+        fail "the runner exited $status on the $case_name case"
         tail -20 "$log" >&2
     fi
 }
 
 mentions() { # mentions <file> <text>
-    grep -cF "$2" "$MODULE/$1"
+    local report_file="$1" text="$2"
+    grep -cF "$text" "$MODULE/$report_file"
 }
 
 echo "== generated files stay in the report unless a repository asks ==" >&2

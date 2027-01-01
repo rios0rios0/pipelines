@@ -351,8 +351,9 @@ SPELL_LINK="$TEST_DIR/spelling-link"
 mkdir -p "$SPELL_CACHE/registry.terraform.io"
 ln -sfn "$SPELL_CACHE" "$SPELL_LINK"
 spell_fallback() {
+  local mirror_directory="$1" cache_directory="$2"
   env -i PATH="$PATH" HOME="$TEST_DIR/no-home" \
-    TF_PROVIDER_MIRROR_DIR="$1" TF_PLUGIN_CACHE_DIR="$2" sh -c \
+    TF_PROVIDER_MIRROR_DIR="$mirror_directory" TF_PLUGIN_CACHE_DIR="$cache_directory" sh -c \
     ". '$LIB_SH'
      provider_mirror_configure > /dev/null 2>&1
      cat \"\${TF_PROVIDER_MIRROR_FALLBACK_CONFIG:-/dev/null}\"
@@ -405,12 +406,13 @@ EOF
   terraform init -backend=false -input=false -no-color) > /dev/null 2>&1 || true
 
 self_install_init() {
+  local extra_mirror="$1" case_name="$2"
   # $1 = extra filesystem_mirror path, or empty for none
-  local cfg="$TEST_DIR/self-install-$2.tfrc"
+  local cfg="$TEST_DIR/self-install-$case_name.tfrc"
   {
     echo 'provider_installation {'
-    if [ -n "$1" ]; then
-      printf '  filesystem_mirror {\n    path    = "%s"\n    include = ["registry.terraform.io/*/*"]\n  }\n' "$1"
+    if [ -n "$extra_mirror" ]; then
+      printf '  filesystem_mirror {\n    path    = "%s"\n    include = ["registry.terraform.io/*/*"]\n  }\n' "$extra_mirror"
     fi
     echo '  direct {}'
     echo '}'

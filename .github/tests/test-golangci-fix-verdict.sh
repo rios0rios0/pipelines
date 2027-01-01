@@ -53,6 +53,7 @@ fixture_git() {
 # write_unformatted <dir>: the one fault the shared configuration finds in a fixture module, the
 # indentation and spacing of `verdict.go`, which goimports fixes.
 write_unformatted() {
+  local module_directory="$1"
   printf '%s\n' \
     '// Package verdict holds one function the lint has to format.' \
     'package verdict' \
@@ -60,14 +61,15 @@ write_unformatted() {
     '// Sum returns the sum of its two arguments.' \
     'func Sum(first, second int) int {' \
     '    return first+second' \
-    '}' > "$1/verdict.go"
+    '}' > "$module_directory/verdict.go"
 }
 
 # make_module <dir>: a module whose only fault is that one.
 make_module() {
-  mkdir -p "$1" || return 1
-  printf 'module example.com/verdict\n\ngo 1.27\n' > "$1/go.mod"
-  write_unformatted "$1"
+  local module_directory="$1"
+  mkdir -p "$module_directory" || return 1
+  printf 'module example.com/verdict\n\ngo 1.27\n' > "$module_directory/go.mod"
+  write_unformatted "$module_directory"
 }
 
 # run_lint <dir> [--fix]: runs the script in <dir>; its output goes to <dir>.log, without the colour
@@ -81,7 +83,7 @@ run_lint() {
   echo "$status"
 }
 
-checksum() { cksum < "$1"; }
+checksum() { local file="$1"; cksum < "$file"; }
 
 echo "Testing the verdict of golangci-lint/run.sh --fix..."
 

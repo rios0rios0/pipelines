@@ -32,11 +32,12 @@ DART_DIR="$(dirname "$DART_ANALYZE_DIR")"
 # along the way followed, `..` taken from wherever that left the path, and a
 # missing component kept as written. Printed on stdout.
 resolve_path() {
-  case "$1" in
+  _rp_path="$1"
+  case "$_rp_path" in
     /*) _rp_start=/ ;;
     *) _rp_start="$(pwd -P)" ;;
   esac
-  resolve_walk "$_rp_start" "$1" 0
+  resolve_walk "$_rp_start" "$_rp_path" 0
 }
 
 # resolve_walk <resolved-dir> <rest> <depth>
@@ -106,11 +107,12 @@ mkdir -p -- "$report_dir" || exit 1
 # The report file <name> inside the directory, refusing one -- a symlink left
 # in the directory -- that resolves anywhere else.
 report_file() {
-  _rf_path="$(resolve_path "$report_dir/$1")"
+  _rf_name="$1"
+  _rf_path="$(resolve_path "$report_dir/$_rf_name")"
   case "$_rf_path" in
     "$report_dir" | "$report_dir"/*) printf '%s\n' "$_rf_path" ;;
     *)
-      printf "refusing to write '%s' outside the report directory '%s'\n" "$1" "$report_dir" >&2
+      printf "refusing to write '%s' outside the report directory '%s'\n" "$_rf_name" "$report_dir" >&2
       return 1
       ;;
   esac

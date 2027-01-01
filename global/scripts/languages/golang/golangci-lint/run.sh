@@ -138,10 +138,13 @@ if [ -f ".golangci.yml" ]; then
   repo_version=$("$YQ" eval '.version // ""' ".golangci.yml") || die 'could not read .version from .golangci.yml'
   if [ "$repo_version" = '2' ]; then
     repo_has() {
-      [ "$("$YQ" eval "($1) != null" ".golangci.yml")" = 'true' ]
+      repo_query="$1"
+      [ "$("$YQ" eval "($repo_query) != null" ".golangci.yml")" = 'true' ]
     }
     merge_into() {
-      "$YQ" eval "$1" -i "$mergedYamlFile" || die "could not merge $2 from .golangci.yml"
+      merge_expression="$1"
+      merge_section="$2"
+      "$YQ" eval "$merge_expression" -i "$mergedYamlFile" || die "could not merge $merge_section from .golangci.yml"
     }
     if repo_has '.linters.default'; then
       merge_into '.linters.default = load(".golangci.yml").linters.default' 'linters.default'
@@ -206,7 +209,8 @@ trap 'exit 143' TERM
 
 # golangci_lint_version <binary>: the release a golangci-lint binary reports, e.g. `2.14.0`.
 golangci_lint_version() {
-  "$1" version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
+  version_binary="$1"
+  "$version_binary" version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
 }
 
 # go_minor_is_newer <toolchain> <built-with>: 0 when the first Go version (`1.28.1`) is on a
@@ -333,15 +337,16 @@ fi
 # or a vendored copy under the directory is neither read nor reported; elsewhere it is every Go
 # file below the directory. A tracked file deleted from disk has no line: `cksum` fails on it alone.
 go_sources_fingerprint() {
+  fingerprint_file="$1"
   if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     git ls-files -z --cached --others --exclude-standard -- '*.go' 2> /dev/null
   else
     find . -name .git -prune -o -type f -name '*.go' -print0
   fi > "$GOLANGCI_TMP/sources"
   if [ -s "$GOLANGCI_TMP/sources" ]; then
-    xargs -0 cksum -- < "$GOLANGCI_TMP/sources" 2> /dev/null | LC_ALL=C sort > "$1"
+    xargs -0 cksum -- < "$GOLANGCI_TMP/sources" 2> /dev/null | LC_ALL=C sort > "$fingerprint_file"
   else
-    : > "$1"
+    : > "$fingerprint_file"
   fi
   return 0
 }

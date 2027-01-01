@@ -103,9 +103,10 @@ NEW_SHA256="$(sha256sum "$WORK/release-9.9.9/terra.tar.gz" | awk '{print $1}')"
 
 # home <name> <version>: a fresh `$HOME` with that version of terra already installed.
 home() {
-  local dir="$WORK/$1"
+  local home_name="$1" version="$2"
+  local dir="$WORK/$home_name"
   mkdir -p "$dir/.local/bin" || return 1
-  cp "$WORK/release-$2/terra" "$dir/.local/bin/terra" || return 1
+  cp "$WORK/release-$version/terra" "$dir/.local/bin/terra" || return 1
   : > "$dir/curl.log"
 }
 
@@ -113,19 +114,21 @@ home() {
 # environment: no terra of the host's on PATH, and the release built above verified through
 # `TERRA_SHA256_OVERRIDE`, which is how a version other than the committed pin stays verified.
 run_installer() {
-  env -i HOME="$1" PATH="$STUBS:/usr/bin:/bin" SCRIPTS_DIR="$SCRIPTS_DIR" \
-    TERRA_VERSION='9.9.9' TERRA_SHA256_OVERRIDE="${3:-$NEW_SHA256}" \
-    TERRA_STUB_TARBALL="$WORK/release-9.9.9/terra.tar.gz" TERRA_STUB_CURL_LOG="$1/curl.log" \
-    "$INSTALLER" > "$2" 2>&1
+  local install_home="$1" log_file="$2" sha256="${3:-}"
+  env -i HOME="$install_home" PATH="$STUBS:/usr/bin:/bin" SCRIPTS_DIR="$SCRIPTS_DIR" \
+    TERRA_VERSION='9.9.9' TERRA_SHA256_OVERRIDE="${sha256:-$NEW_SHA256}" \
+    TERRA_STUB_TARBALL="$WORK/release-9.9.9/terra.tar.gz" TERRA_STUB_CURL_LOG="$install_home/curl.log" \
+    "$INSTALLER" > "$log_file" 2>&1
 }
 
 # version_in <home>: the version the terra installed there reports, read the way terra writes it.
 version_in() {
-  "$1/.local/bin/terra" version 2>&1 | awk '/Terra version:/{print $NF; exit}'
+  local install_home="$1"
+  "$install_home/.local/bin/terra" version 2>&1 | awk '/Terra version:/{print $NF; exit}'
 }
 
-downloads() { wc -l < "$1/curl.log" | tr -d ' '; }
-leftovers() { find "$1/.local/bin" -mindepth 1 -name '.terra*'; }
+downloads() { local install_home="$1"; wc -l < "$install_home/curl.log" | tr -d ' '; }
+leftovers() { local install_home="$1"; find "$install_home/.local/bin" -mindepth 1 -name '.terra*'; }
 
 echo "=== terra installer ==="
 echo ""
@@ -202,8 +205,9 @@ YQ="$(
 # leaked_tokens <file>: how many places above a step set GITHUB_TOKEN -- the workflow, or a job
 # with a step that runs `terra install`.
 leaked_tokens() {
+  local workflow_file="$1"
   "$YQ" eval "(.env.GITHUB_TOKEN // \"\"),
-    (.jobs[] | select([.steps[] | $INSTALL_STEP] | length > 0) | .env.GITHUB_TOKEN // \"\")" "$1" | grep -c .
+    (.jobs[] | select([.steps[] | $INSTALL_STEP] | length > 0) | .env.GITHUB_TOKEN // \"\")" "$workflow_file" | grep -c .
 }
 
 assert_true "mikefarah/yq resolves, so the workflows can be read" "[ -n \"\$YQ\" ]"
@@ -276,16 +280,17 @@ PINNED_TERRAGRUNT="$(
 
 # run_dependencies <home> <log> <lookup> [<sha256 override>]: one run in a clean environment.
 run_dependencies() {
-  mkdir -p "$1" || return 1
-  : > "$1/terra.log"
-  : > "$1/curl.log"
-  env -i HOME="$1" PATH="$TG_STUBS:/usr/bin:/bin" SCRIPTS_DIR="$SCRIPTS_DIR" \
-    TG_STUB_LOOKUP="$3" TG_STUB_BINARY="$WORK/terragrunt-stub" \
-    TG_STUB_TERRA_LOG="$1/terra.log" TG_STUB_CURL_LOG="$1/curl.log" \
-    ${4:+TERRAGRUNT_SHA256_OVERRIDE="$4"} \
-    "$DEPENDENCIES" > "$2" 2>&1
+  local install_home="$1" log_file="$2" lookup="$3" sha256="${4:-}"
+  mkdir -p "$install_home" || return 1
+  : > "$install_home/terra.log"
+  : > "$install_home/curl.log"
+  env -i HOME="$install_home" PATH="$TG_STUBS:/usr/bin:/bin" SCRIPTS_DIR="$SCRIPTS_DIR" \
+    TG_STUB_LOOKUP="$lookup" TG_STUB_BINARY="$WORK/terragrunt-stub" \
+    TG_STUB_TERRA_LOG="$install_home/terra.log" TG_STUB_CURL_LOG="$install_home/curl.log" \
+    ${sha256:+TERRAGRUNT_SHA256_OVERRIDE="$sha256"} \
+    "$DEPENDENCIES" > "$log_file" 2>&1
 }
-installs() { wc -l < "$1/terra.log" | tr -d ' '; }
+installs() { local install_home="$1"; wc -l < "$install_home/terra.log" | tr -d ' '; }
 
 echo "Test 7: a \`terra install\` that succeeds is all that runs"
 run_dependencies "$WORK/tg-ok" "$WORK/tg-ok.log" ok

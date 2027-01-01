@@ -51,16 +51,17 @@ chmod +x "$WORK/home/.local/bin/hadolint"
 
 # Runs `run.sh` in the project at $1, prints its combined output and returns its exit code.
 run_discovery() {
+  local project="$1"
   rm -f "$WORK/argv"
   (
-    cd "$1" || exit 1
+    cd "$project" || exit 1
     HOME="$WORK/home" HADOLINT_VERSION='0.0.0-stub' HADOLINT_ARGV="$WORK/argv" \
       SCRIPTS_DIR="$SCRIPTS_DIR" REPORT_PATH='' "$SCRIPT" 2>&1
   )
 }
 
 # Whether the stub was handed exactly the path $1.
-linted() { [ -f "$WORK/argv" ] && grep -qxF "$1" "$WORK/argv"; }
+linted() { local file="$1"; [ -f "$WORK/argv" ] && grep -qxF "$file" "$WORK/argv"; }
 
 # given: a project holding every name a Dockerfile goes by, and every look-alike that is not one
 PROJECT="$WORK/project"

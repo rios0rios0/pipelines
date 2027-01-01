@@ -24,7 +24,9 @@ TOOL_NAME="argocd-helm-lint" . "${SCRIPTS_DIR}/global/scripts/shared/cleanup.sh"
 . "${SCRIPTS_DIR}/global/scripts/languages/argocd/common.sh"
 
 lint_scenario() {
-  helm lint "$1" ${3:+--values "$3"}
+  _ls_chart="$1"
+  _ls_values="${3:-}"
+  helm lint "$_ls_chart" ${_ls_values:+--values "$_ls_values"}
 }
 
 argocd_run_scenarios 'helm-lint' 'Linting' lint_scenario

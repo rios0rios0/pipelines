@@ -31,10 +31,11 @@ TESTS_FAILED=0
 pass() { echo -e "${GREEN}  PASS: $1${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1)); }
 fail() { echo -e "${RED}  FAIL: $1${NC}"; [[ -n "${2:-}" ]] && echo "        $2"; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    pass "$1"
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    pass "$description"
   else
-    fail "$1" "expected $(printf '%q' "$2"), got $(printf '%q' "$3")"
+    fail "$description" "expected $(printf '%q' "$expected"), got $(printf '%q' "$actual")"
   fi
 }
 
@@ -99,9 +100,10 @@ VARS='{"API_URL":"https://api.example.com/v1?a=b=c","EMPTY":"","SPACED":"  padde
 # pipefail`); leaves its output in OUT, its status in RC and what it appended to GITHUB_ENV in ENV
 # (`<none>` when it never opened the file).
 resolve() {
+  local build_env_vars="$1" search_path="${2:-}"
   rm -f "$WORK/github-env"
   RC=0
-  OUT="$(env -i PATH="${2:-$PATH}" HOME="$WORK" ALL_VARS="$VARS" BUILD_ENV_VARS="$1" \
+  OUT="$(env -i PATH="${search_path:-$PATH}" HOME="$WORK" ALL_VARS="$VARS" BUILD_ENV_VARS="$build_env_vars" \
     GITHUB_ENV="$WORK/github-env" "$BASH" -eo pipefail "$WORK/npm-cloudflare.sh" 2>&1)" || RC=$?
   ENV='<none>'
   [[ -f "$WORK/github-env" ]] && ENV="$(cat "$WORK/github-env"; printf '.')" && ENV="${ENV%.}"

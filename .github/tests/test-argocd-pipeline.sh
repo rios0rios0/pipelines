@@ -67,11 +67,12 @@ skip() {
 
 # What cannot run here: a skip for a person, and a failure for CI, which has the network.
 unavailable() {
+  local description="$1"
   if [ -n "${CI:-}" ]; then
-    echo -e "${RED}  FAIL: $1${NC}"
+    echo -e "${RED}  FAIL: $description${NC}"
     TESTS_FAILED=$((TESTS_FAILED + 1))
   else
-    skip "$1"
+    skip "$description"
   fi
 }
 
@@ -80,7 +81,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 # The lines of a template that are not comments, so prose about a job cannot satisfy a check
 # for the job, or fail a check for its absence.
-active() { grep -vE '^[[:space:]]*#' "$1"; }
+active() { local file="$1"; grep -vE '^[[:space:]]*#' "$file"; }
 
 # `- name: 'X'` is declared with this type and this default.
 declares() {
@@ -325,10 +326,11 @@ run_installer() {
 }
 
 version_in() {
-  if [ "$2" = 'helm' ]; then
-    "$1/.local/bin/helm" version --template '{{.Version}}'
+  local tool_home="$1" tool_name="$2"
+  if [ "$tool_name" = 'helm' ]; then
+    "$tool_home/.local/bin/helm" version --template '{{.Version}}'
   else
-    "$1/.local/bin/kubeconform" -v
+    "$tool_home/.local/bin/kubeconform" -v
   fi
 }
 

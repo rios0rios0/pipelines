@@ -173,11 +173,12 @@ fi
 # one an upload left half-stored. The API refuses a second asset of one name. Its answer goes in a
 # variable of its own: the upload loop still reports the upload's `status` after a deletion.
 remove_asset() {
-  deleted_status="$(github_api DELETE "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/assets/$1" "$work/deleted")"
+  stale_asset_id="$1"
+  deleted_status="$(github_api DELETE "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/assets/$stale_asset_id" "$work/deleted")"
   case "$deleted_status" in
     204 | 404) ;;
     *)
-      echo "::error::GitHub would not delete the asset ${ASSET_NAME} (id $1) of release '${RELEASE_TAG}' in ${GITHUB_REPOSITORY} (HTTP ${deleted_status}), so this run's attestation bundle cannot take its place. The release is left as it is; re-run this job once the cause is fixed. Response: $(github_api_excerpt "$work/deleted")" >&2
+      echo "::error::GitHub would not delete the asset ${ASSET_NAME} (id $stale_asset_id) of release '${RELEASE_TAG}' in ${GITHUB_REPOSITORY} (HTTP ${deleted_status}), so this run's attestation bundle cannot take its place. The release is left as it is; re-run this job once the cause is fixed. Response: $(github_api_excerpt "$work/deleted")" >&2
       exit 1
       ;;
   esac

@@ -182,7 +182,8 @@ run_tier() {
 # in this tier would, to prove what a fixture does when the guard is not there.
 #   $1 directory
 run_unguarded() {
-  (cd "$1" && env -i PATH="$PATH" HOME="$TEST_HOME" ${TMPDIR:+"TMPDIR=$TMPDIR"} CHECKPOINT_DISABLE=1 \
+  local project="$1"
+  (cd "$project" && env -i PATH="$PATH" HOME="$TEST_HOME" ${TMPDIR:+"TMPDIR=$TMPDIR"} CHECKPOINT_DISABLE=1 \
     sh -c 'terraform init -backend=false -input=false -no-color && terraform test -no-color' > /dev/null 2>&1) || true
 }
 

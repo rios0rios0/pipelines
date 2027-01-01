@@ -239,18 +239,21 @@ done
 # a previous, passing run left at that path.
 #   $1 JUnit file  $2 root  $3 the findings `terra_test_root_apply_runs` printed
 write_refusal_junit() {
-  refusal_name="$(printf '%s' "$2" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')"
+  refusal_file="$1"
+  refusal_module="$2"
+  refusal_text="$3"
+  refusal_name="$(printf '%s' "$refusal_module" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g')"
   {
     printf '<?xml version="1.0" encoding="UTF-8"?><testsuites>\n'
     printf '  <testsuite name="%s" tests="1" skipped="0" failures="1" errors="0">\n' "${refusal_name}"
     printf '    <testcase name="refused: terraform test would apply real providers" classname="%s" time="0">\n' "${refusal_name}"
     printf '      <failure message="a run block would apply this root module with its real providers; set command = plan or declare a mock_provider"><![CDATA[\n'
-    printf '%s\n' "$3" | sed 's/]]>/]]]]><![CDATA[>/g'
+    printf '%s\n' "$refusal_text" | sed 's/]]>/]]]]><![CDATA[>/g'
     printf ']]></failure>\n'
     printf '    </testcase>\n'
     printf '  </testsuite>\n'
     printf '</testsuites>\n'
-  } > "$1"
+  } > "$refusal_file"
 }
 
 roots_tested=0
@@ -469,10 +472,11 @@ fi
 # ---------- JSON report ----------
 # Minimal JSON without jq — keeps this runnable on a cold CI agent.
 json_list() {
+  json_names="$1"
   # $1: space-separated list of names
   printed=0
   printf '['
-  for n in $1; do
+  for n in $json_names; do
     [ "${printed}" -eq 1 ] && printf ','
     printf '"%s"' "${n}"
     printed=1

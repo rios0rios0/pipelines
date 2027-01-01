@@ -92,7 +92,7 @@ mkdir -p "$WORK_DIR/home" "$WORK_DIR/plain" || exit 1
 
 # semver <function> [args...]: one function of the library, run as the scripts run it.
 semver() {
-  sh -c '. "$1"; shift; "$@"' sh "$SEMVER_SH" "$@"
+  sh -c '. "$0"; "$@"' "$SEMVER_SH" "$@"
 }
 
 # run_guard <dir> [VAR=value...]: runs the guard in <dir> with nothing of this shell's environment
@@ -358,7 +358,8 @@ assert_true "a slash in the branch's name stays inside its path segment" \
 
 # no_verdict <description>: the last run failed and wrote nothing a gate could read as a yes.
 no_verdict() {
-  assert_equals "$1: no verdict, so nothing is deployed" "1:" "$STATUS:$OUTPUTS"
+  local description="$1"
+  assert_equals "$description: no verdict, so nothing is deployed" "1:" "$STATUS:$OUTPUTS"
 }
 for status in 000 404 403 500; do
   run_branch_guard 2.1.2 "$status" '{"message":"fixture"}'
@@ -422,9 +423,10 @@ assert_empty "every deployment workflow gates its deployment on the release guar
 # Each deliberate violation, made to a copy of one real workflow, must be reported by name.
 # mutated <name> <program>: the findings about go-flyio.yaml once `awk` <program> has rewritten it.
 mutated() {
-  local dir="$WORK_DIR/mutated/$1"
+  local mutation="$1" program="$2"
+  local dir="$WORK_DIR/mutated/$mutation"
   mkdir -p "$dir" || return 1
-  awk "$2" "$WORKFLOWS_DIR/go-flyio.yaml" > "$dir/go-flyio.yaml" || return 1
+  awk "$program" "$WORKFLOWS_DIR/go-flyio.yaml" > "$dir/go-flyio.yaml" || return 1
   "$CHECKER" wiring "$dir" 2>&1
 }
 # FOUND is read only inside assert_true's eval'd conditions, which ShellCheck cannot see.

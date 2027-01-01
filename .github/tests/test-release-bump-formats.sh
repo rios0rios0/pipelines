@@ -85,7 +85,8 @@ mkdir -p "$WORK/bin" "$WORK/gitlab" || exit 1
 # values, and gawk turns `\|` into a bare `|` (an alternation that matches every line) where
 # mawk and BusyBox keep it, so only a bracket expression means the same to every awk.
 block() {
-  awk -v anchor="$2" -v opening="$3" '
+  local document="$1" anchor_text="$2" opening_text="$3"
+  awk -v anchor="$anchor_text" -v opening="$opening_text" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     !anchored && $0 ~ anchor { anchored = 1 }
     anchored && !inside && $0 ~ opening {
@@ -100,7 +101,7 @@ block() {
       lines[++n] = substr($0, body + 1)
     }
     END { while (n > 0 && lines[n] == "") { n-- } for (i = 1; i <= n; i++) { print lines[i] } }
-  ' "$1"
+  ' "$document"
 }
 
 block "$GITHUB_ACTION" "^ *- id: 'extract'$" '^ *run: [|]$' > "$WORK/github.sh"
@@ -150,17 +151,19 @@ git -C "$FIXTURE" config core.hooksPath "$FIXTURE/.git/no-hooks"
 printf '# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-01-01\n\n- notes\n' > "$WORK/gitlab/CHANGELOG.md"
 
 head_commit() {
-  git -C "$FIXTURE" commit -q --allow-empty -m "$1"
+  local message="$1"
+  git -C "$FIXTURE" commit -q --allow-empty -m "$message"
 }
 
 # github_version <ref> <message> -- the tag_name the extract step outputs on a run of <ref> whose
 # HEAD carries <message>: empty when it outputs skip_release, `<step failed>` when it fails.
 github_version() {
-  head_commit "$2" || return 1
+  local ref="$1" message="$2"
+  head_commit "$message" || return 1
   : > "$WORK/github.output"
   (
     cd "$FIXTURE" || exit 1
-    GITHUB_REF="$1" GITHUB_REF_NAME="${1#refs/*/}" GITHUB_OUTPUT="$WORK/github.output" \
+    GITHUB_REF="$ref" GITHUB_REF_NAME="${ref#refs/*/}" GITHUB_OUTPUT="$WORK/github.output" \
       bash --noprofile --norc -eo pipefail "$WORK/github.sh"
   ) > "$WORK/github.log" 2>&1 || { printf '<step failed>'; return 0; }
   sed -n 's/^tag_name=//p' "$WORK/github.output"
@@ -173,13 +176,14 @@ github_version() {
 # when it fails, which the stub makes it do on a body that is not JSON.
 GITLAB_SHA='0123456789abcdef0123456789abcdef01234567'
 gitlab_request() {
+  local directory="$1" commit_tag="$2" message="$3" artifact="${4:-}" registry="${5:-}"
   : > "$WORK/requests.log"
   (
-    cd "$1" || exit 1
+    cd "$directory" || exit 1
     PATH="$WORK/bin:$PATH" CURL_STUB_DIR="$WORK" \
-      CI_COMMIT_TAG="$2" CI_COMMIT_MESSAGE="$3" CI_COMMIT_SHA="$GITLAB_SHA" \
+      CI_COMMIT_TAG="$commit_tag" CI_COMMIT_MESSAGE="$message" CI_COMMIT_SHA="$GITLAB_SHA" \
       CI_API_V4_URL='https://gitlab.example.invalid/api/v4' CI_PROJECT_ID='7' \
-      CI_JOB_TOKEN='fixture-token-placeholder' BUILD_ARTIFACT="${4:-}" PACKAGE_REGISTRY_URL="${5:-}" \
+      CI_JOB_TOKEN='fixture-token-placeholder' BUILD_ARTIFACT="$artifact" PACKAGE_REGISTRY_URL="$registry" \
       sh -e "$WORK/gitlab.sh"
   ) > "$WORK/gitlab.log" 2>&1 || { printf '<step failed>'; return 0; }
   cat "$WORK/requests.log"
@@ -202,10 +206,11 @@ gitlab_version() {
 # of <source branch> whose HEAD carries <message>: empty when it sets SKIP_RELEASE instead,
 # `<step failed>` when it fails.
 azure_version() {
-  head_commit "$2" || return 1
+  local branch="$1" message="$2"
+  head_commit "$message" || return 1
   (
     cd "$FIXTURE" || exit 1
-    BUILD_SOURCEBRANCH="$1" BUILD_SOURCEBRANCHNAME="${1##*/}" \
+    BUILD_SOURCEBRANCH="$branch" BUILD_SOURCEBRANCHNAME="${branch##*/}" \
       bash --noprofile --norc "$WORK/azure.sh"
   ) > "$WORK/azure.log" 2>&1 || { printf '<step failed>'; return 0; }
   sed -n 's/^##vso\[task\.setvariable variable=RELEASE_VERSION\]//p' "$WORK/azure.log" | tail -n 1
@@ -341,7 +346,8 @@ echo "=== The comment over each REGEX counts the formats it matches ==="
 # alternatives <regex> -- how many formats an extended regex matches: its `|`s outside every
 # group, plus one. The regex reaches awk through ENVIRON, which applies no escapes, unlike `-v`.
 alternatives() {
-  RE="$1" awk 'BEGIN {
+  local regex="$1"
+  RE="$regex" awk 'BEGIN {
     re = ENVIRON["RE"]; n = 1; depth = 0
     for (i = 1; i <= length(re); i++) {
       c = substr(re, i, 1)

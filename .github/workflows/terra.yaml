@@ -454,7 +454,7 @@ jobs:
           path=""
           if [ -f "${tests_dir}/go.mod" ]; then
             # `go 1.25` means 1.25.0, but `sort -V` orders 1.25 before 1.25.0.
-            full() { case "$1" in *.*.*) echo "$1" ;; *.*) echo "$1.0" ;; *) echo "$1" ;; esac; }
+            full() { local version="$1"; case "$version" in *.*.*) echo "$version" ;; *.*) echo "$version.0" ;; *) echo "$version" ;; esac; }
             # setup-go reads the `toolchain` directive first, then `go`.
             wanted="$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2; exit }' "${tests_dir}/go.mod")"
             [ -n "${wanted}" ] || wanted="$(awk '$1 == "go" { print $2; exit }' "${tests_dir}/go.mod")"

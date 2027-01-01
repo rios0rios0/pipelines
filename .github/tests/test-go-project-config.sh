@@ -67,16 +67,17 @@ PRIVATE='example.invalid/private'
 
 # write_config <dir> <global|scoped>: a `config.sh` of that kind, without an executable bit.
 write_config() {
-  case "$2" in
+  local project="$1" config_kind="$2"
+  case "$config_kind" in
     global)
-      cat > "$1/config.sh" << EOF
+      cat > "$project/config.sh" << EOF
 # shellcheck shell=sh
 export GOPRIVATE='$PRIVATE'
 git config --global '$REWRITE_KEY' '$REWRITE_VALUE'
 EOF
       ;;
     scoped)
-      cat > "$1/config.sh" << EOF
+      cat > "$project/config.sh" << EOF
 # shellcheck shell=sh
 export GOPRIVATE='$PRIVATE'
 if [ -n "\${TF_BUILD:-}\${GITHUB_ACTIONS:-}\${GITLAB_CI:-}" ]; then
@@ -89,11 +90,11 @@ fi
 EOF
       ;;
     *)
-      echo "write_config: unknown kind '$2'" >&2
+      echo "write_config: unknown kind '$config_kind'" >&2
       return 1
       ;;
   esac
-  chmod 0644 "$1/config.sh"
+  chmod 0644 "$project/config.sh"
 }
 
 # The stub CodeQL. `database create` records what a Go build it started would see -- GOPRIVATE, the
@@ -144,7 +145,7 @@ scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2> /dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2> /dev/null; }
 
 # A developer's global configuration: an identity the scan must keep reading.
 developer_config() { printf '[user]\n\tname = Developer\n' > "$TEST_DIR/developer.gitconfig"; }

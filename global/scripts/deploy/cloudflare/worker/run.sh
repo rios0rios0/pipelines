@@ -40,15 +40,18 @@ fail() {
 }
 
 require() {
-  eval "_re_value=\"\${$1:-}\""
+  _re_variable="$1"
+  _re_title="$2"
+  eval "_re_value=\"\${$_re_variable:-}\""
   # shellcheck disable=SC2154  # assigned by the eval above
-  [ -n "$_re_value" ] || fail "$2 is empty. Hold it at repository level and pass it by name: a secret of an environment never reaches this workflow."
+  [ -n "$_re_value" ] || fail "$_re_title is empty. Hold it at repository level and pass it by name: a secret of an environment never reaches this workflow."
 }
 
 # status <path>: the HTTP status of a read in the account, 000 when Cloudflare does not answer.
 status() {
+  _st_path="$1"
   {
-    printf 'url = "%s/accounts/%s/%s"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$1"
+    printf 'url = "%s/accounts/%s/%s"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$_st_path"
     printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN"
     printf 'proto = "=https"\nsilent\nmax-time = 30\noutput = "/dev/null"\nwrite-out = "%%{http_code}"\n'
   } | curl --config - || true
@@ -56,22 +59,25 @@ status() {
 
 # refuse_wide_token <path> <what it opens>: a token limited to its Workers cannot read this.
 refuse_wide_token() {
-  _rw_status="$(status "$1")"
+  _rw_url="$1"
+  _rw_opens="$2"
+  _rw_status="$(status "$_rw_url")"
   case "$_rw_status" in
     403) ;;
-    200) fail "cloudflare_api_token is too wide: it opens $2, and must change nothing but '$CLOUDFLARE_STAGING_WORKER' and '$CLOUDFLARE_PRODUCTION_WORKER'. Make another one: Manage account > Account API tokens > Create > Start from scratch > scope 'Specified Workers' > these two > Editor." ;;
-    *) fail "could not find out whether cloudflare_api_token is limited to its Workers: Cloudflare answered HTTP $_rw_status for $1" ;;
+    200) fail "cloudflare_api_token is too wide: it opens $_rw_opens, and must change nothing but '$CLOUDFLARE_STAGING_WORKER' and '$CLOUDFLARE_PRODUCTION_WORKER'. Make another one: Manage account > Account API tokens > Create > Start from scratch > scope 'Specified Workers' > these two > Editor." ;;
+    *) fail "could not find out whether cloudflare_api_token is limited to its Workers: Cloudflare answered HTTP $_rw_status for $_rw_url" ;;
   esac
 }
 
 # api <GET|POST>: the deployments of the Worker, on stdout; a failure when Cloudflare does not answer.
 # For a POST the body is in `body`. The token travels on stdin, never on a command line.
 api() {
+  _ap_method="$1"
   {
     printf 'url = "%s/accounts/%s/workers/scripts/%s/deployments"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$worker"
     printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN"
-    printf 'request = "%s"\nproto = "=https"\nsilent\nshow-error\nmax-time = 30\n' "$1"
-    if [ "$1" = 'POST' ]; then
+    printf 'request = "%s"\nproto = "=https"\nsilent\nshow-error\nmax-time = 30\n' "$_ap_method"
+    if [ "$_ap_method" = 'POST' ]; then
       printf 'header = "Content-Type: application/json"\ndata = "%s"\n' "$(printf '%s' "$body" | sed 's/"/\\"/g')"
     fi
   } | curl --config -
@@ -79,12 +85,14 @@ api() {
 
 # live_version <answer of `api GET`>: the version most visitors get, empty when there is none.
 live_version() {
-  printf '%s' "$1" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
+  _lv_answer="$1"
+  printf '%s' "$_lv_answer" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
 }
 
 # refusal <answer>: what Cloudflare says about a request it refused.
 refusal() {
-  printf '%s' "$1" | jq -r '[.errors[]?.message] | join("; ")'
+  _rf_answer="$1"
+  printf '%s' "$_rf_answer" | jq -r '[.errors[]?.message] | join("; ")'
 }
 
 require CLOUDFLARE_STAGING_WORKER 'staging_worker'

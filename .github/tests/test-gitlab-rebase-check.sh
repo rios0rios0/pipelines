@@ -40,9 +40,9 @@ check() {
     printf '%s\n' "rc=${RC:-unset}" "${OUT:-}" | sed 's/^/        /'
   fi
 }
-exited() { [[ "$RC" -eq "$1" ]]; }
-has() { [[ "$1" == *"$2"* ]]; }
-lacks() { [[ "$1" != *"$2"* ]]; }
+exited() { local status="$1"; [[ "$RC" -eq "$status" ]]; }
+has() { local text="$1" needle="$2"; [[ "$text" == *"$needle"* ]]; }
+lacks() { local text="$1" needle="$2"; [[ "$text" != *"$needle"* ]]; }
 
 SANDBOX="$(mktemp -d)" || exit 1
 trap 'rm -rf "$SANDBOX"' EXIT
@@ -98,10 +98,11 @@ MAIN_SHA="$("$REAL_GIT" -C "$SEED" rev-parse 'main')"
 # checkout <dir> <ref>: what the runner does with `GIT_DEPTH: 0` -- every branch fetched, plus the
 # ref the pipeline runs on, which is then checked out detached.
 checkout() {
-  "$REAL_GIT" init -q "$1" || return 1
-  "$REAL_GIT" -C "$1" remote add origin "$ORIGIN" || return 1
-  "$REAL_GIT" -C "$1" fetch -q --force --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' "+$2:refs/pipeline/head" || return 1
-  "$REAL_GIT" -C "$1" checkout -q --force --detach 'refs/pipeline/head'
+  local directory="$1" ref="$2"
+  "$REAL_GIT" init -q "$directory" || return 1
+  "$REAL_GIT" -C "$directory" remote add origin "$ORIGIN" || return 1
+  "$REAL_GIT" -C "$directory" fetch -q --force --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' "+$ref:refs/pipeline/head" || return 1
+  "$REAL_GIT" -C "$directory" checkout -q --force --detach 'refs/pipeline/head'
 }
 
 # run_job <dir> [NAME=value ...]: runs the job in <dir> with the variables of a merge request

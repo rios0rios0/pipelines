@@ -93,7 +93,8 @@ EOF
 
 # Reads back the package GoReleaser was told to build.
 configured_main() {
-  sed -n "s/^[[:space:]]*-[[:space:]]*main:[[:space:]]*'\(.*\)'[[:space:]]*\$/\1/p" "$1/.goreleaser.yaml" | head -1
+  local project="$1"
+  sed -n "s/^[[:space:]]*-[[:space:]]*main:[[:space:]]*'\(.*\)'[[:space:]]*\$/\1/p" "$project/.goreleaser.yaml" | head -1
 }
 
 # Runs the real script inside a project and echoes the `main:` it generated.

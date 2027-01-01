@@ -98,5 +98,7 @@ build_arg_name_is_valid() {
 # continued from the line before is missed, and a false alarm must cost a line
 # in the log rather than a release.
 build_arg_is_declared() {
-  grep -qE "^[[:space:]]*[Aa][Rr][Gg][[:space:]]+([^#]*[[:space:]])?$2([[:space:]=]|$)" "$1"
+  _ad_dockerfile="$1"
+  _ad_name="$2"
+  grep -qE "^[[:space:]]*[Aa][Rr][Gg][[:space:]]+([^#]*[[:space:]])?$_ad_name([[:space:]=]|$)" "$_ad_dockerfile"
 }

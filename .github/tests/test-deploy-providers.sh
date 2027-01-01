@@ -988,7 +988,7 @@ esac
 cp "$FLY_RELEASE_DIR/$archive.tar.gz" "$destination"
 STUB
 chmod +x "$FLY_RUNNER_BIN/curl"
-release_digest() { sha256sum "$FLY_RELEASE_DIR/$1.tar.gz" | cut -d ' ' -f 1; }
+release_digest() { local archive_name="$1"; sha256sum "$FLY_RELEASE_DIR/$archive_name.tar.gz" | cut -d ' ' -f 1; }
 FLY_RELEASE_DIGESTS=("FLYCTL_SHA256_OVERRIDE=$(release_digest flyctl)" "CRANE_SHA256_OVERRIDE=$(release_digest crane)")
 
 # run_flyio_isolated <path> [VAR=value...]
@@ -1843,7 +1843,8 @@ run_rollback() {
 
 # reads_of <release|tag>: how many times it was asked for.
 reads_of() {
-  if [[ -f "$RC_DIR/release-stub.$1.argv" ]]; then wc -l < "$RC_DIR/release-stub.$1.argv"; else echo 0; fi
+  local case_name="$1"
+  if [[ -f "$RC_DIR/release-stub.$case_name.argv" ]]; then wc -l < "$RC_DIR/release-stub.$case_name.argv"; else echo 0; fi
 }
 
 # assert_refused <description> <reason> <condition on the advice>: the last run read the release and
@@ -1858,8 +1859,8 @@ assert_refused() {
 
 # A release that does not qualify is cured by another one, and the refusal says so. One that could not
 # be read is not, so its refusal must not send anybody to revert and release again.
-assert_release_refused() { assert_refused "$1" "$2" "grep -q 'release again instead' <<< \"\$RC_OUT\""; }
-assert_release_unread() { assert_refused "$1" "$2" "! grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+assert_release_refused() { local refusal_description="$1" refusal_reason="$2"; assert_refused "$refusal_description" "$refusal_reason" "grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+assert_release_unread() { local refusal_description="$1" refusal_reason="$2"; assert_refused "$refusal_description" "$refusal_reason" "! grep -q 'release again instead' <<< \"\$RC_OUT\""; }
 
 run_rollback gone.json 200 "$RELEASE_GOOD"
 assert_true "require-checks: on a rollback, an immutable release of the workflow's own stands in for skipped checks" \
@@ -2119,7 +2120,8 @@ mkdir -p "$MASK_DIR"
 # hand is a parser. A workflow with no such step prints a sentence instead of a
 # script, so the assertions below fail by name rather than pass against nothing.
 extract_secrets_step() {
-  "$DEPLOY_WORKFLOWS" secrets-step "$1"
+  local workflow_path="$1"
+  "$DEPLOY_WORKFLOWS" secrets-step "$workflow_path"
 }
 
 # Runs the real step against $2, leaving its stdout in MASK_OUT and the file it

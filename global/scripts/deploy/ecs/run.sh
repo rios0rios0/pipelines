@@ -143,31 +143,37 @@ now() {
 
 # require_setting <variable> <what it is>
 require_setting() {
-  eval "_rs_value=\${$1:-}"
+  _rs_variable="$1"
+  _rs_title="$2"
+  eval "_rs_value=\${$_rs_variable:-}"
   # shellcheck disable=SC2154  # assigned by the eval above
-  [ -n "$_rs_value" ] || fail "$2 is empty ($1). $NOTHING_CHANGED"
+  [ -n "$_rs_value" ] || fail "$_rs_title is empty ($_rs_variable). $NOTHING_CHANGED"
 }
 
 # require_seconds <variable>
 require_seconds() {
-  eval "_rs_value=\${$1:-}"
+  _rn_variable="$1"
+  eval "_rs_value=\${$_rn_variable:-}"
   case "$_rs_value" in
-    '' | *[!0-9]*) fail "$1 must be a whole number of seconds, got '$_rs_value'. $NOTHING_CHANGED" ;;
+    '' | *[!0-9]*) fail "$_rn_variable must be a whole number of seconds, got '$_rs_value'. $NOTHING_CHANGED" ;;
   esac
 }
 
 # require_name <what it is> <value>: it becomes a folder and an argument.
 require_name() {
-  case "$2" in
-    '' | -* | *[!A-Za-z0-9_-]*) fail "$1 '$2' is no name (letters, digits, '-' and '_'). $NOTHING_CHANGED" ;;
+  _rq_title="$1"
+  _rq_name="$2"
+  case "$_rq_name" in
+    '' | -* | *[!A-Za-z0-9_-]*) fail "$_rq_title '$_rq_name' is no name (letters, digits, '-' and '_'). $NOTHING_CHANGED" ;;
   esac
 }
 
 # wanted_copies <service>: the number that ECS_DESIRED_COUNT asks for, or nothing.
 wanted_copies() {
+  _wc_service="$1"
   for _wc_entry in $ECS_DESIRED_COUNT; do
     case "$_wc_entry" in
-      "$1="*) printf '%s' "${_wc_entry#*=}" ;;
+      "$_wc_service="*) printf '%s' "${_wc_entry#*=}" ;;
       *=*) ;;
       *) printf '%s' "$_wc_entry" ;;
     esac
@@ -201,24 +207,27 @@ check_json() {
 
 # check_definition <folder>, check_way <folder>, check_network <folder>: one file each.
 check_definition() {
-  if [ ! -f "$1/task-definition.json" ]; then
-    echo "ERROR: $1/task-definition.json does not exist" >&2
+  _cd_folder="$1"
+  if [ ! -f "$_cd_folder/task-definition.json" ]; then
+    echo "ERROR: $_cd_folder/task-definition.json does not exist" >&2
     return 1
   fi
   # shellcheck disable=SC2086  # a list of names
-  check_json "$1/task-definition.json" "$ECS_FILES/check-definition.jq" \
+  check_json "$_cd_folder/task-definition.json" "$ECS_FILES/check-definition.jq" \
     --argjson plain "$(jq -nc '$ARGS.positional' --args ${ECS_PLAIN_NAMES:-})"
 }
 
 check_way() {
-  [ ! -f "$1/service.json" ] \
-    || check_json "$1/service.json" "$ECS_FILES/check-service.jq" --argjson limit "$ECS_SERVICE_TIMEOUT"
+  _cy_folder="$1"
+  [ ! -f "$_cy_folder/service.json" ] \
+    || check_json "$_cy_folder/service.json" "$ECS_FILES/check-service.jq" --argjson limit "$ECS_SERVICE_TIMEOUT"
 }
 
 check_network() {
-  [ ! -f "$1/run-task.json" ] \
-    || jq -e 'type == "object" and keys == ["networkConfiguration"]' "$1/run-task.json" > /dev/null 2>&1 \
-    || { echo "ERROR: $1/run-task.json: it may hold \`networkConfiguration\` and nothing else" >&2; return 1; }
+  _cn_folder="$1"
+  [ ! -f "$_cn_folder/run-task.json" ] \
+    || jq -e 'type == "object" and keys == ["networkConfiguration"]' "$_cn_folder/run-task.json" > /dev/null 2>&1 \
+    || { echo "ERROR: $_cn_folder/run-task.json: it may hold \`networkConfiguration\` and nothing else" >&2; return 1; }
 }
 
 # check_files: every folder of every environment, by the same rules as the release.
@@ -435,15 +444,16 @@ without_account() {
 # running <service>: what the service runs now, as JSON: [{definition, image, arn, running, requested}].
 # Amazon goes on naming a version that has left, with zero copies asked for and zero running.
 running() {
-  amazon ecs describe-services --cluster "$ECS_CLUSTER" --services "$1" > "$WORK/$1.service" || return 1
-  jq -r '.services[0].currentServiceRevisions // [] | .[].arn' "$WORK/$1.service" > "$WORK/$1.revisions"
-  if [ ! -s "$WORK/$1.revisions" ]; then
+  _ru_service="$1"
+  amazon ecs describe-services --cluster "$ECS_CLUSTER" --services "$_ru_service" > "$WORK/$_ru_service.service" || return 1
+  jq -r '.services[0].currentServiceRevisions // [] | .[].arn' "$WORK/$_ru_service.service" > "$WORK/$_ru_service.revisions"
+  if [ ! -s "$WORK/$_ru_service.revisions" ]; then
     echo '[]'
     return 0
   fi
   # shellcheck disable=SC2046  # a list of ARNs, which hold no blank
-  amazon ecs describe-service-revisions --service-revision-arns $(cat "$WORK/$1.revisions") > "$WORK/$1.described" || return 1
-  jq -c --slurpfile service "$WORK/$1.service" '
+  amazon ecs describe-service-revisions --service-revision-arns $(cat "$WORK/$_ru_service.revisions") > "$WORK/$_ru_service.described" || return 1
+  jq -c --slurpfile service "$WORK/$_ru_service.service" '
     ($service[0].services[0].currentServiceRevisions | map({key: .arn, value: .}) | from_entries) as $current
     | [.serviceRevisions[]
        | {arn: .taskDefinition,
@@ -451,24 +461,26 @@ running() {
           image: ([.containerImages[]? | (.image | split("@")[1]) // .imageDigest // empty] | unique | join(" ")),
           running: ($current[.serviceRevisionArn].runningTaskCount // 0),
           requested: ($current[.serviceRevisionArn].requestedTaskCount // 0)}
-       | select(.running > 0 or .requested > 0)]' "$WORK/$1.described"
+       | select(.running > 0 or .requested > 0)]' "$WORK/$_ru_service.described"
 }
 
 # definitions_of <file of running>: their names, for a person.
 definitions_of() {
-  jq -r 'map(.definition) | join(", ")' "$1"
+  _do_file="$1"
+  jq -r 'map(.definition) | join(", ")' "$_do_file"
 }
 
 # how_to_go_back <service>: the exact command, or nothing when there is nothing to take back. No account number
 # is in it: GitHub would print `***` in its place, and the command would be worth nothing.
 how_to_go_back() {
-  _hb_name="--region $AWS_REGION --cluster $ECS_CLUSTER --service $1"
-  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --status PENDING IN_PROGRESS > "$WORK/$1.going" || return 1
-  if [ "$(jq -r '.serviceDeployments | length' "$WORK/$1.going")" -gt 0 ]; then
+  _hb_service="$1"
+  _hb_name="--region $AWS_REGION --cluster $ECS_CLUSTER --service $_hb_service"
+  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$_hb_service" --status PENDING IN_PROGRESS > "$WORK/$_hb_service.going" || return 1
+  if [ "$(jq -r '.serviceDeployments | length' "$WORK/$_hb_service.going")" -gt 0 ]; then
     echo "aws ecs stop-service-deployment --region $AWS_REGION --stop-type ROLLBACK --service-deployment-arn \"\$(aws ecs list-service-deployments $_hb_name --status PENDING IN_PROGRESS --query 'serviceDeployments[0].serviceDeploymentArn' --output text)\""
-  elif [ "$(definitions_of "$WORK/$1.after")" != "$(definitions_of "$STATE/$1.before")" ] \
-    || [ "$(jq -r '.services[0].taskDefinition // "" | split("/") | last // ""' "$WORK/$1.service")" != "$(cat "$STATE/$1.was")" ]; then
-    echo "aws ecs update-service $_hb_name --task-definition $(cat "$STATE/$1.was") --desired-count $(cat "$STATE/$1.copies")"
+  elif [ "$(definitions_of "$WORK/$_hb_service.after")" != "$(definitions_of "$STATE/$_hb_service.before")" ] \
+    || [ "$(jq -r '.services[0].taskDefinition // "" | split("/") | last // ""' "$WORK/$_hb_service.service")" != "$(cat "$STATE/$_hb_service.was")" ]; then
+    echo "aws ecs update-service $_hb_name --task-definition $(cat "$STATE/$_hb_service.was") --desired-count $(cat "$STATE/$_hb_service.copies")"
   fi
 }
 
@@ -548,13 +560,15 @@ printf '%s' "$ECS_SERVICES" > "$STATE/services"
 # ---------------------------------------------------------------------------
 
 is_digest() {
-  printf '%s' "$1" | grep -Eqx 'sha256:[0-9a-f]{64}'
+  _id_text="$1"
+  printf '%s' "$_id_text" | grep -Eqx 'sha256:[0-9a-f]{64}'
 }
 
 # check_version_of_image <store>: on a release tag, the image must be the one that was published under that
 # very version. Otherwise a hand-typed or stale reference would put another version out under this one's name,
 # with this one's definitions. The registry is the witness: its tag `<version>` has the same digest.
 check_version_of_image() {
+  _cv_repository="$1"
   [ "${GITHUB_REF_TYPE:-}" = 'tag' ] || return 0
   ! deploy_is_truthy "$ECS_ALLOW_OTHER_VERSION" || return 0
   # A `+` cannot stand in the tag of an image, and the delivery writes `-` there.
@@ -576,7 +590,7 @@ check_version_of_image() {
   # earlier release put into the store.
   if [ "${GITHUB_EVENT_NAME:-}" = 'workflow_dispatch' ] && is_digest "$_cv_given" \
     && ! timeout 60 crane digest "$_cv_name@$_cv_given" > /dev/null 2>&1 \
-    && [ "$(timeout 60 crane digest "$1@$_cv_given" 2> /dev/null)" = "$_cv_given" ]; then
+    && [ "$(timeout 60 crane digest "$_cv_repository@$_cv_given" 2> /dev/null)" = "$_cv_given" ]; then
     warn "the registry of the image does not answer, so nobody could confirm that it is version $_cv_version. It goes on, because the image was released before."
     return 0
   fi
@@ -648,12 +662,13 @@ fi
 
 # register <name>: leaves the ARN of the new revision in $WORK/<name>.arn.
 register() {
+  _re_name="$1"
   jq --arg image "$IMAGE" '(.containerDefinitions[] | select(.image == "<IMAGE>") | .image) = $image' \
-    "$ECS_DIRECTORY/$1/task-definition.json" > "$WORK/$1.definition"
-  amazon ecs register-task-definition --cli-input-json "file://$WORK/$1.definition" \
-    | jq -r '.taskDefinition.taskDefinitionArn // empty' > "$WORK/$1.arn"
-  [ -s "$WORK/$1.arn" ] || return 1
-  echo "Registered $(without_account "$(cat "$WORK/$1.arn")") for $1."
+    "$ECS_DIRECTORY/$_re_name/task-definition.json" > "$WORK/$_re_name.definition"
+  amazon ecs register-task-definition --cli-input-json "file://$WORK/$_re_name.definition" \
+    | jq -r '.taskDefinition.taskDefinitionArn // empty' > "$WORK/$_re_name.arn"
+  [ -s "$WORK/$_re_name.arn" ] || return 1
+  echo "Registered $(without_account "$(cat "$WORK/$_re_name.arn")") for $_re_name."
 }
 
 # ---------------------------------------------------------------------------
@@ -663,6 +678,7 @@ register() {
 # show_log <task id>: where the log of the one-time task is, and the log itself only when asked for. Its lines
 # are not commands for GitHub.
 show_log() {
+  _sl_task="$1"
   _sl_container="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .name' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
   _sl_group="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .logConfiguration | select(.logDriver == "awslogs") | .options["awslogs-group"] // empty' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
   _sl_prefix="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .logConfiguration.options["awslogs-stream-prefix"] // empty' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
@@ -672,15 +688,15 @@ show_log() {
   fi
   if ! deploy_is_truthy "$ECS_SHOW_LOG"; then
     echo "The log of '$ECS_RUN_ONCE' is not shown here. To read it at Amazon:"
-    echo "  aws logs tail '$_sl_group' --region $AWS_REGION --since 1d --log-stream-names '$_sl_prefix/$_sl_container/$1'"
+    echo "  aws logs tail '$_sl_group' --region $AWS_REGION --since 1d --log-stream-names '$_sl_prefix/$_sl_container/$_sl_task'"
     return 0
   fi
   if ! amazon logs get-log-events --log-group-name "$_sl_group" --start-from-head --limit 2000 \
-    --log-stream-name "$_sl_prefix/$_sl_container/$1" > "$WORK/log" 2> /dev/null; then
-    echo "The log of '$ECS_RUN_ONCE' could not be read ($_sl_group, $_sl_prefix/$_sl_container/$1)."
+    --log-stream-name "$_sl_prefix/$_sl_container/$_sl_task" > "$WORK/log" 2> /dev/null; then
+    echo "The log of '$ECS_RUN_ONCE' could not be read ($_sl_group, $_sl_prefix/$_sl_container/$_sl_task)."
     return 0
   fi
-  _sl_stop="log-$1"
+  _sl_stop="log-$_sl_task"
   echo "---- log of $ECS_RUN_ONCE ($(jq '.events | length' "$WORK/log") lines, 2000 at most)"
   echo "::stop-commands::$_sl_stop"
   jq -r '.events[].message' "$WORK/log"
@@ -770,35 +786,40 @@ done
 # ---------------------------------------------------------------------------
 
 state() {
-  cat "$WORK/$1.state"
+  _sa_service="$1"
+  cat "$WORK/$_sa_service.state"
 }
 
 # settle <service> <state> [reason]
 settle() {
-  printf '%s' "$2" > "$WORK/$1.state"
-  printf '%s' "${3:-}" > "$WORK/$1.reason"
-  echo "$1: $2${3:+ ($3)}"
+  _se_service="$1"
+  _se_state="$2"
+  _se_reason="${3:-}"
+  printf '%s' "$_se_state" > "$WORK/$_se_service.state"
+  printf '%s' "$_se_reason" > "$WORK/$_se_service.reason"
+  echo "$_se_service: $_se_state${_se_reason:+ ($_se_reason)}"
 }
 
 # take_older <service>: leaves the ARN of the definition to go back to, as register() does for a new one. Fails
 # when there is nothing to order, and has settled the service then.
 take_older() {
-  _to_older="$(printf '%s' "$ECS_BEFORE" | jq -r --arg service "$1" '.[$service] | if length == 1 then .[0].definition else empty end')"
+  _to_service="$1"
+  _to_older="$(printf '%s' "$ECS_BEFORE" | jq -r --arg service "$_to_service" '.[$service] | if length == 1 then .[0].definition else empty end')"
   if [ -z "$_to_older" ]; then
-    settle "$1" failed 'before the release it ran no version, or two, so there is none to go back to'
+    settle "$_to_service" failed 'before the release it ran no version, or two, so there is none to go back to'
     return 1
   fi
   # The output has no account number, so the rest of the name comes from the service itself.
-  _to_arn="$(jq -r '.services[0].taskDefinition // empty' "$WORK/$1.found")"
-  printf '%s' "${_to_arn%/*}/$_to_older" > "$WORK/$1.arn"
-  if ! amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --max-results 100 > "$WORK/$1.known"; then
-    settle "$1" failed 'Amazon did not say which changes it had before'
+  _to_arn="$(jq -r '.services[0].taskDefinition // empty' "$WORK/$_to_service.found")"
+  printf '%s' "${_to_arn%/*}/$_to_older" > "$WORK/$_to_service.arn"
+  if ! amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$_to_service" --max-results 100 > "$WORK/$_to_service.known"; then
+    settle "$_to_service" failed 'Amazon did not say which changes it had before'
     return 1
   fi
-  if jq -e --arg arn "${_to_arn%/*}/$_to_older" 'length == 1 and .[0].arn == $arn' "$WORK/$1.before" > /dev/null \
-    && jq -e 'all(.serviceDeployments[]?; .status != "PENDING" and .status != "IN_PROGRESS")' "$WORK/$1.known" > /dev/null; then
-    echo "$1 runs $_to_older already."
-    settle "$1" released
+  if jq -e --arg arn "${_to_arn%/*}/$_to_older" 'length == 1 and .[0].arn == $arn' "$WORK/$_to_service.before" > /dev/null \
+    && jq -e 'all(.serviceDeployments[]?; .status != "PENDING" and .status != "IN_PROGRESS")' "$WORK/$_to_service.known" > /dev/null; then
+    echo "$_to_service runs $_to_older already."
+    settle "$_to_service" released
     return 1
   fi
 }
@@ -807,7 +828,7 @@ take_older() {
 change() {
   _cg_service="$1"
   if going_back; then
-    take_older "$1" || return 0
+    take_older "$_cg_service" || return 0
   fi
   set -- --cluster "$ECS_CLUSTER" --service "$_cg_service" --task-definition "$(cat "$WORK/$_cg_service.arn")"
   if ! going_back && [ -f "$ECS_DIRECTORY/$_cg_service/service.json" ]; then
@@ -835,32 +856,34 @@ change() {
 # revision of the service they lead to, and only ours leads to the definition registered above. An older
 # definition was the aim of an older change too, so going back leaves out the changes it found.
 find_change() {
-  [ -s "$WORK/$1.change" ] && return 0
-  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --max-results 10 > "$WORK/$1.listed" || return 1
-  [ -f "$WORK/$1.known" ] || echo '{}' > "$WORK/$1.known"
-  jq --slurpfile known "$WORK/$1.known" '[$known[0].serviceDeployments[]?.serviceDeploymentArn] as $old
+  _fc_service="$1"
+  [ -s "$WORK/$_fc_service.change" ] && return 0
+  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$_fc_service" --max-results 10 > "$WORK/$_fc_service.listed" || return 1
+  [ -f "$WORK/$_fc_service.known" ] || echo '{}' > "$WORK/$_fc_service.known"
+  jq --slurpfile known "$WORK/$_fc_service.known" '[$known[0].serviceDeployments[]?.serviceDeploymentArn] as $old
     | {serviceDeployments: [.serviceDeployments[]? | select(.serviceDeploymentArn as $arn | $old | index($arn) == null)]}' \
-    "$WORK/$1.listed" > "$WORK/$1.changes"
-  _fc_revisions="$(jq -r '[.serviceDeployments[]?.targetServiceRevisionArn // empty] | unique | .[]' "$WORK/$1.changes")"
+    "$WORK/$_fc_service.listed" > "$WORK/$_fc_service.changes"
+  _fc_revisions="$(jq -r '[.serviceDeployments[]?.targetServiceRevisionArn // empty] | unique | .[]' "$WORK/$_fc_service.changes")"
   [ -n "$_fc_revisions" ] || return 1
   # shellcheck disable=SC2086  # a list of ARNs, which hold no blank
-  amazon ecs describe-service-revisions --service-revision-arns $_fc_revisions > "$WORK/$1.targets" || return 1
-  jq -r --arg arn "$(cat "$WORK/$1.arn")" --slurpfile targets "$WORK/$1.targets" '
+  amazon ecs describe-service-revisions --service-revision-arns $_fc_revisions > "$WORK/$_fc_service.targets" || return 1
+  jq -r --arg arn "$(cat "$WORK/$_fc_service.arn")" --slurpfile targets "$WORK/$_fc_service.targets" '
     [$targets[0].serviceRevisions[] | select(.taskDefinition == $arn) | .serviceRevisionArn] as $ours
     | first(.serviceDeployments[] | select(.targetServiceRevisionArn as $target | $ours | index($target) != null)) | .serviceDeploymentArn // empty' \
-    "$WORK/$1.changes" > "$WORK/$1.change"
-  [ -s "$WORK/$1.change" ]
+    "$WORK/$_fc_service.changes" > "$WORK/$_fc_service.change"
+  [ -s "$WORK/$_fc_service.change" ]
 }
 
 # look <service>: reads how our change goes, and settles it when Amazon says that it ended.
 look() {
-  find_change "$1" || return 0
-  amazon ecs describe-service-deployments --service-deployment-arns "$(cat "$WORK/$1.change")" > "$WORK/$1.progress" || return 0
-  _lo_status="$(jq -r '.serviceDeployments[0].status // empty' "$WORK/$1.progress")"
+  _lo_service="$1"
+  find_change "$_lo_service" || return 0
+  amazon ecs describe-service-deployments --service-deployment-arns "$(cat "$WORK/$_lo_service.change")" > "$WORK/$_lo_service.progress" || return 0
+  _lo_status="$(jq -r '.serviceDeployments[0].status // empty' "$WORK/$_lo_service.progress")"
   case "$_lo_status" in
-    SUCCESSFUL) settle "$1" released ;;
+    SUCCESSFUL) settle "$_lo_service" released ;;
     STOPPED | ROLLBACK_SUCCESSFUL | ROLLBACK_FAILED)
-      settle "$1" failed "$_lo_status: $(jq -r '.serviceDeployments[0] | .statusReason // .rollback.reason // "Amazon gives no reason"' "$WORK/$1.progress")"
+      settle "$_lo_service" failed "$_lo_status: $(jq -r '.serviceDeployments[0] | .statusReason // .rollback.reason // "Amazon gives no reason"' "$WORK/$_lo_service.progress")"
       ;;
     *) ;;
   esac
@@ -868,33 +891,35 @@ look() {
 
 # order_back <service> <why>: asks Amazon to end our change by going back.
 order_back() {
+  _ob_service="$1"
   _gb_reason="$2"
   if going_back; then
     # Back from going back is the version that was taken away.
-    settle "$1" failed "$_gb_reason; this was the way back, so nothing else is ordered"
+    settle "$_ob_service" failed "$_gb_reason; this was the way back, so nothing else is ordered"
     return 0
   fi
-  echo "$1: going back: $_gb_reason"
-  if ! find_change "$1" \
-    || ! amazon ecs stop-service-deployment --stop-type ROLLBACK --service-deployment-arn "$(cat "$WORK/$1.change")" > /dev/null; then
-    settle "$1" failed "$_gb_reason; Amazon did not take the order to go back"
+  echo "$_ob_service: going back: $_gb_reason"
+  if ! find_change "$_ob_service" \
+    || ! amazon ecs stop-service-deployment --stop-type ROLLBACK --service-deployment-arn "$(cat "$WORK/$_ob_service.change")" > /dev/null; then
+    settle "$_ob_service" failed "$_gb_reason; Amazon did not take the order to go back"
   fi
 }
 
 # await_back <service> <why>: waits until Amazon went back, never past the time that all going back may take.
 await_back() {
-  [ "$(state "$1")" = 'changing' ] || return 0
+  _ab_service="$1"
+  [ "$(state "$_ab_service")" = 'changing' ] || return 0
   _gb_reason="$2"
   _gb_end=$(($(now) + ECS_ROLLBACK_TIMEOUT))
   [ "$_gb_end" -le "$BACK_END" ] || _gb_end="$BACK_END"
-  while [ "$(state "$1")" = 'changing' ] && [ "$(now)" -lt "$_gb_end" ]; do
+  while [ "$(state "$_ab_service")" = 'changing' ] && [ "$(now)" -lt "$_gb_end" ]; do
     sleep "$ECS_POLL_SECONDS"
-    look "$1"
+    look "$_ab_service"
   done
-  if [ "$(state "$1")" = 'changing' ]; then
+  if [ "$(state "$_ab_service")" = 'changing' ]; then
     _gb_reason="$_gb_reason; Amazon is still going back"
   fi
-  settle "$1" failed "$_gb_reason"
+  settle "$_ab_service" failed "$_gb_reason"
 }
 
 # address_leads_here: whether the function says that the address leads to our new copy, and to nothing else.
@@ -1027,9 +1052,10 @@ fi
 
 # runs_only_ours <service>: exactly our definition, with every copy that was asked for.
 runs_only_ours() {
-  running "$1" > "$WORK/$1.after" || return 1
-  jq -e --arg arn "$(cat "$WORK/$1.arn")" \
-    'length == 1 and .[0].arn == $arn and .[0].running > 0 and .[0].running >= .[0].requested' "$WORK/$1.after" > /dev/null
+  _ro_service="$1"
+  running "$_ro_service" > "$WORK/$_ro_service.after" || return 1
+  jq -e --arg arn "$(cat "$WORK/$_ro_service.arn")" \
+    'length == 1 and .[0].arn == $arn and .[0].running > 0 and .[0].running >= .[0].requested' "$WORK/$_ro_service.after" > /dev/null
 }
 
 FAILED=''
@@ -1064,8 +1090,9 @@ fi
 
 # by_service <suffix>: {service: [{definition, image}]}
 by_service() {
+  _bs_state="$1"
   for _bs_service in $ECS_SERVICES; do
-    jq -c --arg service "$_bs_service" '{($service): map({definition, image})}' "$WORK/$_bs_service.$1"
+    jq -c --arg service "$_bs_service" '{($service): map({definition, image})}' "$WORK/$_bs_service.$_bs_state"
   done | jq -sc 'add // {}'
 }
 BEFORE="$(by_service before)"

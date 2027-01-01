@@ -69,8 +69,9 @@ makefile_languages() {
 TOOLCHAIN_LANGUAGES='bundler:ruby composer:php dart:dart dotnet:dotnet flutter:dart go:golang gradle:java maven:java npm:javascript pdm:python static:static terra:terra yarn:javascript'
 
 toolchain_language() {
+  wanted_toolchain="$1"
   for pair in $TOOLCHAIN_LANGUAGES; do
-    if [ "${pair%%:*}" = "$1" ]; then
+    if [ "${pair%%:*}" = "$wanted_toolchain" ]; then
       echo "${pair#*:}"
       return 0
     fi

@@ -41,15 +41,18 @@ TESTS_PASSED=0
 TESTS_FAILED=0
 
 pass() { echo -e "${GREEN}  PASS: $1${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1)); }
-fail() { echo -e "${RED}  FAIL: $1${NC}"; [[ -n "${2:-}" ]] && printf '%s\n' "$2" | sed 's/^/        /'; TESTS_FAILED=$((TESTS_FAILED + 1)); }
+fail() { local description="$1" detail="${2:-}"; echo -e "${RED}  FAIL: $description${NC}"; [[ -n "$detail" ]] && printf '%s\n' "$detail" | sed 's/^/        /'; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 assert_empty() { # assert_empty <description> <findings>
-  if [[ -z "$2" ]]; then pass "$1"; else fail "$1" "$2"; fi
+  local description="$1" findings="$2"
+  if [[ -z "$findings" ]]; then pass "$description"; else fail "$description" "$findings"; fi
 }
 assert_contains() { # assert_contains <description> <haystack> <needle>
-  if [[ "$2" == *"$3"* ]]; then pass "$1"; else fail "$1" "no '$3' in: $2"; fi
+  local description="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then pass "$description"; else fail "$description" "no '$needle' in: $haystack"; fi
 }
 assert_not_contains() { # assert_not_contains <description> <haystack> <needle>
-  if [[ "$2" != *"$3"* ]]; then pass "$1"; else fail "$1" "unexpected '$3' in: $2"; fi
+  local description="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then pass "$description"; else fail "$description" "unexpected '$needle' in: $haystack"; fi
 }
 
 # The pipelines that build consumers' Python projects: Python is their subject.
@@ -100,7 +103,8 @@ PARSER_QUESTION_MAX_LINES=30
 
 # tracked_files <root> -- every file git tracks under <root>, one path per line, relative to it.
 tracked_files() {
-  git -C "$1" ls-files 2> /dev/null
+  local tree="$1"
+  git -C "$tree" ls-files 2> /dev/null
 }
 
 # python_findings <root> [repository] -- one line per breach of rules 1 to 3 in the tree at <root>.
@@ -198,7 +202,8 @@ mkdir -p "$FIXTURE" || exit 1
 
 # fixture <path> <content> -- a tracked file in the fixture repository
 fixture() {
-  mkdir -p "$(dirname "$FIXTURE/$1")" && printf '%s\n' "$2" > "$FIXTURE/$1" && git -C "$FIXTURE" add -- "$1"
+  local fixture_file="$1" content="$2"
+  mkdir -p "$(dirname "$FIXTURE/$fixture_file")" && printf '%s\n' "$content" > "$FIXTURE/$fixture_file" && git -C "$FIXTURE" add -- "$fixture_file"
 }
 git -C "$FIXTURE" init -q || exit 1
 

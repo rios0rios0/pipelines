@@ -207,10 +207,11 @@ go_module() {
 
 # commit_all <dir>: makes <dir> a repository holding everything in it, as a clone would.
 commit_all() {
-  printf 'build/\n.codeql-db/\n' > "$1/.gitignore"
-  fixture_git -C "$1" init -q || return 1
-  fixture_git -C "$1" add -A || return 1
-  fixture_git -C "$1" commit -q -m 'fixture' || return 1
+  local directory="$1"
+  printf 'build/\n.codeql-db/\n' > "$directory/.gitignore"
+  fixture_git -C "$directory" init -q || return 1
+  fixture_git -C "$directory" add -A || return 1
+  fixture_git -C "$directory" commit -q -m 'fixture' || return 1
 }
 
 # Runs run.sh for language $2 in project $1 with the environment assignments in $3..., recording
@@ -234,7 +235,7 @@ run_scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2> /dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2> /dev/null; }
 
 # The layouts. OUTSIDE holds a go.work that lists only its own module, `listed`; below it sit a
 # repository it does not list (`project`), as a checkout or worktree kept there would be, and one
@@ -400,17 +401,18 @@ mkdir -p "$REPORTS/one" "$REPORTS/mixed" "$REPORTS/zero-among" "$REPORTS/empty" 
 # report <path> <lines|none|text> [<baseline>] [<rule prefix>]: a report shaped as CodeQL writes it,
 # whose lines-of-code metric holds <lines>, a string with `text`, or is left out with `none`.
 report() {
-  jq -n --arg lines "$2" --arg baseline "${3:-}" --arg prefix "${4:-go}" '{version: "2.1.0", runs: [{
+  local report_path="$1" code_lines="$2" baseline_lines="${3:-}" language_prefix="${4:-}"
+  jq -n --arg lines "$code_lines" --arg baseline "$baseline_lines" --arg prefix "${language_prefix:-go}" '{version: "2.1.0", runs: [{
     tool: {driver: {name: "CodeQL"}}, results: [],
     invocations: [{toolExecutionNotifications: [{descriptor: {id: ($prefix + "/diagnostics/extraction-errors")},
       level: "error", message: {text: "Extraction failed with error fixture"}}]}],
     properties: {metricResults: (if $lines == "none" then [] else [
       {ruleId: ($prefix + "/summary/lines-of-code"), value: (if $lines == "text" then "many" else ($lines | tonumber) end)}
-      + (if $baseline == "" then {} else {baseline: ($baseline | tonumber)} end)] end)}}]}' > "$1"
+      + (if $baseline == "" then {} else {baseline: ($baseline | tonumber)} end)] end)}}]}' > "$report_path"
 }
 # extract <argument>...: runs extraction.sh off GitHub Actions; prints its output and `exit=<n>`.
 extract() { env -u GITHUB_ACTIONS "$EXTRACTION" "$@" 2>&1; echo "exit=$?"; }
-status_of() { printf '%s\n' "$1" | tail -n 1; }
+status_of() { local scan_output="$1"; printf '%s\n' "$scan_output" | tail -n 1; }
 report "$REPORTS/one/go.sarif" 7
 report "$REPORTS/one/python.sarif" 0 3 py
 report "$REPORTS/one/actions.sarif" none '' actions
@@ -481,7 +483,8 @@ echo "Test 12: the composite's Go workspace step hands the later steps the GOWOR
 # executes for that step (as `test-release-bump-formats.sh` cuts its steps out). A literal `|` in a
 # pattern is written `[|]`: gawk turns `\|` into an alternation that matches every line.
 block() {
-  awk -v anchor="$2" -v opening="$3" '
+  local document="$1" anchor_text="$2" opening_text="$3"
+  awk -v anchor="$anchor_text" -v opening="$opening_text" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     !anchored && $0 ~ anchor { anchored = 1 }
     anchored && !inside && $0 ~ opening { inside = 1; body = -1; stop = indent($0); next }
@@ -492,7 +495,7 @@ block() {
       lines[++n] = substr($0, body + 1)
     }
     END { while (n > 0 && lines[n] == "") { n-- } for (i = 1; i <= n; i++) { print lines[i] } }
-  ' "$1"
+  ' "$document"
 }
 STEP="$TEST_DIR/go-workspace-step.sh"
 block "$ACTION" "^ *id: 'go_workspace'$" '^ *run: [|]$' > "$STEP"

@@ -26,6 +26,8 @@ git_config_on_ci() {
 # project's `config.sh`, or by an earlier call -- are kept, and a pair already among them is not
 # added twice, so a script that asks for the same setting on every run of a loop adds it once.
 git_config_env() {
+  _gce_wanted_key="$1"
+  _gce_wanted_value="$2"
   _gce_count="${GIT_CONFIG_COUNT:-0}"
   case "$_gce_count" in
     '' | *[!0-9]*) _gce_count=0 ;;
@@ -38,13 +40,13 @@ git_config_env() {
     # The index is a number this loop produced, so the name `eval` reads is never anyone's input.
     eval "_gce_key=\${GIT_CONFIG_KEY_${_gce_index}:-}"
     eval "_gce_value=\${GIT_CONFIG_VALUE_${_gce_index}:-}"
-    if [ "$_gce_key" = "$1" ] && [ "$_gce_value" = "$2" ]; then
+    if [ "$_gce_key" = "$_gce_wanted_key" ] && [ "$_gce_value" = "$_gce_wanted_value" ]; then
       unset _gce_count _gce_index _gce_key _gce_value
       return 0
     fi
     _gce_index=$((_gce_index + 1))
   done
-  export "GIT_CONFIG_KEY_${_gce_count}=$1" "GIT_CONFIG_VALUE_${_gce_count}=$2"
+  export "GIT_CONFIG_KEY_${_gce_count}=$_gce_wanted_key" "GIT_CONFIG_VALUE_${_gce_count}=$_gce_wanted_value"
   export GIT_CONFIG_COUNT="$((_gce_count + 1))"
   unset _gce_count _gce_index _gce_key _gce_value
   return 0
@@ -57,14 +59,15 @@ git_config_env() {
 # is handed to this process and its children through the environment, and the developer's global
 # configuration is left as it was.
 git_trust_directory() {
+  _gtd_directory="$1"
   if git_config_on_ci; then
     # `--add` appends a line on every call, so a runner that keeps its configuration between jobs
     # would grow it by one entry per run: add the directory only when it is not trusted yet.
-    if ! git config --global --get-all safe.directory 2> /dev/null | grep -Fqx -- "$1"; then
-      git config --global --add safe.directory "$1" > /dev/null 2>&1 || true
+    if ! git config --global --get-all safe.directory 2> /dev/null | grep -Fqx -- "$_gtd_directory"; then
+      git config --global --add safe.directory "$_gtd_directory" > /dev/null 2>&1 || true
     fi
   else
-    git_config_env safe.directory "$1"
+    git_config_env safe.directory "$_gtd_directory"
   fi
   return 0
 }
@@ -101,5 +104,6 @@ git_isolate_global_config() {
 # quoted, with its backslashes and double quotes escaped, so a `#` or `;` in a home directory is
 # not read as the start of a comment.
 git_config_quoted_path() {
-  printf '\tpath = "%s"\n' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  _gcq_path="$1"
+  printf '\tpath = "%s"\n' "$(printf '%s' "$_gcq_path" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 }

@@ -201,6 +201,7 @@ codeql_runtime_teardown() {
 # gitlab_includes <template> -- the files it includes, repository-relative, in order. A `remote:`
 # URL outside this repository is printed as it is, so it never resolves and is reported.
 gitlab_includes() {
+  local document="$1"
   local entry
   while IFS= read -r entry; do
     case "$entry" in
@@ -208,7 +209,7 @@ gitlab_includes() {
       /*) printf '%s\n' "${entry#/}" ;;
       ?*) printf '%s\n' "$entry" ;;
     esac
-  done < <("$YQ" eval '(.include // []) | ((select(tag == "!!seq") | .[]), select(tag != "!!seq")) | (select(tag == "!!str") // .remote // .local // "")' "$SCRIPTS_DIR/$1" 2> /dev/null)
+  done < <("$YQ" eval '(.include // []) | ((select(tag == "!!seq") | .[]), select(tag != "!!seq")) | (select(tag == "!!str") // .remote // .local // "")' "$SCRIPTS_DIR/$document" 2> /dev/null)
 }
 
 # gitlab_closure <template> -- the template and everything it includes, in GitLab's merge order,
@@ -228,8 +229,9 @@ gitlab_closure_walk() {
   printf 'file %s\n' "$template"
 }
 gitlab_closure() {
+  local document="$1"
   GITLAB_SEEN=()
-  gitlab_closure_walk "$1" ''
+  gitlab_closure_walk "$document" ''
 }
 
 # gitlab_document <template> -- the path of a file holding the template's whole configuration,
@@ -330,7 +332,8 @@ gitlab_job_user() {
 # node_line <version> -- the Node.js release line a version or image tag names (`24.22.1-trixie`,
 # `v24`, `22.x`, `22-alpine` -> 24, 24, 22, 22), or nothing for one that names none (`lts/*`).
 node_line() {
-  [[ "$1" =~ ^v?([0-9]+)([.x-]|@|$) ]] && printf '%s' "${BASH_REMATCH[1]}"
+  local version_text="$1"
+  [[ "$version_text" =~ ^v?([0-9]+)([.x-]|@|$) ]] && printf '%s' "${BASH_REMATCH[1]}"
 }
 
 # named_nodes -- every Node.js a template names, one `<file>: <version>` per line: the tag of a
@@ -397,7 +400,8 @@ codeql_job_script() {
 }
 
 codeql_job_image() {
-  gitlab_job_image "$(gitlab_document "$1")" "$JOB"
+  local document_path="$1"
+  gitlab_job_image "$(gitlab_document "$document_path")" "$JOB"
 }
 
 # codeql_job_variable <template> <name> -- a variable as the job sees it: its own, else the
@@ -412,7 +416,8 @@ codeql_job_variable() {
 }
 
 codeql_job_language() {
-  codeql_job_variable "$1" CODEQL_LANGUAGE
+  local document="$1"
+  codeql_job_variable "$document" CODEQL_LANGUAGE
 }
 
 # ---------------------------------------------------------------------------
@@ -451,13 +456,15 @@ entry_index() {
 }
 
 carries() {
-  [[ " $1 " == *" $2 "* ]]
+  local words="$1" word="$2"
+  [[ " $words " == *" $word "* ]]
 }
 
 # apt_works <carried> <user> -- whether `apt-get install` works for a job: the image runs it as
 # root, and its distribution's archive still serves its packages.
 apt_works() {
-  carries "$1" root && carries "$1" apt && [[ -z "$2" || "$2" == 'root' ]]
+  local tools="$1" user="$2"
+  carries "$tools" root && carries "$tools" apt && [[ -z "$user" || "$user" == 'root' ]]
 }
 
 # ---------------------------------------------------------------------------

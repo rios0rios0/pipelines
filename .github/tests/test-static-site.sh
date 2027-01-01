@@ -18,7 +18,7 @@ PASS=0
 FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "  FAIL: $1"; FAIL=$((FAIL + 1)); }
-holds() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+holds() { local description="$1" condition="$2"; if eval "$condition"; then pass "$description"; else fail "$description"; fi; }
 
 WORK="$(mktemp -d)" || exit 1
 # In a subshell, because the shared scripts set variables of their own.
@@ -69,7 +69,7 @@ guard() {
     "$@" "$WORKER" "$subcommand" 2>&1)"
   CODE=$?
 }
-refused() { if [ "$CODE" -ne 0 ] && grep -qF -- "$2" <<< "$OUT"; then pass "refuses $1"; else fail "refuses $1"; fi; }
+refused() { local description="$1" sentence="$2"; if [ "$CODE" -ne 0 ] && grep -qF -- "$sentence" <<< "$OUT"; then pass "refuses $description"; else fail "refuses $description"; fi; }
 
 guard check
 holds "accepts a Worker and a token limited to it" "[ $CODE -eq 0 ] && grep -q '/workers/scripts/example/deployments' '$WORK/curl.stdin'"
@@ -179,7 +179,7 @@ refused 'to change what it could not read' 'nothing was changed: nope'
 OWN_CONFIG=$'main = \'worker.js\'\n\n[assets]\ndirectory = \'public\'\nbinding = \'ASSETS\'\n\n[observability.logs]\nenabled = true'
 complete() { printf '%s\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"; guard complete "$@"; }
 # toml <jq expression>: a value of the completed file, read by a real TOML parser.
-toml() { "$YQ" -p toml -o json '.' "$WORK/site/wrangler.toml" | jq -c "$1"; }
+toml() { local filter="$1"; "$YQ" -p toml -o json '.' "$WORK/site/wrangler.toml" | jq -c "$filter"; }
 
 complete CLOUDFLARE_WORKER_VARS='API_URL NOTE' API_URL='https://api.example.com' NOTE='a "quoted" \ value'
 holds "completes the project's own configuration for production, at no second address" \
@@ -198,9 +198,10 @@ holds "completes it for staging" \
 # What a Worker gets is the part of the file that the command selects: with `--env`, wrangler leaves out
 # the bindings and `define` of the top level, and only warns.
 published() {
+  local environment="$1"
   printf '%s\n\n[define]\nFLAG = "1"\n\n[[kv_namespaces]]\nbinding = "CACHE"\nid = "fixture"\n' "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
-  guard complete SITE_ENVIRONMENT="$1" SITE_URL="https://$1.example.com"
-  (cd "$WORK/site" && env SCRIPTS_DIR="$SCRIPTS_DIR" DEPLOY_DRY_RUN='true' DEPLOY_ENVIRONMENT="$1" CLOUDFLARE_TARGET='workers' \
+  guard complete SITE_ENVIRONMENT="$environment" SITE_URL="https://$environment.example.com"
+  (cd "$WORK/site" && env SCRIPTS_DIR="$SCRIPTS_DIR" DEPLOY_DRY_RUN='true' DEPLOY_ENVIRONMENT="$environment" CLOUDFLARE_TARGET='workers' \
     CLOUDFLARE_STAGING_WORKER='example-staging' CLOUDFLARE_PRODUCTION_WORKER='example' \
     CLOUDFLARE_API_TOKEN='fixture-token-placeholder' CLOUDFLARE_ACCOUNT_ID='fixture' \
     sh "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh") > /dev/null 2>&1
@@ -231,11 +232,12 @@ refused 'a project without a configuration' 'has no wrangler.toml'
 # The files another job built. The folder of the project must take nothing else from that job.
 git -C "$WORK/site" init -q
 built() { # built <output_directory>: completes the project with a file the other job built
+  local output_directory="$1"
   rm -rf "$WORK/built" "$WORK/site/dist"; mkdir -p "$WORK/built/.well-known" "$WORK/site/dist" "$WORK/site/code"
   echo new > "$WORK/built/index.html"; echo new > "$WORK/built/.well-known/a"; echo old > "$WORK/site/dist/old.js"
   echo commit > "$WORK/site/code/worker.js"; git -C "$WORK/site" add code
   [ -z "${LINK:-}" ] || ln -s "$LINK" "$WORK/built/a.txt"
-  complete CLOUDFLARE_BUILT_SITE="$WORK/built" STATIC_SITE_DIRECTORY="$1"
+  complete CLOUDFLARE_BUILT_SITE="$WORK/built" STATIC_SITE_DIRECTORY="$output_directory"
 }
 built dist
 holds "publishes the files another job built, and nothing that was there before" \
@@ -398,7 +400,7 @@ holds "excuse the one SEO audit of a closed site, and nothing else" \
 
 echo "5. The two workflows agree"
 
-inputs_of() { awk '/^    inputs:/ { on = 1; next } on && /^    [a-z]/ { exit } on && /^      [a-z_]+:$/ { sub(/:/, ""); print $1 }' "$1"; }
+inputs_of() { local workflow_file="$1"; awk '/^    inputs:/ { on = 1; next } on && /^    [a-z]/ { exit } on && /^      [a-z_]+:$/ { sub(/:/, ""); print $1 }' "$workflow_file"; }
 missing=''
 while IFS= read -r name; do
   # shellcheck disable=SC2016  # the expression is looked for as it is written
@@ -511,10 +513,11 @@ SCRIPT
 
 # running <mark> [name]: the processes a run started, found by the variable they all inherit from it.
 running() {
+  local mark="$1" command_name="${2:-}"
   local process
-  for process in $(grep -lzxF -- "FIXTURE_MARK=$1" /proc/[0-9]*/environ 2> /dev/null); do
+  for process in $(grep -lzxF -- "FIXTURE_MARK=$mark" /proc/[0-9]*/environ 2> /dev/null); do
     process="${process%/environ}"
-    [ -z "${2:-}" ] || [ "$(cat "$process/comm" 2> /dev/null)" = "$2" ] || continue
+    [ -z "$command_name" ] || [ "$(cat "$process/comm" 2> /dev/null)" = "$command_name" ] || continue
     echo "${process#/proc/}"
   done
 }
@@ -535,16 +538,17 @@ is_clean() {
 # interrupt <signal> <whom>: starts a check of a page that never answers, and sends the signal once the
 # local server runs: to run.sh alone (`script`) or to every process of the run (`all`), but the server's.
 interrupt() {
+  local signal_name="$1" scope="$2"
   local folder="$WORK/hang" run
   (cd "$folder" && exec env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
     TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" "$STATIC/browser/run.sh") > /dev/null 2>&1 & run=$!
   for _ in $(seq 150); do [ -n "$(running "$folder" workerd)" ] && break; sleep 0.2; done
   STARTED="$(running "$folder" workerd)"
-  if [ "$2" = 'all' ]; then
+  if [ "$scope" = 'all' ]; then
     # shellcheck disable=SC2046  # one argument for each process
-    kill -s "$1" "$run" $(pgrep -P "$run") 2> /dev/null
+    kill -s "$signal_name" "$run" $(pgrep -P "$run") 2> /dev/null
   else
-    kill -s "$1" "$run"
+    kill -s "$signal_name" "$run"
   fi
   wait "$run" 2> /dev/null
 }
@@ -625,11 +629,12 @@ echo "7. An application with code of its own, on two Workers"
 # steps <workflow> <jq expression>: a value of the workflow. `step` finds a step of the deployment
 # job by its name or its id, and `added` holds the steps only the two Workers have.
 steps() {
-  "$YQ" -o json '.' "$WORKFLOWS/$1-cloudflare.yaml" | jq -r '
+  local toolchain="$1" filter="$2"
+  "$YQ" -o json '.' "$WORKFLOWS/$toolchain-cloudflare.yaml" | jq -r '
     .jobs["deployment-cloudflare"].steps as $steps
     | def step($key): first($steps[] | select(.id == $key or .name == $key));
       [step("worker"), step("Wait for the new version"), step("Run the project\u0027s own check"), step("Go back to the version before")] as $added
-    | '"$2"
+    | '"$filter"
 }
 if [ "$(steps yarn '$added')" = "$(steps dart '$added')" ]; then
   pass "yarn and dart run the same steps"

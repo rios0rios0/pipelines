@@ -122,7 +122,7 @@ on:
         type: 'number'
         required: false
         default: 3600
-        description: 'Seconds the sign-in is good for: longer than a release may take, no longer than the role allows.'
+        description: 'Seconds the sign-in is good for, no longer than the role allows. All limits together must fit in it, or the release is refused.'
       ecs_cluster:
         type: 'string'
         required: false
@@ -181,7 +181,7 @@ on:
       service_timeout:
         type: 'number'
         required: false
-        default: 1800
+        default: 1200
         description: 'Seconds the change of the services may take, bake time included.'
       address_timeout:
         type: 'number'

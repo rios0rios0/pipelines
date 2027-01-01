@@ -273,9 +273,10 @@ done
 # generator's TOOLCHAIN_LANGUAGES, which a new workflow can be missing from. Each one must
 # name a language there, or be on this list of the reusable workflows that are not a
 # language pipeline: the language-neutral checks, the release, the dependency-update and
-# major-version-tag maintenance, and the Claude reviews, whose `reusable-` is a marker
+# major-version-tag maintenance, `aws-ecs.yaml`, which releases an image that another workflow
+# built, and the Claude reviews, whose `reusable-` is a marker
 # rather than a toolchain (`STANDALONE` in `test-workflow-composition.sh`).
-NOT_A_TOOLCHAIN='checks dependency release reusable update'
+NOT_A_TOOLCHAIN='aws checks dependency release reusable update'
 TOOLCHAINS="$(sed -n "s/^TOOLCHAIN_LANGUAGES='\(.*\)'\$/\1/p" "$RUN_SH")"
 assert_true "the generator's toolchain list can be read" "[ -n '$TOOLCHAINS' ]"
 for workflow in "$SCRIPTS_DIR"/.github/workflows/*.yaml; do

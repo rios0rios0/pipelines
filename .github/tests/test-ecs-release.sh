@@ -76,7 +76,8 @@ run() {
   shift
   STATUS=0
   OUT="$(
-    cd "$PROJECT" && env -i PATH="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$PATH" HOME="$WORK_DIR/home" \
+    cd "$PROJECT" || exit 1
+    env -i PATH="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$PATH" HOME="$WORK_DIR/home" \
       FAKE="$FAKE" GITHUB_OUTPUT="$FAKE/output" GITHUB_STEP_SUMMARY="$FAKE/summary" \
       AWS_REGION=eu-west-1 ECS_CLUSTER=shop ECR_REPOSITORY=shop ECS_IMAGE="$IMAGE" ECS_DIRECTORY=ecs \
       ECS_SERVICES=$'web\nworker' ECS_POLL_SECONDS=0 \
@@ -301,6 +302,28 @@ assert 'aws is called with a limit, always' test -z "$(grep -vE '^[[:space:]]*#'
 fresh; run deploy ECS_RUN_ONCE=migrate "${ADDRESS[@]}"
 assert 'every order about a service or a task names the cluster' test -z "$(grep -E 'aws .* ecs (describe-services|update-service|list-|run-task|describe-tasks)' <<< "$ARGV" | grep -v -- '--cluster shop')"
 assert 'every call names the region' test -z "$(grep '^aws ' <<< "$ARGV" | grep -v -- '--generate-cli-skeleton' | grep -v -- '--region eu-west-1')"
+fresh; echo endless > "$FAKE/web.plan"; echo endless > "$FAKE/worker.plan"; run deploy ECS_SERVICE_TIMEOUT=1
+assert 'several services are all told to go back before one is waited for' \
+  test "$(grep -n 'stop-service-deployment' <<< "$ARGV" | cut -d: -f1 | paste -sd- | bc)" = -1
+
+echo '  The sign-in to Amazon outlives the longest release'
+fresh; run check ECS_RUN_ONCE=migrate
+assert 'the limits as they come fit in one hour, one-time task included' passed
+fresh; run check ECS_RUN_ONCE=migrate ECS_SERVICE_TIMEOUT=1800
+assert 'limits that together outlive the sign-in are refused' says 'its sign-in ends after 3600'
+fresh; run check ECS_RUN_ONCE=migrate ECS_SERVICE_TIMEOUT=1800 ECS_SESSION_SECONDS=7200
+assert '  and pass with a longer one' passed
+for limit in ECS_RUN_ONCE_TIMEOUT:900 ECS_SERVICE_TIMEOUT:1200 ECS_ADDRESS_TIMEOUT:240 ECS_ROLLBACK_TIMEOUT:600; do
+  fresh; run check ECS_RUN_ONCE=migrate "${limit%%:*}=$((${limit#*:} + 1))"
+  assert "  ${limit%%:*} counts in the sum" failed
+done
+sum="$(sed -nE 's/^(COPY_TIMEOUT|SHORT_WORK)=([0-9]+)$/\2/p' "$RUN_SH" | paste -sd+ | bc)"
+assert '  and the defaults use the hour to the second, so a longer one cannot slip in' test "$((sum + 900 + 1200 + 240 + 600))" -eq 3600
+for file in "$ACTION" "$WORKFLOW"; do
+  for default in aws_role_duration:3600 run_once_timeout:900 service_timeout:1200 address_timeout:240; do
+    assert "  ${default%%:*} has the same default in ${file##*/}" grep -qE "^ +default: '?${default#*:}'?\$" <(grep -A6 "^ *${default%%:*}:\$" "$file")
+  done
+done
 
 echo 'Test 13: the action and the workflow'
 inputs_of() { awk '/^(  workflow_call:|inputs:)/{on=1} /^(    outputs:|outputs:|jobs:)/{on=0} on' "$1" | sed -nE "s/^ {$2}([a-z_]+):\$/\1/p" | sort; }
@@ -321,6 +344,32 @@ assert 'a release is never cancelled by the next one' grep -q 'cancel-in-progres
 assert 'an older tag that waited for its turn is refused' test "$(grep -n "still-newest.outputs.deploy != 'true'" "$WORKFLOW" | cut -d: -f1)" -lt "$(grep -n '50-deployment/ecs@' "$WORKFLOW" | cut -d: -f1)"
 assert 'no other reusable workflow asks for the identity: it would stop its callers' test "$(grep -lE "^ +id-token: 'write'" "$SCRIPTS_DIR"/.github/workflows/{go,yarn,npm,dart,static}*.yaml | wc -l)" -eq 0
 assert 'the Fly.io workflow hands the image to a second host' grep -q 'jobs.go-docker.outputs.image' "$SCRIPTS_DIR/.github/workflows/go-flyio.yaml"
+
+echo '  The files alone, in a pull request'
+files() { # files [VARIABLE=value...]: only the folder is given, as the action does
+  STATUS=0
+  OUT="$(cd "$PROJECT" || exit 1
+    env -i PATH="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$PATH" HOME="$WORK_DIR/home" FAKE="$FAKE" ECS_DIRECTORY=ecs "$@" "$RUN_SH" files 2>&1)" || STATUS=$?
+  ARGV="$(cat "$FAKE/argv" 2> /dev/null || true)"
+}
+fresh; files
+assert 'good files pass without any other setting' passed
+assert '  and nobody is asked' test -z "$ARGV"
+fresh; definition worker '.containerDefinitions[0].environment += [{name: "CREDENTIAL_MODE", value: "strict"}, {name: "TOKEN_TTL", value: "60"}]'; files
+assert 'every name that looks like a secret is named at once' test "$(grep -cE 'CREDENTIAL_MODE looks|TOKEN_TTL looks' <<< "$OUT")" -eq 2
+assert '  and the check is red' failed
+files ECS_PLAIN_NAMES=$'CREDENTIAL_MODE\nTOKEN_TTL'
+assert '  until they are on the list' passed
+fresh; echo '{"deploymentConfiguration": {"strategy": "BLUE_GREEN"}}' > "$PROJECT/ecs/web/service.json"; files
+assert 'the way of changing is checked too' failed
+fresh; echo '{"cluster": "x"}' > "$PROJECT/ecs/migrate/run-task.json"; files
+assert 'and the network of the one-time task' failed
+fresh; rm "$PROJECT/ecs/web/task-definition.json"; files
+assert 'a folder without a definition is red' failed
+fresh; files ECS_DIRECTORY=$'ecs\nmissing'
+assert 'a folder of an environment that is missing is red' failed
+FILES_ACTION="$SCRIPTS_DIR/github/global/stages/10-code-check/ecs-files/action.yaml"
+assert 'the action for pull requests runs this, and signs in nowhere' test "$(grep -c 'deploy/ecs/run.sh files' "$FILES_ACTION")$(grep -ciE 'uses:.*aws|role|secrets\.' "$FILES_ACTION")" = 10
 
 echo 'Test 14: only merged code or a release tag is ever checked out'
 REFUSE="$SCRIPTS_DIR/github/global/stages/50-deployment/ecs/refuse-ref.sh"

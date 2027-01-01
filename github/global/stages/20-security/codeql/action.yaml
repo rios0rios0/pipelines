@@ -160,6 +160,15 @@ runs:
         fi
       shell: 'bash'
 
+    # BEFORE `init`, for all three CodeQL steps and what they do after the job. Without the key they
+    # ask GitHub for the workflow run, which this job has no right to read in a private repository,
+    # and the analysis ends in `Resource not accessible by integration`.
+    - name: 'Name the Analysis'
+      run: |
+        analysis_key="$("$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/analysis-key.sh")"
+        echo "CODEQL_ACTION_ANALYSIS_KEY=$analysis_key" >> "$GITHUB_ENV"
+      shell: 'bash'
+
     - name: 'Initialize CodeQL'
       uses: 'github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c' # v4.39.7
       with:

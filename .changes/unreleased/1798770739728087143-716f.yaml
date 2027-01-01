@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the scripts, the Go tools, the browser check and the container files to follow the rules SonarQube Cloud checks, without changing what they decide or their exit codes: the functions of the shell scripts name their parameters, the Bash scripts use `[[`, and every `case` has its last branch. The error lines of the Java dependency check, the Go `cyclonedx` report, the JavaScript format check and the Helm, release, function and Lambda steps of Azure DevOps now go to the error output, so a step that reads only the normal output no longer sees them. The health check of the `tor-proxy` image closes the answer it reads'
+time: '2027-01-01T02:32:19.727900266Z'

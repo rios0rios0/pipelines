@@ -149,7 +149,7 @@ fi
 
 echo "Dependency-Check CVE database: $dataDirectory (reused for $validForHours hours before refreshing)."
 
-runMaven() {
+run_maven() {
   # `nvdApiKeyEnvironmentVariable` passes the *name* of the variable, keeping the key itself out of the
   # process arguments and out of `mvn -X` output.
   set -- \
@@ -171,7 +171,7 @@ runMaven() {
   mvn "$@"
 }
 
-runGradle() {
+run_gradle() {
   gradleCommand='gradle'
   if [ -x './gradlew' ]; then
     gradleCommand='./gradlew'
@@ -197,9 +197,9 @@ rm -f "$completionMarker"
 
 toolStatus=0
 if [ -f 'pom.xml' ]; then
-  runMaven || toolStatus=$?
+  run_maven || toolStatus=$?
 elif [ -f 'gradlew' ] || [ -f 'build.gradle' ] || [ -f 'build.gradle.kts' ]; then
-  runGradle || toolStatus=$?
+  run_gradle || toolStatus=$?
 else
   echo "ERROR: no 'pom.xml' and no Gradle build script found in $(pwd)." >&2
   echo "ERROR: Dependency-Check runs against a Maven or Gradle project." >&2

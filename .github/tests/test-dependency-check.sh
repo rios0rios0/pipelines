@@ -49,14 +49,14 @@ trap cleanup EXIT
 # Stands up a throwaway project with a stub build tool on PATH that records the argv it was called
 # with, runs the script against it, and leaves the result in $ARGV for assertions.
 run_against_stub() {
-  local buildFile="$1" # 'pom.xml' or 'build.gradle'
-  local stubName="$2"  # 'mvn' or 'gradle'
+  local build_file="$1" # 'pom.xml' or 'build.gradle'
+  local stub_name="$2"  # 'mvn' or 'gradle'
   shift 2
 
-  local projectDir="$WORK_DIR/project"
-  rm -rf "$projectDir"
-  mkdir -p "$projectDir/bin"
-  touch "$projectDir/$buildFile"
+  local project_dir="$WORK_DIR/project"
+  rm -rf "$project_dir"
+  mkdir -p "$project_dir/bin"
+  touch "$project_dir/$build_file"
 
   # Set PREWARM_DB=1 to simulate a restored cache that a previous run finished writing: both the H2
   # file and the completion marker present. run.sh treats that -- and only that -- as warm, which is
@@ -64,14 +64,14 @@ run_against_stub() {
   # second that run finished, stamped "now" unless PREWARM_MARKER says otherwise (an older epoch, or
   # the bare ISO date markers held before they carried one).
   if [[ -n "${PREWARM_DB:-}" ]]; then
-    mkdir -p "$projectDir/.owasp"
-    : > "$projectDir/.owasp/odc.mv.db"
-    printf '%s\n' "${PREWARM_MARKER:-$(date -u '+%s')}" > "$projectDir/.owasp/.odc-complete"
+    mkdir -p "$project_dir/.owasp"
+    : > "$project_dir/.owasp/odc.mv.db"
+    printf '%s\n' "${PREWARM_MARKER:-$(date -u '+%s')}" > "$project_dir/.owasp/.odc-complete"
   fi
   # Set PRESEED_REPORT=1 to leave the report of an EARLIER run where this run writes its own.
   if [[ -n "${PRESEED_REPORT:-}" ]]; then
-    mkdir -p "$projectDir/build/reports/dependency-check"
-    echo '{}' > "$projectDir/build/reports/dependency-check/dependency-check-report.json"
+    mkdir -p "$project_dir/build/reports/dependency-check"
+    echo '{}' > "$project_dir/build/reports/dependency-check/dependency-check-report.json"
   fi
 
   # The stub records its argv and, like the real plugins, writes the JSON report that run.sh takes as
@@ -79,10 +79,10 @@ run_against_stub() {
   # the environment init.gradle reads. STUB_WRITES_REPORT=false, STUB_REPORT_EXCEPTION=true and
   # STUB_EXIT=<n> reproduce the ways a run goes wrong -- no report (an analysis that never ran), a
   # report the engine wrote after a non-fatal failed update, and a failing build.
-  local argvFile="$projectDir/argv.txt"
-  cat > "$projectDir/bin/$stubName" <<EOF
+  local argv_file="$project_dir/argv.txt"
+  cat > "$project_dir/bin/$stub_name" <<EOF
 #!/usr/bin/env sh
-printf '%s\n' "\$@" > '$argvFile'
+printf '%s\n' "\$@" > '$argv_file'
 reportDir="\${DEPENDENCY_CHECK_REPORT_DIR:-}"
 for argument in "\$@"; do
   case "\$argument" in
@@ -100,7 +100,7 @@ if [ "\${STUB_WRITES_REPORT:-true}" = 'true' ] && [ -n "\$reportDir" ]; then
 fi
 exit "\${STUB_EXIT:-0}"
 EOF
-  chmod +x "$projectDir/bin/$stubName"
+  chmod +x "$project_dir/bin/$stub_name"
 
   # A failing run is an outcome under test, not an error in the suite, so its status is recorded
   # rather than allowed to end the script under `set -e`. Read only inside `assert_true` strings, like
@@ -109,12 +109,12 @@ EOF
   EXIT_CODE=0
   # shellcheck disable=SC2034
   (
-    cd "$projectDir" || exit 1
+    cd "$project_dir" || exit 1
     # `env -i` would drop PATH; unset only the variables under test so each case starts clean.
     unset NVD_API_KEY NVD_DATAFEED_URL NVD_VALID_FOR_HOURS NVD_API_MAX_AGE_DAYS DEPENDENCY_CHECK_DATA_DIR
-    export PATH="$projectDir/bin:$PATH"
+    export PATH="$project_dir/bin:$PATH"
     export SCRIPTS_DIR
-    env "$@" "$RUN_SH" > "$projectDir/stdout.txt" 2>&1
+    env "$@" "$RUN_SH" > "$project_dir/stdout.txt" 2>&1
   ) || EXIT_CODE=$?
 
   # Every assertion below reads these through `assert_true`, whose condition is a STRING it
@@ -122,11 +122,11 @@ EOF
   # are the entire output of this helper; the disables are per-assignment so a genuinely dead
   # variable added later is still reported. ARGV is empty when run.sh stopped before the build tool.
   # shellcheck disable=SC2034
-  ARGV="$(cat "$argvFile" 2>/dev/null || true)"
+  ARGV="$(cat "$argv_file" 2>/dev/null || true)"
   # shellcheck disable=SC2034
-  STDOUT="$(cat "$projectDir/stdout.txt")"
+  STDOUT="$(cat "$project_dir/stdout.txt")"
   # shellcheck disable=SC2034
-  MARKER="$(cat "$projectDir/.owasp/.odc-complete" 2>/dev/null || true)"
+  MARKER="$(cat "$project_dir/.owasp/.odc-complete" 2>/dev/null || true)"
 }
 
 # =============================================================================

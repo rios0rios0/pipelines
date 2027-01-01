@@ -118,13 +118,13 @@ run_provider() {
   local provider="$1"
   shift
 
-  local projectDir="$WORK_DIR/project"
-  rm -rf "$projectDir"
-  mkdir -p "$projectDir"
+  local project_dir="$WORK_DIR/project"
+  rm -rf "$project_dir"
+  mkdir -p "$project_dir"
 
   STATUS=0
   (
-    cd "$projectDir" || exit 1
+    cd "$project_dir" || exit 1
     # Clear every variable this family reads so each case starts from a known
     # state rather than inheriting the previous one's configuration.
     unset VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_WORKING_DIRECTORY \
@@ -147,11 +147,11 @@ run_provider() {
     export SCRIPTS_DIR
     export DEPLOY_DRY_RUN=true
     env "$@" sh "$SCRIPTS_DIR/global/scripts/deploy/$provider/run.sh"
-  ) > "$projectDir/out.txt" 2>&1 || STATUS=$?
+  ) > "$project_dir/out.txt" 2>&1 || STATUS=$?
 
-  REPORT_DIR="$projectDir/build/reports/deploy-$provider"
+  REPORT_DIR="$project_dir/build/reports/deploy-$provider"
   # shellcheck disable=SC2034  # read by assert_true's eval'd conditions, which ShellCheck cannot see
-  OUT="$(cat "$projectDir/out.txt")"
+  OUT="$(cat "$project_dir/out.txt")"
   if [[ -f "$REPORT_DIR/command.txt" ]]; then
     CMD="$(cat "$REPORT_DIR/command.txt")"
   else

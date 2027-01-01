@@ -153,7 +153,7 @@ stages:
                 elif [ "$RESOLVE_S3" = "true" ]; then
                   sam package $SAM_PACKAGE_ARGS --resolve-s3
                 else
-                  echo "ERROR: Provide S3_BUCKET or set RESOLVE_S3=true to enable --resolve-s3"
+                  echo "ERROR: Provide S3_BUCKET or set RESOLVE_S3=true to enable --resolve-s3" >&2
                   exit 1
                 fi
             # Same reasoning as the sibling step below: parameters arrive as
@@ -170,7 +170,7 @@ stages:
 
               # Validate AWS credentials are set via environment variables
               if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-                echo "ERROR: AWS credentials not found. Configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY"
+                echo "ERROR: AWS credentials not found. Configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY" >&2
                 exit 1
               fi
 
@@ -188,7 +188,7 @@ stages:
               elif [ "$RESOLVE_S3" = "true" ]; then
                 sam package $SAM_PACKAGE_ARGS --resolve-s3
               else
-                echo "ERROR: Provide S3_BUCKET or set RESOLVE_S3=true to enable --resolve-s3"
+                echo "ERROR: Provide S3_BUCKET or set RESOLVE_S3=true to enable --resolve-s3" >&2
                 exit 1
               fi
             displayName: 'Package with AWS SAM'

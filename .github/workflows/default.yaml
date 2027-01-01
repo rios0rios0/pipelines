@@ -110,7 +110,7 @@ jobs:
             fi
           done
           if [ "$errors" -gt 0 ]; then
-            echo "Found $errors YAML validation error(s)"
+            echo "Found $errors YAML validation error(s)" >&2
             exit 1
           fi
 
@@ -127,7 +127,7 @@ jobs:
             fi
           done
           if [ "$errors" -gt 0 ]; then
-            echo "Found $errors permission error(s) -- run: chmod +x <script>"
+            echo "Found $errors permission error(s) -- run: chmod +x <script>" >&2
             exit 1
           fi
 

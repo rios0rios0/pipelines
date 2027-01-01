@@ -116,8 +116,8 @@ stages:
                   npm run prepare --if-present
                 fi
               else
-                echo "ERROR: no yarn.lock and no package-lock.json found."
-                echo "Commit a lockfile so CI installs the dependency set you reviewed."
+                echo "ERROR: no yarn.lock and no package-lock.json found." >&2
+                echo "Commit a lockfile so CI installs the dependency set you reviewed." >&2
                 exit 1
               fi
             displayName: 'Install dependencies'

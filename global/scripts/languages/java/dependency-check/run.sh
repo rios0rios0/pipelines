@@ -80,7 +80,7 @@ case "$apiMaxAgeDays" in
 esac
 case "$apiMaxAgeDays" in
   ''|*[!0-9]*)
-    echo "ERROR: NVD_API_MAX_AGE_DAYS must be a whole number of days; got '$apiMaxAgeDays'."
+    echo "ERROR: NVD_API_MAX_AGE_DAYS must be a whole number of days; got '$apiMaxAgeDays'." >&2
     exit 1
     ;;
   *) ;;
@@ -201,8 +201,8 @@ if [ -f 'pom.xml' ]; then
 elif [ -f 'gradlew' ] || [ -f 'build.gradle' ] || [ -f 'build.gradle.kts' ]; then
   runGradle || toolStatus=$?
 else
-  echo "ERROR: no 'pom.xml' and no Gradle build script found in $(pwd)."
-  echo "ERROR: Dependency-Check runs against a Maven or Gradle project."
+  echo "ERROR: no 'pom.xml' and no Gradle build script found in $(pwd)." >&2
+  echo "ERROR: Dependency-Check runs against a Maven or Gradle project." >&2
   exit 1
 fi
 
@@ -214,11 +214,11 @@ fi
 # above, so a report found here can only be this run's.
 reportFile="$reportDirectory/dependency-check-report.json"
 if [ ! -s "$reportFile" ]; then
-  echo "ERROR: Dependency-Check wrote no report ($reportFile), so the analysis did not run."
-  echo "ERROR: the CVE database at $dataDirectory is not marked complete, so it will not be cached."
+  echo "ERROR: Dependency-Check wrote no report ($reportFile), so the analysis did not run." >&2
+  echo "ERROR: the CVE database at $dataDirectory is not marked complete, so it will not be cached." >&2
   if [ "$toolStatus" -eq 0 ]; then
-    echo "ERROR: the build still exited 0 -- a 'failOnError=false' in the project's Dependency-Check"
-    echo "ERROR: configuration hides the failure; remove it so a scan that cannot run fails the build."
+    echo "ERROR: the build still exited 0 -- a 'failOnError=false' in the project's Dependency-Check" >&2
+    echo "ERROR: configuration hides the failure; remove it so a scan that cannot run fails the build." >&2
     exit 1
   fi
   exit "$toolStatus"
@@ -235,9 +235,9 @@ fi
 # because `failBuildOnCVSS` found a vulnerability records no exception: its database is whole and is
 # kept, so the next run tops it up rather than downloading it all again.
 if grep -q '"analysisExceptions":' "$reportFile"; then
-  echo "ERROR: Dependency-Check recorded exceptions in its report (scanInfo.analysisExceptions in $reportFile),"
-  echo "ERROR: most often an NVD update that did not finish, so the scan may have used a partial or stale database."
-  echo "ERROR: the CVE database at $dataDirectory is not marked complete, so it will not be cached."
+  echo "ERROR: Dependency-Check recorded exceptions in its report (scanInfo.analysisExceptions in $reportFile)," >&2
+  echo "ERROR: most often an NVD update that did not finish, so the scan may have used a partial or stale database." >&2
+  echo "ERROR: the CVE database at $dataDirectory is not marked complete, so it will not be cached." >&2
   if [ "$toolStatus" -eq 0 ]; then
     exit 1
   fi

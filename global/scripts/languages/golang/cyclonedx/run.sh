@@ -103,7 +103,7 @@ generate_bom() {
   # build skips: a nested module's own `main.go`, `vendor/`, `testdata/`, a `.go/` GOPATH, and a
   # `//go:build ignore` generator.
   if ! gb_main_dirs="$(go list -e -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./...)"; then
-    echo "Could not list the packages of the Go module in $(pwd) (see the error above)."
+    echo "Could not list the packages of the Go module in $(pwd) (see the error above)." >&2
     exit 1
   fi
   gb_folders="$(printf '%s\n' "$gb_main_dirs" | while IFS= read -r dir; do

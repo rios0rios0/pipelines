@@ -96,7 +96,7 @@ stages:
 
                     # Validate LAMBDA_FUNCTION_NAME is provided for ZIP deployment
                     if [ -z "$LAMBDA_FUNCTION_NAME" ]; then
-                      echo "ERROR: LAMBDA_FUNCTION_NAME is required for ZIP deployment"
+                      echo "ERROR: LAMBDA_FUNCTION_NAME is required for ZIP deployment" >&2
                       exit 1
                     fi
 
@@ -133,7 +133,7 @@ stages:
                         # Note: Creating a Lambda function requires IAM role ARN
                         # This should be provided via environment variables or parameters
                         if [ -z "$LAMBDA_ROLE_ARN" ]; then
-                          echo "ERROR: LAMBDA_ROLE_ARN environment variable is required to create a new Lambda function"
+                          echo "ERROR: LAMBDA_ROLE_ARN environment variable is required to create a new Lambda function" >&2
                           exit 1
                         fi
 
@@ -160,7 +160,7 @@ stages:
                             --region "$AWS_REGION_NAME"
                         fi
                       else
-                        echo "ERROR: Lambda function $LAMBDA_FUNCTION_NAME does not exist and CREATE_IF_MISSING is false"
+                        echo "ERROR: Lambda function $LAMBDA_FUNCTION_NAME does not exist and CREATE_IF_MISSING is false" >&2
                         exit 1
                       fi
                     fi
@@ -186,13 +186,13 @@ stages:
 
               # Validate AWS credentials are set via environment variables
               if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-                echo "ERROR: AWS credentials not found. Please configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+                echo "ERROR: AWS credentials not found. Please configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY" >&2
                 exit 1
               fi
 
               # Validate LAMBDA_FUNCTION_NAME is provided for ZIP deployment
               if [ -z "$LAMBDA_FUNCTION_NAME" ]; then
-                echo "ERROR: LAMBDA_FUNCTION_NAME is required for ZIP deployment"
+                echo "ERROR: LAMBDA_FUNCTION_NAME is required for ZIP deployment" >&2
                 exit 1
               fi
 
@@ -229,7 +229,7 @@ stages:
                   # Note: Creating a Lambda function requires IAM role ARN
                   # This should be provided via environment variables or parameters
                   if [ -z "$LAMBDA_ROLE_ARN" ]; then
-                    echo "ERROR: LAMBDA_ROLE_ARN environment variable is required to create a new Lambda function"
+                    echo "ERROR: LAMBDA_ROLE_ARN environment variable is required to create a new Lambda function" >&2
                     exit 1
                   fi
 
@@ -256,7 +256,7 @@ stages:
                       --region "$AWS_REGION_NAME"
                   fi
                 else
-                  echo "ERROR: Lambda function $LAMBDA_FUNCTION_NAME does not exist and CREATE_IF_MISSING is false"
+                  echo "ERROR: Lambda function $LAMBDA_FUNCTION_NAME does not exist and CREATE_IF_MISSING is false" >&2
                   exit 1
                 fi
               fi
@@ -344,7 +344,7 @@ stages:
 
               # Validate AWS credentials are set via environment variables
               if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-                echo "ERROR: AWS credentials not found. Please configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY"
+                echo "ERROR: AWS credentials not found. Please configure AWS_SERVICE_CONNECTION or set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY" >&2
                 exit 1
               fi
 

@@ -301,7 +301,7 @@ jobs:
                     echo "Tag '$TAG_NAME' already exists (HTTP 409). Skipping — AutoBump or a prior run already created it."
                     ;;
                   000)
-                    echo "Tag creation failed: curl transport error (exit $CURL_EXIT_CODE) after $MAX_ATTEMPTS attempt(s)."
+                    echo "Tag creation failed: curl transport error (exit $CURL_EXIT_CODE) after $MAX_ATTEMPTS attempt(s)." >&2
                     exit 1
                     ;;
                   *)

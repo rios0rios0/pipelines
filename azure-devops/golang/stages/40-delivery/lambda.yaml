@@ -209,18 +209,20 @@ stages:
             displayName: 'Create Lambda ZIP Package'
             condition: eq(variables['DEPLOY_STRATEGY'], 'zip')
 
+          # `succeeded()` is spelled out because a condition of one's own replaces it: a failed attempt
+          # would take the name, which is free once per run, and no retry could publish what to deploy.
           - task: 'PublishPipelineArtifact@1'
             inputs:
               artifactName: 'lambda-sam-template'
               targetPath: "$(Build.SourcesDirectory)/packaged.yaml"
             displayName: 'Publish SAM Template Artifact'
-            condition: eq(variables['DEPLOY_STRATEGY'], 'sam')
+            condition: and(succeeded(), eq(variables['DEPLOY_STRATEGY'], 'sam'))
 
           - task: 'PublishPipelineArtifact@1'
             inputs:
               artifactName: 'lambda-function-zip'
               targetPath: "$(Build.ArtifactStagingDirectory)/lambda-function.zip"
             displayName: 'Publish Lambda ZIP Artifact'
-            condition: eq(variables['DEPLOY_STRATEGY'], 'zip')
+            condition: and(succeeded(), eq(variables['DEPLOY_STRATEGY'], 'zip'))
 
       - template: '../../../global/stages/40-delivery/release.yaml'

@@ -101,7 +101,7 @@ stages:
             condition: and(always(), ne(variables['SKIP_SMOKE'], 'true'))
             inputs:
               targetPath: "$(REPORT_PATH)"
-              artifactName: 'terraform-test-smoke-reports'
+              artifactName: 'terraform-test-smoke-reports-$(System.JobAttempt)'
               publishLocation: 'pipeline'
 
       # =========================================================
@@ -367,5 +367,5 @@ stages:
             condition: and(always(), ne(variables['SKIP_E2E'], 'true'))
             inputs:
               targetPath: "$(REPORT_PATH)"
-              artifactName: 'terraform-test-e2e-reports'
+              artifactName: 'terraform-test-e2e-reports-$(System.JobAttempt)'
               publishLocation: 'pipeline'

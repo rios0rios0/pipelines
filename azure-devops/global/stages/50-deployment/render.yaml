@@ -50,7 +50,7 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'deploy-render'
+          artifactName: 'deploy-render-$(System.JobAttempt)'
           targetPath: 'build/reports/deploy-render'
         displayName: 'Upload Report'
         condition: succeededOrFailed()

@@ -20,6 +20,6 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'gitleaks'
+          artifactName: 'gitleaks-$(System.JobAttempt)'
           targetPath: 'build/reports/gitleaks'
         condition: always()

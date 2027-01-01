@@ -21,20 +21,18 @@ steps:
     displayName: 'Cache for SonarQube'
     continueOnError: true
 
-  - task: 'DownloadPipelineArtifact@2'
-    inputs:
-      artifactName: 'coverage-cobertura'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage"
-    displayName: 'Download Cobertura Coverage File'
-    continueOnError: true
+  - template: '../../../../global/abstracts/download-report-artifact.yaml'
+    parameters:
+      ARTIFACT_NAME: 'coverage-cobertura'
+      TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/coverage"
+      DISPLAY_NAME: 'Download Cobertura Coverage File'
 
   - ${{ if ne(parameters.LCOV_DOWNLOAD_SUBPATH, '') }}:
-    - task: 'DownloadPipelineArtifact@2'
-      inputs:
-        artifactName: 'coverage-lcov'
-        targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_DOWNLOAD_SUBPATH }}"
-      displayName: 'Download LCOV Coverage File'
-      continueOnError: true
+    - template: '../../../../global/abstracts/download-report-artifact.yaml'
+      parameters:
+        ARTIFACT_NAME: 'coverage-lcov'
+        TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_DOWNLOAD_SUBPATH }}"
+        DISPLAY_NAME: 'Download LCOV Coverage File'
 
   # The hook's VALUE is shell, supplied by the consumer's pipeline. Passing it
   # through `env:` and running it with `eval` keeps it DATA at template-expansion

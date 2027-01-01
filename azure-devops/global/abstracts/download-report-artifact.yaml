@@ -1,0 +1,47 @@
+# Downloads the newest passing attempt's copy of a report: the highest `<name>-attempt-<n>` of the run,
+# or `<name>` when there is none. See `publish-report-artifact.yaml`, which writes those names.
+#
+# A missing report never fails the job (`continueOnError`): it turns it yellow, as it always did.
+parameters:
+  - name: 'ARTIFACT_NAME'
+    type: 'string'
+  - name: 'TARGET_PATH'
+    type: 'string'
+  - name: 'DISPLAY_NAME'
+    type: 'string'
+
+steps:
+  # Bash alone reads the answer: this also runs in containers that carry no `jq`.
+  - bash: |
+      set -uo pipefail
+      url="${SYSTEM_COLLECTIONURI}${SYSTEM_TEAMPROJECTID}/_apis/build/builds/${BUILD_BUILDID}/artifacts?api-version=7.1"
+      newest=0
+      # The token reaches curl on stdin, never on its command line.
+      if answer="$(printf 'Authorization: Bearer %s\n' "${SYSTEM_ACCESSTOKEN}" |
+        curl -sS --fail --max-time 30 --retry 2 -H @- "${url}" 2> /dev/null)" && [[ "${answer}" == *'"value"'* ]]; then
+        name_field='"name"[[:space:]]*:[[:space:]]*"([^"]*)"'
+        while [[ "${answer}" =~ ${name_field} ]]; do
+          answer="${answer#*"${BASH_REMATCH[0]}"}"
+          attempt="${BASH_REMATCH[1]#"${REPORT_NAME}-attempt-"}"
+          if [[ "${attempt}" != "${BASH_REMATCH[1]}" && "${attempt}" =~ ^[0-9]+$ && "${attempt}" -gt "${newest}" ]]; then
+            newest="${attempt}"
+          fi
+        done
+      else
+        echo "##vso[task.logissue type=warning]Could not list this run's artifacts; reading '${REPORT_NAME}', which is an earlier attempt's if the job that wrote it was re-run after passing."
+      fi
+      source="${REPORT_NAME}"
+      [[ "${newest}" -eq 0 ]] || source="${REPORT_NAME}-attempt-${newest}"
+      echo "Reading '${source}'."
+      echo "##vso[task.setvariable variable=REPORT_ARTIFACT_NAME]${source}"
+    displayName: '${{ parameters.DISPLAY_NAME }}: Find the Newest'
+    env:
+      REPORT_NAME: ${{ parameters.ARTIFACT_NAME }}
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - task: 'DownloadPipelineArtifact@2'
+    inputs:
+      artifactName: '$(REPORT_ARTIFACT_NAME)'
+      targetPath: "${{ parameters.TARGET_PATH }}"
+    displayName: '${{ parameters.DISPLAY_NAME }}'
+    continueOnError: true

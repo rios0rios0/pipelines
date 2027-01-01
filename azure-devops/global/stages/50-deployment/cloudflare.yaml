@@ -69,7 +69,7 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'deploy-cloudflare'
+          artifactName: 'deploy-cloudflare-$(System.JobAttempt)'
           targetPath: 'build/reports/deploy-cloudflare'
         displayName: 'Upload Report'
         condition: succeededOrFailed()

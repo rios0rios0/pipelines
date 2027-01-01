@@ -8,5 +8,5 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'shellcheck'
+          artifactName: 'shellcheck-$(System.JobAttempt)'
           targetPath: 'build/reports/shellcheck'

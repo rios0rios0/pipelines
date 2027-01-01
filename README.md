@@ -1928,6 +1928,8 @@ extends:
 
 **The artifact carries `terra-coverage-generic.xml` at its root**, because the test stage publishes the *contents* of `build/reports/` (`targetPath: '$(REPORT_PATH)'`). Unpacking it into `$(Build.SourcesDirectory)/build/reports`, as the example does, therefore puts the file back at `build/reports/terra-coverage-generic.xml` -- which is where `find_terra_report` looks, and the only file it detects. The Cobertura `terra-coverage.xml` beside it is deliberately ignored, because its "lines" are modules rather than lines and importing it would publish a false green.
 
+**Re-running the tests publishes under another name.** Azure DevOps takes an artifact name once per run, so a second passing attempt publishes `<COVERAGE_ARTIFACT_NAME>-attempt-<n>`, and this job reads the newest one. A job of your own that downloads `terra-coverage` by name keeps getting the first passing attempt's, and the run shows a warning. An attempt that failed leaves its reports as `terra-coverage-failed-attempt-<n>`.
+
 Get the target path wrong and nothing says so: the download succeeds, the scan runs, and Terraform coverage is simply absent.
 
 This is an **Azure DevOps parameter set only**. The GitLab CI and GitHub Actions terra pipelines have no equivalent, and the sibling raw-Terraform pipeline (`azure-devops/terraform/`) still pins the download off.

@@ -53,7 +53,7 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'deploy-netlify'
+          artifactName: 'deploy-netlify-$(System.JobAttempt)'
           targetPath: 'build/reports/deploy-netlify'
         displayName: 'Upload Report'
         condition: succeededOrFailed()

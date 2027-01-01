@@ -63,19 +63,19 @@ steps:
 
   - task: 'PublishPipelineArtifact@1'
     inputs:
-      artifactName: 'coverage-junit'
+      artifactName: 'coverage-junit-$(System.JobAttempt)'
       targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.JUNIT_RELATIVE_PATH }}"
     displayName: 'Publish JUnit File'
 
-  - task: 'PublishPipelineArtifact@1'
-    inputs:
-      artifactName: 'coverage-cobertura'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
-    displayName: 'Publish Cobertura File'
+  - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+    parameters:
+      ARTIFACT_NAME: 'coverage-cobertura'
+      TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
+      DISPLAY_NAME: 'Publish Cobertura File'
 
   - ${{ if ne(parameters.LCOV_RELATIVE_PATH, '') }}:
-    - task: 'PublishPipelineArtifact@1'
-      inputs:
-        artifactName: 'coverage-lcov'
-        targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_RELATIVE_PATH }}"
-      displayName: 'Publish LCOV File'
+    - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+      parameters:
+        ARTIFACT_NAME: 'coverage-lcov'
+        TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_RELATIVE_PATH }}"
+        DISPLAY_NAME: 'Publish LCOV File'

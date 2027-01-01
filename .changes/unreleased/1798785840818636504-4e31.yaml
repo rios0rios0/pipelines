@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the sharded Yarn tests on Azure DevOps to run the `RUN_AFTER_TESTS` hook before a shard publishes its coverage, as the unsharded job does, so a hook that fails no longer blocks the retry'
+time: '2027-01-01T06:44:00.818539845Z'

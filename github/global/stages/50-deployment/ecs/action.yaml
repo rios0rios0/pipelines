@@ -1,0 +1,284 @@
+inputs:
+  aws_region:
+    description: 'The region of the cluster.'
+    type: 'string'
+    required: true
+  aws_role:
+    description: |
+      ARN of the role to sign in to. Only GitHub's short-lived identity is used, so the job needs
+      `id-token: write`, and there is no key to store. One role for each environment.
+    type: 'string'
+    required: true
+  aws_role_duration:
+    description: 'Seconds the sign-in is good for, no longer than the role allows. All limits together must fit in it, or the release is refused.'
+    type: 'string'
+    required: false
+    default: '3600'
+  ecs_cluster:
+    description: 'The cluster''s name.'
+    type: 'string'
+    required: true
+  ecr_repository:
+    description: 'The name of the ECR repository the image is copied to. Not needed with `before`.'
+    type: 'string'
+    required: false
+    default: ''
+  image:
+    description: 'The delivered image, best by digest. It is copied, never built again. This or `before`.'
+    type: 'string'
+    required: false
+    default: ''
+  before:
+    description: |
+      Goes back instead of releasing: the output `before` of the release that is taken back. It names
+      the services, and no image, file or one-time task is used.
+    type: 'string'
+    required: false
+    default: ''
+  image_registry_username:
+    description: 'User for the registry holding `image`. The default is the one `ghcr.io` expects with the job token.'
+    type: 'string'
+    required: false
+    default: '${{ github.actor }}'
+  image_registry_password:
+    description: |
+      Password for the registry holding `image`. The default is the job token, which reads this
+      repository's `ghcr.io` packages when the job grants `packages: read`.
+    type: 'string'
+    required: false
+    default: '${{ github.token }}'
+  image_platform:
+    description: 'Copy only this platform of the image (`linux/arm64`). Empty copies all of them.'
+    type: 'string'
+    required: false
+    default: ''
+  directory:
+    description: 'The folder with one folder for each service or task, e.g. `.ci/ecs/staging`. Not needed with `before`.'
+    type: 'string'
+    required: false
+    default: ''
+  services:
+    description: 'The services to change, one a line.'
+    type: 'string'
+    required: false
+    default: ''
+  run_once:
+    description: 'The task that runs once before the change, and must end with exit code 0.'
+    type: 'string'
+    required: false
+    default: ''
+  definitions:
+    description: 'Definitions without a service, one a line: registered, and nothing is started.'
+    type: 'string'
+    required: false
+    default: ''
+  plain_names:
+    description: 'Settings whose name looks like a secret and that are none, one a line.'
+    type: 'string'
+    required: false
+    default: ''
+  desired_count:
+    description: |
+      The number of copies to set: one number for all services, or one `<service>=<number>` a line.
+      Empty leaves every number alone, and then a service with zero copies is refused: nothing
+      would start, and nothing would be proven.
+    type: 'string'
+    required: false
+    default: ''
+  check_stopped:
+    description: '`true` starts one copy of a service that has none, for the check only, and goes back to zero.'
+    type: 'string'
+    required: false
+    default: 'false'
+  show_log:
+    description: |
+      `true` shows the log of the one-time task in the run. By default the run has only its exit code,
+      Amazon's reason and the command that reads the log: an error can carry a person's data. Needs
+      `logs:GetLogEvents`.
+    type: 'string'
+    required: false
+    default: 'false'
+  allow_other_version:
+    description: |
+      `true` releases, on a release tag, an image that was not published under that version. By default
+      the image's registry must have the same digest under the tag `<version>`.
+    type: 'string'
+    required: false
+    default: 'false'
+  address_function:
+    description: 'Lambda function that moves the public address to the new copy. See the README for what it answers.'
+    type: 'string'
+    required: false
+    default: ''
+  address_service:
+    description: 'The service with the public address. Empty is the first one.'
+    type: 'string'
+    required: false
+    default: ''
+  check_url:
+    description: 'An https address that must answer 200 after the change.'
+    type: 'string'
+    required: false
+    default: ''
+  check_version:
+    description: 'What the field `version` of that answer must be. Empty checks the status only.'
+    type: 'string'
+    required: false
+    default: ''
+  run_once_timeout:
+    description: 'Seconds the one-time task may take.'
+    type: 'string'
+    required: false
+    default: '900'
+  service_timeout:
+    description: 'Seconds the change of the services may take, bake time included.'
+    type: 'string'
+    required: false
+    default: '1200'
+  address_timeout:
+    description: 'Seconds for the address to lead to the new copy and to answer. Shorter than the bake time.'
+    type: 'string'
+    required: false
+    default: '240'
+  environment:
+    description: 'Deployment environment label, recorded in the deployment report.'
+    type: 'string'
+    required: false
+    default: 'production'
+  dry_run:
+    description: 'Check the settings and the files, and stop before the sign-in.'
+    type: 'string'
+    required: false
+    default: 'false'
+
+outputs:
+  image:
+    description: 'The digest that was released.'
+    value: '${{ steps.deploy.outputs.image }}'
+  definitions:
+    description: 'JSON: each name and the exact revision registered for it (`family:revision`).'
+    value: '${{ steps.deploy.outputs.definitions }}'
+  before:
+    description: 'JSON: for each service the definitions and image digests that ran before.'
+    value: '${{ steps.deploy.outputs.before }}'
+  after:
+    description: 'JSON: for each service the definitions and image digests that run now.'
+    value: '${{ steps.deploy.outputs.after }}'
+
+runs:
+  using: 'composite'
+  steps:
+    # First of all: never the code of a pull request or of an unmerged branch, whoever calls this.
+    - name: 'Refuse another ref'
+      shell: 'bash'
+      run: $GITHUB_ACTION_PATH/refuse-ref.sh
+      env:
+        DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}'
+
+    - name: 'Checkout code'
+      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+      with:
+        persist-credentials: 'false'
+
+    - name: 'Get Scripts'
+      uses: 'rios0rios0/pipelines/github/global/abstracts/scripts-repo@main'
+
+    # Before the sign-in, so that a file that may not be released never meets a credential.
+    - name: 'Check'
+      shell: 'bash'
+      run: |
+        if [ -z "$ROLE" ]; then
+          echo "::error title=Release to ECS::aws_role is empty. Give the ARN of this environment's role, or name the variable that holds it. No service was changed."
+          exit 1
+        fi
+        if [ "$DEPLOY_DRY_RUN" != 'true' ] && [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "::error title=Release to ECS::this job has no identity to sign in with: it needs 'id-token: write', granted by the calling workflow too. No service was changed."
+          exit 1
+        fi
+        "$SCRIPTS_DIR/global/scripts/deploy/ecs/run.sh" check
+      env:
+        ROLE: '${{ inputs.aws_role }}'
+        AWS_REGION: '${{ inputs.aws_region }}'
+        ECS_CLUSTER: '${{ inputs.ecs_cluster }}'
+        ECR_REPOSITORY: '${{ inputs.ecr_repository }}'
+        ECS_IMAGE: '${{ inputs.image }}'
+        ECS_BEFORE: '${{ inputs.before }}'
+        ECS_PLATFORM: '${{ inputs.image_platform }}'
+        ECS_DIRECTORY: '${{ inputs.directory }}'
+        ECS_SERVICES: '${{ inputs.services }}'
+        ECS_RUN_ONCE: '${{ inputs.run_once }}'
+        ECS_DEFINITIONS: '${{ inputs.definitions }}'
+        ECS_PLAIN_NAMES: '${{ inputs.plain_names }}'
+        ECS_DESIRED_COUNT: '${{ inputs.desired_count }}'
+        ECS_CHECK_STOPPED: '${{ inputs.check_stopped }}'
+        ECS_SHOW_LOG: '${{ inputs.show_log }}'
+        ECS_ALLOW_OTHER_VERSION: '${{ inputs.allow_other_version }}'
+        ECS_ADDRESS_FUNCTION: '${{ inputs.address_function }}'
+        ECS_ADDRESS_SERVICE: '${{ inputs.address_service }}'
+        ECS_CHECK_URL: '${{ inputs.check_url }}'
+        ECS_CHECK_VERSION: '${{ inputs.check_version }}'
+        ECS_RUN_ONCE_TIMEOUT: '${{ inputs.run_once_timeout }}'
+        ECS_SERVICE_TIMEOUT: '${{ inputs.service_timeout }}'
+        ECS_ADDRESS_TIMEOUT: '${{ inputs.address_timeout }}'
+        ECS_SESSION_SECONDS: '${{ inputs.aws_role_duration }}'
+        DEPLOY_ENVIRONMENT: '${{ inputs.environment }}'
+        DEPLOY_DRY_RUN: '${{ inputs.dry_run }}'
+
+    # Pinned to the commit of a release, as every action of somebody else here.
+    - name: 'Sign in'
+      if: "inputs.dry_run != 'true'"
+      uses: 'aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739' # v6.3.3
+      with:
+        aws-region: '${{ inputs.aws_region }}'
+        role-to-assume: '${{ inputs.aws_role }}'
+        role-duration-seconds: '${{ inputs.aws_role_duration }}'
+        mask-aws-account-id: 'true'
+
+    - name: 'Execute'
+      id: 'deploy'
+      if: "inputs.dry_run != 'true'"
+      shell: 'bash'
+      run: $SCRIPTS_DIR/global/scripts/deploy/ecs/run.sh deploy
+      env:
+        ECS_IMAGE_REGISTRY_USERNAME: '${{ inputs.image_registry_username }}'
+        ECS_IMAGE_REGISTRY_PASSWORD: '${{ inputs.image_registry_password }}'
+        AWS_REGION: '${{ inputs.aws_region }}'
+        ECS_CLUSTER: '${{ inputs.ecs_cluster }}'
+        ECR_REPOSITORY: '${{ inputs.ecr_repository }}'
+        ECS_IMAGE: '${{ inputs.image }}'
+        ECS_BEFORE: '${{ inputs.before }}'
+        ECS_PLATFORM: '${{ inputs.image_platform }}'
+        ECS_DIRECTORY: '${{ inputs.directory }}'
+        ECS_SERVICES: '${{ inputs.services }}'
+        ECS_RUN_ONCE: '${{ inputs.run_once }}'
+        ECS_DEFINITIONS: '${{ inputs.definitions }}'
+        ECS_PLAIN_NAMES: '${{ inputs.plain_names }}'
+        ECS_DESIRED_COUNT: '${{ inputs.desired_count }}'
+        ECS_CHECK_STOPPED: '${{ inputs.check_stopped }}'
+        ECS_SHOW_LOG: '${{ inputs.show_log }}'
+        ECS_ALLOW_OTHER_VERSION: '${{ inputs.allow_other_version }}'
+        ECS_ADDRESS_FUNCTION: '${{ inputs.address_function }}'
+        ECS_ADDRESS_SERVICE: '${{ inputs.address_service }}'
+        ECS_CHECK_URL: '${{ inputs.check_url }}'
+        ECS_CHECK_VERSION: '${{ inputs.check_version }}'
+        ECS_RUN_ONCE_TIMEOUT: '${{ inputs.run_once_timeout }}'
+        ECS_SERVICE_TIMEOUT: '${{ inputs.service_timeout }}'
+        ECS_ADDRESS_TIMEOUT: '${{ inputs.address_timeout }}'
+        ECS_SESSION_SECONDS: '${{ inputs.aws_role_duration }}'
+        DEPLOY_ENVIRONMENT: '${{ inputs.environment }}'
+        DEPLOY_DRY_RUN: '${{ inputs.dry_run }}'
+
+    - name: 'Upload Report'
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+      with:
+        name: 'deploy-ecs'
+        path: 'build/reports/deploy-ecs/'
+        if-no-files-found: 'warn'
+        overwrite: 'true'
+        # Never past the repository's own retention: a longer request is cut to it anyway, with a
+        # warning on every run (`.github/tests/test-report-uploads.sh`).
+        retention-days: "${{ github.retention_days < 10 && github.retention_days || 10 }}"
+      if: always()
+      # A refused upload must not fail the job: the report is evidence, and the step above already
+      # decided pass or fail.
+      continue-on-error: true

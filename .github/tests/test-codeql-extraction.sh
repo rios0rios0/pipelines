@@ -34,6 +34,9 @@
 # the steps after it the GOWORK `run.sh` would use. The composite's step order and flags are held
 # by `make test ONLY=codeql-gate`.
 
+EXIT_GREEN="exit=0"
+EXIT_RED="exit=1"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 RUN_SH="$SCRIPTS_DIR/global/scripts/tools/codeql/run.sh"
 EXTRACTION="$SCRIPTS_DIR/global/scripts/tools/codeql/extraction.sh"
@@ -60,7 +63,7 @@ assert_true() {
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -198,7 +201,7 @@ go_module() {
   package="${path##*/}"
   mkdir -p "$dir" || return 1
   printf 'module %s\n\ngo 1.21\n' "$path" > "$dir/go.mod"
-  if [ -n "$import" ]; then
+  if [[ -n "$import" ]]; then
     printf 'package %s\n\nimport "%s"\n\n// V is the imported value.\nconst V = %s.V\n' "$package" "$import" "${import##*/}" > "$dir/$package.go"
   else
     printf 'package %s\n\n// V is one.\nconst V = 1\n' "$package" > "$dir/$package.go"
@@ -207,10 +210,11 @@ go_module() {
 
 # commit_all <dir>: makes <dir> a repository holding everything in it, as a clone would.
 commit_all() {
-  printf 'build/\n.codeql-db/\n' > "$1/.gitignore"
-  fixture_git -C "$1" init -q || return 1
-  fixture_git -C "$1" add -A || return 1
-  fixture_git -C "$1" commit -q -m 'fixture' || return 1
+  local directory="$1"
+  printf 'build/\n.codeql-db/\n' > "$directory/.gitignore"
+  fixture_git -C "$directory" init -q || return 1
+  fixture_git -C "$directory" add -A || return 1
+  fixture_git -C "$directory" commit -q -m 'fixture' || return 1
 }
 
 # Runs run.sh for language $2 in project $1 with the environment assignments in $3..., recording
@@ -234,7 +238,7 @@ run_scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2> /dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2> /dev/null; }
 
 # The layouts. OUTSIDE holds a go.work that lists only its own module, `listed`; below it sit a
 # repository it does not list (`project`), as a checkout or worktree kept there would be, and one
@@ -311,7 +315,7 @@ echo ""
 echo "Test 6: with no outside workspace, GOWORK is left as it was"
 PLAIN="$TEST_DIR/plain"
 go_module "$PLAIN" 'example.com/plain' || exit 1
-if [ -n "$(cd "$PLAIN" || exit 1; "${GO_ENV[@]}" go env GOWORK)" ]; then
+if [[ -n "$(cd "$PLAIN" || exit 1; "${GO_ENV[@]}" go env GOWORK)" ]]; then
   echo "  SKIP: a go.work above $TEST_DIR reaches every fixture here, so none of them is without one"
 else
   RECORD="$(run_scan "$PLAIN" go CI=true)"
@@ -400,29 +404,30 @@ mkdir -p "$REPORTS/one" "$REPORTS/mixed" "$REPORTS/zero-among" "$REPORTS/empty" 
 # report <path> <lines|none|text> [<baseline>] [<rule prefix>]: a report shaped as CodeQL writes it,
 # whose lines-of-code metric holds <lines>, a string with `text`, or is left out with `none`.
 report() {
-  jq -n --arg lines "$2" --arg baseline "${3:-}" --arg prefix "${4:-go}" '{version: "2.1.0", runs: [{
+  local report_path="$1" code_lines="$2" baseline_lines="${3:-}" language_prefix="${4:-}"
+  jq -n --arg lines "$code_lines" --arg baseline "$baseline_lines" --arg prefix "${language_prefix:-go}" '{version: "2.1.0", runs: [{
     tool: {driver: {name: "CodeQL"}}, results: [],
     invocations: [{toolExecutionNotifications: [{descriptor: {id: ($prefix + "/diagnostics/extraction-errors")},
       level: "error", message: {text: "Extraction failed with error fixture"}}]}],
     properties: {metricResults: (if $lines == "none" then [] else [
       {ruleId: ($prefix + "/summary/lines-of-code"), value: (if $lines == "text" then "many" else ($lines | tonumber) end)}
-      + (if $baseline == "" then {} else {baseline: ($baseline | tonumber)} end)] end)}}]}' > "$1"
+      + (if $baseline == "" then {} else {baseline: ($baseline | tonumber)} end)] end)}}]}' > "$report_path"
 }
 # extract <argument>...: runs extraction.sh off GitHub Actions; prints its output and `exit=<n>`.
 extract() { env -u GITHUB_ACTIONS "$EXTRACTION" "$@" 2>&1; echo "exit=$?"; }
-status_of() { printf '%s\n' "$1" | tail -n 1; }
+status_of() { local scan_output="$1"; printf '%s\n' "$scan_output" | tail -n 1; }
 report "$REPORTS/one/go.sarif" 7
 report "$REPORTS/one/python.sarif" 0 3 py
 report "$REPORTS/one/actions.sarif" none '' actions
 report "$REPORTS/one/text.sarif" text
 printf 'not json\n' > "$REPORTS/one/broken.sarif"
 OUT="$(extract "$REPORTS/one/go.sarif")"
-assert_equals "a report with code passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a report with code passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...named by its file" "CodeQL extracted 7 line(s) of go code." "$OUT"
 OUT="$(extract --language javascript-typescript "$REPORTS/one/go.sarif")"
 assert_output "--language names it instead" "CodeQL extracted 7 line(s) of javascript-typescript code." "$OUT"
 OUT="$(extract "$REPORTS/one/python.sarif")"
-assert_equals "a report that says 0 fails" "exit=1" "$(status_of "$OUT")"
+assert_equals "a report that says 0 fails" "$EXIT_RED" "$(status_of "$OUT")"
 assert_output "...against what was counted" \
   "ERROR: CodeQL extracted no python code: the database holds 0 lines of it, of the 3 counted under the source root" "$OUT"
 assert_output "...listing what the extractor reported" "  - Extraction failed with error fixture" "$OUT"
@@ -433,29 +438,29 @@ for case_ in "actions.sarif|carries no lines-of-code metric for 'actions'" \
   name="${case_%%|*}"
   message="${case_#*|}"
   OUT="$(extract "$REPORTS/one/$name")"
-  assert_equals "$name: only a warning" "exit=0" "$(status_of "$OUT")"
+  assert_equals "$name: only a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
   assert_output "$name: ...saying why" "WARNING: " "$OUT"
   assert_output "$name: ...$message" "$message" "$OUT"
   OUT="$(extract --strict "$REPORTS/one/$name")"
-  assert_equals "$name: --strict fails" "exit=1" "$(status_of "$OUT")"
+  assert_equals "$name: --strict fails" "$EXIT_RED" "$(status_of "$OUT")"
   assert_output "$name: ...as an error" "ERROR: " "$OUT"
 done
 OUT="$(extract "")"
-assert_equals "no report named is a warning" "exit=0" "$(status_of "$OUT")"
+assert_equals "no report named is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...that says so" "WARNING: no SARIF report was named" "$OUT"
 OUT="$(extract "$REPORTS/empty")"
-assert_equals "a directory with no report is a warning" "exit=0" "$(status_of "$OUT")"
-assert_equals "...and an error under --strict" "exit=1" "$(status_of "$(extract --strict "$REPORTS/empty")")"
+assert_equals "a directory with no report is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
+assert_equals "...and an error under --strict" "$EXIT_RED" "$(status_of "$(extract --strict "$REPORTS/empty")")"
 report "$REPORTS/mixed/go.sarif" 5
 report "$REPORTS/mixed/actions.sarif" none '' actions
 OUT="$(extract "$REPORTS/mixed")"
-assert_equals "a directory of a report with code and one without the metric passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a directory of a report with code and one without the metric passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...reading both" "CodeQL extracted 5 line(s) of go code." "$OUT"
 assert_output "...and warning about the second" "carries no lines-of-code metric for 'actions'" "$OUT"
 report "$REPORTS/zero-among/go.sarif" 5
 report "$REPORTS/zero-among/python.sarif" 0 '' py
 OUT="$(extract "$REPORTS/zero-among")"
-assert_equals "one report that says 0 fails the directory" "exit=1" "$(status_of "$OUT")"
+assert_equals "one report that says 0 fails the directory" "$EXIT_RED" "$(status_of "$OUT")"
 assert_output "...after reading every report" "CodeQL extracted 5 line(s) of go code." "$OUT"
 OUT="$(GITHUB_ACTIONS=true "$EXTRACTION" "$REPORTS/one/actions.sarif" "$REPORTS/one/python.sarif" 2> /dev/null)"
 assert_output "on GitHub Actions a warning is an annotation" \
@@ -466,13 +471,13 @@ NO_JQ_BIN="$TEST_DIR/no-jq-bin"
 mkdir -p "$NO_JQ_BIN" || exit 1
 ln -s "$(command -v sh)" "$NO_JQ_BIN/sh" || exit 1
 OUT="$(PATH="$NO_JQ_BIN" "$EXTRACTION" "$REPORTS/one/go.sarif" 2>&1; echo "exit=$?")"
-assert_equals "no jq is a warning" "exit=0" "$(status_of "$OUT")"
+assert_equals "no jq is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...naming jq" "needs 'jq', and it is not installed" "$OUT"
-assert_equals "...and an error under --strict" "exit=1" \
+assert_equals "...and an error under --strict" "$EXIT_RED" \
   "$(status_of "$(PATH="$NO_JQ_BIN" "$EXTRACTION" --strict "$REPORTS/one/go.sarif" 2>&1; echo "exit=$?")")"
-assert_equals "no argument is a usage error" "exit=1" "$(status_of "$(extract)")"
-assert_equals "an unknown option is a usage error" "exit=1" "$(status_of "$(extract --bogus "$REPORTS/one/go.sarif")")"
-assert_equals "--language without a value is a usage error" "exit=1" "$(status_of "$(extract --language)")"
+assert_equals "no argument is a usage error" "$EXIT_RED" "$(status_of "$(extract)")"
+assert_equals "an unknown option is a usage error" "$EXIT_RED" "$(status_of "$(extract --bogus "$REPORTS/one/go.sarif")")"
+assert_equals "--language without a value is a usage error" "$EXIT_RED" "$(status_of "$(extract --language)")"
 
 echo ""
 echo "Test 12: the composite's Go workspace step hands the later steps the GOWORK run.sh would use"
@@ -481,7 +486,8 @@ echo "Test 12: the composite's Go workspace step hands the later steps the GOWOR
 # executes for that step (as `test-release-bump-formats.sh` cuts its steps out). A literal `|` in a
 # pattern is written `[|]`: gawk turns `\|` into an alternation that matches every line.
 block() {
-  awk -v anchor="$2" -v opening="$3" '
+  local document="$1" anchor_text="$2" opening_text="$3"
+  awk -v anchor="$anchor_text" -v opening="$opening_text" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     !anchored && $0 ~ anchor { anchored = 1 }
     anchored && !inside && $0 ~ opening { inside = 1; body = -1; stop = indent($0); next }
@@ -492,7 +498,7 @@ block() {
       lines[++n] = substr($0, body + 1)
     }
     END { while (n > 0 && lines[n] == "") { n-- } for (i = 1; i <= n; i++) { print lines[i] } }
-  ' "$1"
+  ' "$document"
 }
 STEP="$TEST_DIR/go-workspace-step.sh"
 block "$ACTION" "^ *id: 'go_workspace'$" '^ *run: [|]$' > "$STEP"
@@ -524,4 +530,4 @@ assert_output "a nested go.work left unread is a warning annotation" \
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

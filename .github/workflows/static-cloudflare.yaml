@@ -24,6 +24,14 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the CodeQL job alone; empty runs it on `runs_on`.'
+      deployment_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Runner labels for `deployment > cloudflare` alone, the job that holds the API token; empty
+          runs it on `runs_on`. It checks the published site in a browser, so it needs Docker. A
+          GitHub-hosted runner has all that the job needs.
       codeql_language:
         type: 'string'
         required: false
@@ -349,7 +357,7 @@ jobs:
   # fifth stage
   deployment-cloudflare:
     name: 'deployment > cloudflare'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    runs-on: ${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}
     environment:
       name: ${{ github.ref_type == 'tag' && 'production' || 'staging' }}
       url: ${{ github.ref_type == 'tag' && inputs.production_url || inputs.staging_url }}

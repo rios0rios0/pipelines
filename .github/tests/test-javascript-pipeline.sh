@@ -127,7 +127,7 @@ assert_true "GitLab CI: it calls the runner" \
 # `apt-get install` cannot work here. Comments are stripped before the negative
 # half: the template EXPLAINS the choice in prose, and a grep over the whole file
 # would match that explanation and report the opposite of the truth.
-gl_code_only() { sed -e 's/#.*//' "$1"; }
+gl_code_only() { local gitlab_file="$1"; sed -e 's/#.*//' "$gitlab_file"; }
 assert_true "GitLab CI: it uses .scripts-repo, not the Debian variant" \
   "grep -q 'scripts-repo, before_script' '$GL_TEMPLATE' && ! gl_code_only '$GL_TEMPLATE' | grep -q 'scripts-repo-debian'"
 
@@ -151,7 +151,8 @@ echo "=== Blocking: the gate must be able to fail a build ==="
 # `quality:knip` are advisory in every one of these files, so a file-wide grep
 # would pass on their settings and prove nothing about this job.
 gh_job_block() {
-  awk '/^  code_check-style_format:/{f=1} f{print} f&&/^$/{c++; if(c>=2) exit}' "$1"
+  local workflow_file="$1"
+  awk '/^  code_check-style_format:/{f=1} f{print} f&&/^$/{c++; if(c>=2) exit}' "$workflow_file"
 }
 
 for workflow in yarn npm; do
@@ -231,6 +232,7 @@ make_project() {
       printf '{"name":"scripted","version":"1.0.0","devDependencies":{"prettier":"^3.9.6"},"scripts":{"format:check":"echo RAN_PROJECT_SCRIPT; exit 3"}}\n' > "$dir/package.json"
       printf '{"singleQuote":true}\n' > "$dir/.prettierrc"
       ;;
+    *) ;;
   esac
 
   printf 'const   a=1\n' > "$dir/bad.js"

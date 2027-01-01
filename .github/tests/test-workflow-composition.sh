@@ -99,10 +99,17 @@ WORKFLOWS_DIR="$SCRIPTS_DIR/.github/workflows"
 #                                 and there is no `reusable.yaml` to compose.
 #   reusable-claude-mention.yaml  the `@claude` mention responder, standalone
 #                                 for the same reason.
+#   aws-ecs.yaml                  releases an image that ANOTHER workflow delivered, so
+#                                 there is no toolchain to name it for and no base to
+#                                 call: it runs beside `go-docker.yaml`, beside
+#                                 `go-flyio.yaml` during a move between two hosts, or
+#                                 alone to go back. It is not a job inside those because
+#                                 it alone asks for `id-token: write`, which would stop
+#                                 every caller that does not grant it.
 #
 # Anything else added here needs a reason of the same kind. "It did not fit the
 # standard" is not one; that is the finding, not the exemption.
-STANDALONE='flutter-artifacts.yaml update-major-version-tag.yaml dependency-updates.yaml dependency-updates-verify.yaml reusable-claude-review.yaml reusable-claude-mention.yaml'
+STANDALONE='flutter-artifacts.yaml update-major-version-tag.yaml dependency-updates.yaml dependency-updates-verify.yaml reusable-claude-review.yaml reusable-claude-mention.yaml aws-ecs.yaml'
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -263,7 +270,13 @@ while IFS=$'\t' read -r _ file job action; do
   # `needs:` is the whole point of the standard -- it is what a `workflow_run`
   # coupling cannot express, and what makes a missed deploy a skipped job rather
   # than silence.
-  fact_has 'job-has-needs' "$file" "$job" \
+  #
+  # One job is excused, by file and name: the guard of `aws-ecs.yaml`. That workflow
+  # builds nothing, so it has no job to wait for; the proof is the caller's `needs:`
+  # and the delivered image it must hand on, and `deployment_required_checks` on a
+  # tag. Its deployment job still waits for the guard, and is held to this rule.
+  [[ "$file $job" == 'aws-ecs.yaml deployment-release-guard' ]] \
+    || fact_has 'job-has-needs' "$file" "$job" \
     || UNGATED="${UNGATED}${file} job '${job}': no 'needs:', so it can deploy a commit nothing verified"$'\n'
   # `environment:` is what keeps two environments' credentials apart. The release guard is held to
   # the opposite: it is the gate that decides whether the deployment job runs at all, so it holds no
@@ -653,6 +666,17 @@ echo "Test 19: every pipeline ends in one required check, the gate"
 BAD_GATE="$(composition_check gate "$WORKFLOWS_DIR")"
 assert_empty "every pipeline ends in a gate that needs every job and fails on a failed or cancelled one" \
   "$BAD_GATE"
+echo ""
+
+echo "Test 20: a job that checks something can only read"
+
+# A job with no `permissions:` of its own holds every right its caller grants, and a caller that cuts
+# releases grants the right to push to `main` and to start workflows. Checks run the project's code and
+# the code of every package it installs. So each job names `contents: 'read'`, and the jobs that write
+# stand in two lists in `rights.go`, each with its reason. In a reusable workflow a writing job names no
+# rights: GitHub refuses the whole run of a caller that grants less than a job names.
+BAD_RIGHTS="$(composition_check rights "$WORKFLOWS_DIR")"
+assert_empty "only the jobs listed with a reason can write" "$BAD_RIGHTS"
 echo ""
 
 echo "================================"

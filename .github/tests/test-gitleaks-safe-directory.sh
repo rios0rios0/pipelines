@@ -52,7 +52,7 @@ check() {
   fi
 }
 
-entries() { git config --global --get-all safe.directory 2> /dev/null | grep -Fcx -- "$1" || true; }
+entries() { local directory="$1"; git config --global --get-all safe.directory 2> /dev/null | grep -Fcx -- "$directory" || true; }
 total() { git config --global --get-all safe.directory 2> /dev/null | wc -l | tr -d ' '; }
 
 # trust <env assignment>...: runs `git_trust_directory "$CHECKOUT"` twice in a POSIX shell, from the

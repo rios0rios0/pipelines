@@ -135,6 +135,8 @@ jobs:
   delivery-web:
     name: 'delivery > delivery:web'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/40-delivery/build@main'
         with:
@@ -147,6 +149,8 @@ jobs:
   delivery-android:
     name: 'delivery > delivery:android'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/40-delivery/build@main'
         with:

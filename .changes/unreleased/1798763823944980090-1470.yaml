@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed `yarn-cloudflare.yaml` and `dart-cloudflare.yaml` to build for two Cloudflare Workers in a job of its own, `delivery > build`, which holds neither the API token nor the key of the firewall, and to publish only the files it hands over; the code of the Worker and `wrangler.toml` come from the commit, and a `[build]` command in it is refused; the new input `deployment_runs_on` sends the job that publishes, `deployment > cloudflare`, to a runner of its own, and empty, the default, leaves it on `runs_on`; nothing changes for a caller that publishes to Pages'
+time: '2027-01-01T00:37:03.954635187Z'

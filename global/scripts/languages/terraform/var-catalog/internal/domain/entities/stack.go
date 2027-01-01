@@ -1,6 +1,7 @@
 package entities
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -42,16 +43,12 @@ func PlanStack(sources []string, catalog Catalog) Plan {
 		}
 	}
 	var plan Plan
-	for _, name := range slices.Sorted(func(yield func(string) bool) {
-		for name := range catalog {
-			if used[name] && !yield(name) {
-				return
-			}
-		}
-	}) {
-		if declared[name] {
+	for _, name := range slices.Sorted(maps.Keys(catalog)) {
+		switch {
+		case !used[name]:
+		case declared[name]:
 			plan.Preserved = append(plan.Preserved, name)
-		} else {
+		default:
 			plan.Generate = append(plan.Generate, name)
 		}
 	}

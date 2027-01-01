@@ -118,13 +118,13 @@ run_provider() {
   local provider="$1"
   shift
 
-  local projectDir="$WORK_DIR/project"
-  rm -rf "$projectDir"
-  mkdir -p "$projectDir"
+  local project_dir="$WORK_DIR/project"
+  rm -rf "$project_dir"
+  mkdir -p "$project_dir"
 
   STATUS=0
   (
-    cd "$projectDir" || exit 1
+    cd "$project_dir" || exit 1
     # Clear every variable this family reads so each case starts from a known
     # state rather than inheriting the previous one's configuration.
     unset VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_WORKING_DIRECTORY \
@@ -147,11 +147,11 @@ run_provider() {
     export SCRIPTS_DIR
     export DEPLOY_DRY_RUN=true
     env "$@" sh "$SCRIPTS_DIR/global/scripts/deploy/$provider/run.sh"
-  ) > "$projectDir/out.txt" 2>&1 || STATUS=$?
+  ) > "$project_dir/out.txt" 2>&1 || STATUS=$?
 
-  REPORT_DIR="$projectDir/build/reports/deploy-$provider"
+  REPORT_DIR="$project_dir/build/reports/deploy-$provider"
   # shellcheck disable=SC2034  # read by assert_true's eval'd conditions, which ShellCheck cannot see
-  OUT="$(cat "$projectDir/out.txt")"
+  OUT="$(cat "$project_dir/out.txt")"
   if [[ -f "$REPORT_DIR/command.txt" ]]; then
     CMD="$(cat "$REPORT_DIR/command.txt")"
   else
@@ -316,6 +316,60 @@ run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINE
   CLOUDFLARE_ACCOUNT_ID=acc_1
 assert_true "cloudflare: Workers never consult the Pages project check" \
   "! grep -q 'existence check' <<< \"\$OUT\""
+
+# wrangler runs with the token, so one that an earlier job left on the runner is never called. The stand-in
+# for npm records how it was called and gives the folder a wrangler that says which one it is; another
+# wrangler waits first on PATH and in `~/.local/bin`.
+LOCKED="$SCRIPTS_DIR/global/scripts/deploy/cloudflare/wrangler"
+assert_true "cloudflare: every locked package has a checksum and comes from npm" \
+  "jq -e '[.packages | to_entries[] | select(.key != \"\") | .value | select(((.integrity // \"\") | startswith(\"sha512-\") | not) or ((.resolved // \"\") | startswith(\"https://registry.npmjs.org/\") | not))] == []' '$LOCKED/package-lock.json' > /dev/null"
+assert_true "cloudflare: the lock file holds the version package.json names, an exact one" \
+  "jq -e -s '.[0].dependencies.wrangler as \$v | (\$v | test(\"^[0-9]+[.][0-9]+[.][0-9]+\$\")) and .[1].packages[\"node_modules/wrangler\"].version == \$v' '$LOCKED/package.json' '$LOCKED/package-lock.json' > /dev/null"
+STANDINS="$(mktemp -d)" || exit 1
+mkdir -p "$STANDINS/bin" "$STANDINS/home" "$STANDINS/project"
+cat > "$STANDINS/bin/npm" <<'NPM'
+#!/bin/sh
+echo "npm $*" >> "$CALLS"
+[ "${NPM_FAILS:-}" != 'true' ] || exit 1
+[ "${NPM_EMPTY:-}" != 'true' ] || exit 0
+case "$1" in
+  ci) [ -f package-lock.json ] || exit 1 ;;
+esac
+bin="$PWD/node_modules/.bin"
+mkdir -p "$bin"
+printf '#!/bin/sh\necho "installed by npm %s: $*" >> "$CALLS"\n' "$1" > "$bin/wrangler"
+chmod +x "$bin/wrangler"
+NPM
+printf '#!/bin/sh\necho "of the runner: $*" >> "$CALLS"\n' > "$STANDINS/bin/wrangler"
+mkdir -p "$STANDINS/home/.local/bin"; cp "$STANDINS/bin/wrangler" "$STANDINS/home/.local/bin/wrangler"; chmod +x "$STANDINS/home/.local/bin/wrangler"
+chmod +x "$STANDINS/bin/npm" "$STANDINS/bin/wrangler"
+run_wrangler() { # run_wrangler [NAME=value]...
+  STATUS=0
+  : > "$STANDINS/calls"
+  (cd "$STANDINS/project" && env PATH="$STANDINS/bin:$PATH" HOME="$STANDINS/home" CALLS="$STANDINS/calls" \
+    TMPDIR="$STANDINS" CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINEL" CLOUDFLARE_ACCOUNT_ID=acc_1 "$@" \
+    sh "$CLOUDFLARE_SH") > "$STANDINS/out" 2>&1 || STATUS=$?
+}
+CLOUDFLARE_SH="$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh"
+for caller in CLOUDFLARE_STAGING_WORKER=my-mvp-staging DEPLOY_ENVIRONMENT=production; do
+  run_wrangler "$caller"
+  assert_equals "cloudflare: the locked wrangler publishes, never the one on the runner ($caller)" \
+    "npm ci --ignore-scripts --no-audit --no-fund
+installed by npm ci: deploy" "$(cat "$STANDINS/calls")"
+done
+assert_true "cloudflare: and its folder is gone afterwards" \
+  "[[ $STATUS -eq 0 && -z \"\$(find '$STANDINS' -name package-lock.json)\" ]]"
+run_wrangler WRANGLER_CLI_SPEC=wrangler@4.1.0
+assert_equals "cloudflare: nor does the one on the runner for a caller that names a version" \
+  "npm install --ignore-scripts --no-audit --no-fund wrangler@4.1.0
+installed by npm install: deploy" "$(cat "$STANDINS/calls")"
+run_wrangler NPM_FAILS=true
+assert_equals "cloudflare: nothing is published when wrangler cannot be installed" \
+  "1 npm ci --ignore-scripts --no-audit --no-fund" "$STATUS $(cat "$STANDINS/calls")"
+run_wrangler NPM_EMPTY=true
+assert_equals "cloudflare: nor when the installation leaves none" \
+  "1 npm ci --ignore-scripts --no-audit --no-fund" "$STATUS $(cat "$STANDINS/calls")"
+rm -rf "$STANDINS"
 
 # The production branch and the deployment label are different questions.
 # Creating a project with the deployment label would make a preview branch the
@@ -847,8 +901,10 @@ FLY_MINIMAL_BIN="$WORK_DIR/fly-minimal-bin"
 FLY_NET_BIN="$WORK_DIR/fly-network-bin"
 FLY_STUB_BIN="$WORK_DIR/fly-stub-bin"
 FLY_STUB_DIR="$WORK_DIR/fly-stub-records"
-mkdir -p "$FLY_MINIMAL_BIN" "$FLY_NET_BIN" "$FLY_STUB_BIN" "$FLY_STUB_DIR"
-for tool in sh env rm mkdir cat tr sed head dirname realpath uname mktemp awk grep; do
+FLY_RELEASE_DIR="$WORK_DIR/fly-releases"
+FLY_RUNNER_BIN="$WORK_DIR/fly-runner-bin"
+mkdir -p "$FLY_MINIMAL_BIN" "$FLY_NET_BIN" "$FLY_STUB_BIN" "$FLY_STUB_DIR" "$FLY_RELEASE_DIR" "$FLY_RUNNER_BIN"
+for tool in sh env rm mkdir cat tr sed head dirname realpath uname mktemp awk grep chmod cp tar gzip sha256sum; do
   toolPath="$(type -P "$tool" || true)"
   if [[ -n "$toolPath" ]]; then ln -sf "$toolPath" "$FLY_MINIMAL_BIN/$tool"; fi
 done
@@ -905,6 +961,36 @@ exit 0
 STUB
 chmod +x "$FLY_STUB_BIN/crane" "$FLY_STUB_BIN/flyctl"
 
+# The stand-ins arrive the way the real tools do: in a release archive that a `curl` hands over, with the
+# digest of that archive as the expected one. FLY_STUB_DOWNLOAD names what goes wrong with it.
+# A second pair waits on the runner, first on PATH and in `~/.local/bin`. It must never be called.
+for tool in crane flyctl; do
+  tar -czf "$FLY_RELEASE_DIR/$tool.tar.gz" -C "$FLY_STUB_BIN" "$tool"
+  printf '#!/bin/sh\necho "of the runner: %s $*" >> "$FLY_STUB_DIR/argv"\n' "$tool" > "$FLY_RUNNER_BIN/$tool"
+  chmod +x "$FLY_RUNNER_BIN/$tool"
+done
+# A whole archive that would install, with other tools in it: only the checksum can refuse it.
+tar -czf "$FLY_RELEASE_DIR/other.tar.gz" -C "$FLY_RUNNER_BIN" crane flyctl
+cat > "$FLY_RUNNER_BIN/curl" <<'STUB'
+#!/bin/sh
+for argument in "$@"; do
+  case "$argument" in
+    https://github.com/superfly/flyctl/releases/download/v*) archive=flyctl ;;
+    https://github.com/google/go-containerregistry/releases/download/v*) archive=crane ;;
+  esac
+  destination="$argument"
+done
+echo "$archive" >> "$FLY_STUB_DIR/downloads"
+case "${FLY_STUB_DOWNLOAD:-}" in
+  "$archive refused") exit 22 ;;
+  "$archive replaced") archive=other ;;
+esac
+cp "$FLY_RELEASE_DIR/$archive.tar.gz" "$destination"
+STUB
+chmod +x "$FLY_RUNNER_BIN/curl"
+release_digest() { local archive_name="$1"; sha256sum "$FLY_RELEASE_DIR/$archive_name.tar.gz" | cut -d ' ' -f 1; }
+FLY_RELEASE_DIGESTS=("FLYCTL_SHA256_OVERRIDE=$(release_digest flyctl)" "CRANE_SHA256_OVERRIDE=$(release_digest crane)")
+
 # run_flyio_isolated <path> [VAR=value...]
 #
 # Runs the Fly.io script under `env -i` with exactly <path> on PATH and a scratch
@@ -917,7 +1003,9 @@ run_flyio_isolated() {
   local project_dir="$WORK_DIR/isolated-project"
   local home_dir="$WORK_DIR/isolated-home"
   rm -rf "$project_dir" "$home_dir" "$FLY_STUB_DIR"
-  mkdir -p "$project_dir" "$home_dir" "$FLY_STUB_DIR"
+  mkdir -p "$project_dir/tmp" "$home_dir/.local/bin" "$FLY_STUB_DIR"
+  cp "$FLY_RUNNER_BIN/crane" "$FLY_RUNNER_BIN/flyctl" "$home_dir/.local/bin/"
+  : > "$FLY_STUB_DIR/downloads"
   : > "$FLY_STUB_DIR/argv"
   : > "$FLY_STUB_DIR/network"
   : > "$FLY_STUB_DIR/docker-config"
@@ -928,6 +1016,7 @@ run_flyio_isolated() {
   (
     cd "$project_dir" || exit 1
     env -i PATH="$path" HOME="$home_dir" SCRIPTS_DIR="$SCRIPTS_DIR" \
+      TMPDIR="$project_dir/tmp" FLY_RELEASE_DIR="$FLY_RELEASE_DIR" "${FLY_RELEASE_DIGESTS[@]}" \
       FLY_STUB_DIR="$FLY_STUB_DIR" FLY_STUB_CHILD_DIGEST="$CHILD_DIGEST" "$@" \
       "$FLY_MINIMAL_BIN/sh" "$FLYIO_SH"
   ) > "$project_dir/out.txt" 2>&1 || STATUS=$?
@@ -951,9 +1040,8 @@ assert_true "flyio: a dry run of a delivered image exits cleanly with no CLI on 
 assert_true "flyio: a dry run skips installing crane, and says so" \
   "grep -q 'DRY RUN: skipping installation of crane.' <<< \"\$OUT\""
 assert_true "flyio: a dry run downloads nothing" "[[ -z \"\$STUB_NETWORK\" ]]"
-assert_true "flyio: a dry run leaves no crane behind in HOME" "[[ ! -e '$WORK_DIR/isolated-home/.local/bin/crane' ]]"
 
-run_flyio_isolated "$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" DEPLOY_DRY_RUN=true \
+run_flyio_isolated "$FLY_RUNNER_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" DEPLOY_DRY_RUN=true \
   FLY_API_TOKEN="$SENTINEL" FLY_APP_NAME=my-mvp FLY_IMAGE="$DELIVERED" \
   FLY_IMAGE_REGISTRY_USERNAME=fixture-actor FLY_IMAGE_REGISTRY_PASSWORD="$SENTINEL"
 assert_true "flyio: a dry run with crane available still runs neither crane nor flyctl" \
@@ -963,10 +1051,9 @@ assert_no_leak "flyio: a dry run never records the source registry's password"
 # The REAL path, against the stand-ins. Guarded first: these cases run the script
 # without DEPLOY_DRY_RUN, so they must provably reach the stand-ins and nothing
 # else -- the workstation running this suite may hold a logged-in flyctl.
-STUB_RESOLVES="$(env -i PATH="$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN" \
-  "$FLY_MINIMAL_BIN/sh" -c 'command -v flyctl; command -v crane' 2>&1 || true)"
-if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; then
-  STUB_PATH="$FLY_STUB_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN"
+STUB_PATH="$FLY_RUNNER_BIN:$FLY_NET_BIN:$FLY_MINIMAL_BIN"
+STUB_RESOLVES="$(env -i PATH="$STUB_PATH" "$FLY_MINIMAL_BIN/sh" -c 'command -v curl; command -v flyctl; command -v crane' 2>&1 || true)"
+if [[ "$STUB_RESOLVES" == "$FLY_RUNNER_BIN/curl"$'\n'"$FLY_RUNNER_BIN/flyctl"$'\n'"$FLY_RUNNER_BIN/crane" ]]; then
   FLY_TOKEN_FIXTURE="FlyV1 fm2_$SENTINEL,fm2_fixture-second"
 
   run_flyio_isolated "$STUB_PATH" FLY_API_TOKEN="$FLY_TOKEN_FIXTURE" FLY_APP_NAME=my-mvp \
@@ -1020,8 +1107,19 @@ if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; t
   assert_true "flyio: flyctl runs after the registry credentials are gone" \
     "[[ -s '$FLY_STUB_DIR/flyctl-credentials' ]] && ! grep -qv '^gone\$' '$FLY_STUB_DIR/flyctl-credentials'"
   assert_true "flyio: nothing was written to HOME/.docker" "[[ ! -e \"\$ISOLATED_HOME/.docker\" ]]"
-  assert_true "flyio: a real image deploy downloads nothing when both CLIs are present" \
-    "[[ -z \"\$STUB_NETWORK\" ]]"
+  # The sequence above is the one of the downloaded pair: the runner's own writes another line.
+  assert_equals "flyio: both tools are downloaded although the runner has them" $'flyctl\ncrane' \
+    "$(cat "$FLY_STUB_DIR/downloads")"
+  assert_true "flyio: and nothing of them is left behind" \
+    "[[ -z \"\$(find '$WORK_DIR/isolated-project/tmp' -mindepth 1)\" ]] && [[ \$(find '$WORK_DIR/isolated-home/.local' -type f | wc -l) -eq 2 && \$(grep -rl 'of the runner' '$WORK_DIR/isolated-home/.local' | wc -l) -eq 2 ]]"
+
+  # A tool that is not the expected one, or does not arrive, deploys nothing.
+  for wrong in 'flyctl refused' 'flyctl replaced' 'crane refused' 'crane replaced'; do
+    run_flyio_isolated "$STUB_PATH" FLY_API_TOKEN="$FLY_TOKEN_FIXTURE" FLY_APP_NAME=my-mvp \
+      FLY_IMAGE="$DELIVERED" FLY_STUB_DOWNLOAD="$wrong"
+    assert_true "flyio: with $wrong nothing runs, not even the runner's own" \
+      "[[ $STATUS -eq 1 && -z \"\$STUB_ARGV\" ]] && grep -q 'Nothing has been deployed' <<< \"\$OUT\""
+  done
 
   # Nothing is deployed when the image cannot be read or copied, and the
   # credentials are cleaned up on that path too.
@@ -1056,6 +1154,7 @@ if [[ "$STUB_RESOLVES" == "$FLY_STUB_BIN/flyctl"$'\n'"$FLY_STUB_BIN/crane" ]]; t
     FLY_IMAGE_REGISTRY_USERNAME=fixture-actor FLY_IMAGE_REGISTRY_PASSWORD="$SENTINEL-registry"
   assert_equals "flyio: with no image the real deploy builds from source and runs no crane" \
     "$FLY_SOURCE_BUILD" "$STUB_ARGV"
+  assert_equals "flyio: and downloads no crane" 'flyctl' "$(cat "$FLY_STUB_DIR/downloads")"
 else
   echo -e "${RED}  FAIL: the stand-in flyctl and crane are not what PATH resolves, so the real-path cases did not run${NC}"
   echo -e "${RED}        resolved: $STUB_RESOLVES${NC}"
@@ -1084,6 +1183,11 @@ assert_true "flyio: GitLab template documents FLY_IMAGE and its registry credent
 # never pushed.
 assert_true "flyio: the reusable workflow declares the fly_build_from_source opt-out, off by default" \
   "'$DEPLOY_WORKFLOWS' input-off '$GO_FLYIO' fly_build_from_source"
+assert_equals "flyio: only the job with the key can go to a runner of its own" \
+  "deployment-flyio: runs-on: \${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}" \
+  "$(awk '/^jobs:/ { on = 1 } on && /^  [a-z-]+:$/ { job = $1 } on && /deployment_runs_on/ { sub(/^ +/, ""); print job, $0 }' "$GO_FLYIO")"
+assert_equals "flyio: and by default it does not" "required: false default: ''" \
+  "$(awk '/^      deployment_runs_on:$/ { on = 1; next } on && /^      [a-z_]+:$/ { exit } on && /^        (required|default):/ { sub(/^ +/, ""); print }' "$GO_FLYIO" | paste -sd ' ' -)"
 assert_true "flyio: the reusable workflow refuses a run with no delivered image to deploy" \
   "grep -qF \"if: \\\"!inputs.fly_build_from_source && needs.go-docker.outputs.image == ''\\\"\" '$GO_FLYIO'"
 echo ""
@@ -1739,7 +1843,8 @@ run_rollback() {
 
 # reads_of <release|tag>: how many times it was asked for.
 reads_of() {
-  if [[ -f "$RC_DIR/release-stub.$1.argv" ]]; then wc -l < "$RC_DIR/release-stub.$1.argv"; else echo 0; fi
+  local case_name="$1"
+  if [[ -f "$RC_DIR/release-stub.$case_name.argv" ]]; then wc -l < "$RC_DIR/release-stub.$case_name.argv"; else echo 0; fi
 }
 
 # assert_refused <description> <reason> <condition on the advice>: the last run read the release and
@@ -1754,8 +1859,8 @@ assert_refused() {
 
 # A release that does not qualify is cured by another one, and the refusal says so. One that could not
 # be read is not, so its refusal must not send anybody to revert and release again.
-assert_release_refused() { assert_refused "$1" "$2" "grep -q 'release again instead' <<< \"\$RC_OUT\""; }
-assert_release_unread() { assert_refused "$1" "$2" "! grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+assert_release_refused() { local refusal_description="$1" refusal_reason="$2"; assert_refused "$refusal_description" "$refusal_reason" "grep -q 'release again instead' <<< \"\$RC_OUT\""; }
+assert_release_unread() { local refusal_description="$1" refusal_reason="$2"; assert_refused "$refusal_description" "$refusal_reason" "! grep -q 'release again instead' <<< \"\$RC_OUT\""; }
 
 run_rollback gone.json 200 "$RELEASE_GOOD"
 assert_true "require-checks: on a rollback, an immutable release of the workflow's own stands in for skipped checks" \
@@ -1975,8 +2080,18 @@ assert_true "require-checks: the wiring discovery found at least one deployment 
   "grep -q '\.yaml' <<< \"\$RC_WIRING\""
 while IFS=$'\t' read -r wiring_file wiring_needs; do
   [[ "$wiring_file" == *.yaml ]] || continue
+  # These two name their needs one by one: `delivery-build` is skipped for a caller that publishes to
+  # Pages, and the gate refuses a skipped job.
+  wiring_expected="\${{ toJSON(needs) }}"
+  case "$wiring_file" in
+    yarn-cloudflare.yaml | dart-cloudflare.yaml)
+      base="${wiring_file%%-*}"
+      wiring_expected="\${{ format('{{\"$base\":{0},\"deployment-release-guard\":{1}}}', toJSON(needs.$base), toJSON(needs.deployment-release-guard)) }}"
+      ;;
+    *) ;;
+  esac
   assert_equals "require-checks: $wiring_file hands the gate its job's needs" \
-    "\${{ toJSON(needs) }}" "$wiring_needs"
+    "$wiring_expected" "$wiring_needs"
 done <<< "$RC_WIRING"
 echo ""
 
@@ -2006,7 +2121,8 @@ mkdir -p "$MASK_DIR"
 # hand is a parser. A workflow with no such step prints a sentence instead of a
 # script, so the assertions below fail by name rather than pass against nothing.
 extract_secrets_step() {
-  "$DEPLOY_WORKFLOWS" secrets-step "$1"
+  local workflow_path="$1"
+  "$DEPLOY_WORKFLOWS" secrets-step "$workflow_path"
 }
 
 # Runs the real step against $2, leaving its stdout in MASK_OUT and the file it

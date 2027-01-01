@@ -7,6 +7,7 @@ name: 'default'
 #   security    `sast:codeql`                this repository's own code scanning, one job per language
 #               `verify:dependency-updates`  the proof that the pins a pull request moves are safe
 #   tests       `test:all`                   every validation suite (`make test`)
+#   management  `report:results`             the alerts, from the one job that may write them
 #   delivery    `release`                    the tag and GitHub Release a bump merge cuts, and `vN`
 #               `container (<name>:<tag>)`   the images under `global/containers/` a push changed
 #
@@ -109,7 +110,7 @@ jobs:
             fi
           done
           if [ "$errors" -gt 0 ]; then
-            echo "Found $errors YAML validation error(s)"
+            echo "Found $errors YAML validation error(s)" >&2
             exit 1
           fi
 
@@ -126,7 +127,7 @@ jobs:
             fi
           done
           if [ "$errors" -gt 0 ]; then
-            echo "Found $errors permission error(s) -- run: chmod +x <script>"
+            echo "Found $errors permission error(s) -- run: chmod +x <script>" >&2
             exit 1
           fi
 
@@ -183,9 +184,6 @@ jobs:
     runs-on: 'ubuntu-latest'
     permissions:
       contents: 'read'
-      # `security-events: write` is what the SARIF upload needs, and it is granted to this job
-      # rather than to the workflow so a step added later does not inherit it.
-      security-events: 'write'
       actions: 'read'
     timeout-minutes: 30
     strategy:
@@ -262,6 +260,26 @@ jobs:
     needs: [ 'security-sast_codeql', 'dependency-updates' ]
     if: "!cancelled() && !failure() && github.event_name != 'schedule'"
 
+  # Uploads what `security > sast:codeql` found, which compiles the project and so only reads. This one
+  # runs no code of the repository but the action itself. Nothing waits for its verdict.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
+      security-events: 'write'
+      actions: 'read'
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: './github/global/stages/35-management/publish-results'
+    needs: [ 'security-sast_codeql', 'dependency-updates', 'tests-test_all' ]
+    if: "!cancelled() && needs.security-sast_codeql.result != 'skipped'"
+
   # fourth stage
   #
   # The tag and GitHub Release a bump merge cuts. The floating `vN` tag is switched off, not
@@ -277,7 +295,7 @@ jobs:
       update_major_tag: false
     permissions:
       contents: 'write'
-    needs: [ 'tests-test_all' ]
+    needs: [ 'tests-test_all', 'management-report_results' ]
     if: "!cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
   # The images under `global/containers/`, rebuilt for the folders a push to main changed, or for the
@@ -319,7 +337,7 @@ jobs:
           AFTER: ${{ github.sha }}
         run: |
           ./global/scripts/tools/containers/detect-changed-folders.sh >> "$GITHUB_OUTPUT"
-    needs: [ 'tests-test_all', 'release' ]
+    needs: [ 'tests-test_all', 'management-report_results', 'release' ]
     if: "!cancelled() && !failure() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')"
 
   delivery-containers:
@@ -391,7 +409,7 @@ jobs:
     name: 'gate'
     runs-on: 'ubuntu-latest'
     permissions: {}
-    needs: [ 'code_check-quality_validate', 'code_check-style_shellcheck', 'security-sast_codeql', 'dependency-updates', 'tests-test_all', 'release', 'delivery-containers_detect', 'delivery-containers' ]
+    needs: [ 'code_check-quality_validate', 'code_check-style_shellcheck', 'security-sast_codeql', 'dependency-updates', 'tests-test_all', 'management-report_results', 'release', 'delivery-containers_detect', 'delivery-containers' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every

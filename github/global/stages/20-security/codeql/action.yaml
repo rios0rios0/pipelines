@@ -27,8 +27,8 @@ inputs:
   upload:
     description: |
       Whether to upload the SARIF results to code scanning ('always', 'failure-only' or 'never').
-      The upload is best-effort and never decides the job: it runs after the gate, even when the
-      gate failed, and a refused upload -- code scanning needs GitHub Advanced Security on a
+      The results are kept for `management > report:results`, which uploads them: this job only
+      reads. The upload never decides a run: it also happens when the gate failed, and a refused one -- code scanning needs GitHub Advanced Security on a
       private repository -- fails nothing. 'failure-only' uploads only when the job is failing,
       and 'never' skips the upload, which is the sensible setting where code scanning cannot take
       it. Whatever this says, the job fails on every finding the repository's
@@ -174,8 +174,8 @@ runs:
     - name: 'Autobuild'
       uses: 'github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c' # v4.39.7
 
-    # Analysis only. The upload is a step of its own below, so code scanning being unavailable can
-    # never be what fails this one; the database upload is skipped where nothing may be uploaded.
+    # Analysis only. Another job uploads, so code scanning being unavailable can
+    # never be what fails this one.
     - name: 'Perform CodeQL Analysis'
       id: 'analyze'
       uses: 'github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c' # v4.39.7
@@ -183,7 +183,8 @@ runs:
         category: "/language:${{ inputs.codeql_language }}"
         output: "${{ runner.temp }}/codeql-sarif"
         upload: 'never'
-        upload-database: "${{ inputs.upload != 'never' }}"
+        # Storing the database would take the right to write, which this job does not have.
+        upload-database: false
 
     # Before the gate, which reads an analysis of nothing as clean. `analyze` fails only when the
     # analysis does, and the CLI refuses some databases that hold no code but not every one: a Go
@@ -211,14 +212,18 @@ runs:
       run: '"$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/gate.sh" "$SARIF_DIRECTORY"'
       shell: 'bash'
 
-    # Best effort, and only once the gate has decided: it also runs when the gate failed, so code
-    # scanning shows what failed the job wherever it exists, and `continue-on-error` keeps a refused
-    # upload -- no code scanning on a private repository without GitHub Advanced Security, or a
-    # processing error -- from failing a job whose scan passed.
-    - name: 'Upload Results to Code Scanning'
+    # This job compiles the project, so its token can only read. `management > report:results` uploads
+    # the results, from what is kept here. They are kept only once the gate has decided, and also when it
+    # failed, so code scanning shows what failed the job wherever it exists.
+    - name: 'Hand the Results Over'
       if: "always() && steps.analyze.outcome == 'success' && (inputs.upload == 'always' || (inputs.upload == 'failure-only' && failure()))"
-      continue-on-error: true
-      uses: 'github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c' # v4.39.7
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
       with:
-        sarif_file: "${{ steps.analyze.outputs.sarif-output }}"
-        category: "/language:${{ inputs.codeql_language }}"
+        name: "publish-codeql-${{ inputs.codeql_language }}"
+        overwrite: true
+        path: "${{ steps.analyze.outputs.sarif-output }}/*.sarif"
+        # A day is enough: the job that publishes reads it in the same run.
+        retention-days: "${{ github.retention_days < 1 && github.retention_days || 1 }}"
+      # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail a job whose scan
+      # passed: the gate above has already decided.
+      continue-on-error: true

@@ -36,7 +36,7 @@ vet_target() {
 
 # Single-target mode: when CROSS_GOOS and CROSS_GOARCH are both set, check only that one target
 # and exit.
-if [ -n "${CROSS_GOOS:-}" ] && [ -n "${CROSS_GOARCH:-}" ]; then
+if [[ -n "${CROSS_GOOS:-}" ]] && [[ -n "${CROSS_GOARCH:-}" ]]; then
   vet_target "$CROSS_GOOS" "$CROSS_GOARCH"
   exit $?
 fi
@@ -61,7 +61,7 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 
 FAILED_TARGETS=()
 start=0
-while [ "$start" -lt "${#TARGETS[@]}" ]; do
+while [[ "$start" -lt "${#TARGETS[@]}" ]]; do
   PIDS=()
   BATCH=()
   for target in "${TARGETS[@]:$start:$LIMIT}"; do
@@ -75,7 +75,7 @@ while [ "$start" -lt "${#TARGETS[@]}" ]; do
     status=0
     wait "${PIDS[$i]}" || status=$?
     cat "$LOG_DIR/${target%/*}-${target#*/}.log"
-    if [ "$status" -ne 0 ]; then
+    if [[ "$status" -ne 0 ]]; then
       echo "FAIL: ${target}"
       FAILED_TARGETS+=("$target")
     fi
@@ -83,7 +83,7 @@ while [ "$start" -lt "${#TARGETS[@]}" ]; do
   start=$((start + LIMIT))
 done
 
-if [ "${#FAILED_TARGETS[@]}" -ne 0 ]; then
+if [[ "${#FAILED_TARGETS[@]}" -ne 0 ]]; then
   echo "Cross-compilation check failed for: ${FAILED_TARGETS[*]}"
   exit 1
 fi

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Stands in for curl in test-ecs-release.sh. `public.plan`: good, bad (503), or `name-only`, where the
+# old copy still answers by name and the new one, asked at its own address, does not.
+# The release of crane comes the way the real one does: as an archive, which $CRANE_ARCHIVE names.
+set -u
+printf '%s\n' "curl $*" >> "$FAKE/argv"
+if [[ "$*" == *https://github.com/google/go-containerregistry/releases/download/* ]]; then
+  for destination in "$@"; do :; done
+  [[ ! -f "$FAKE/crane.refused" ]] || exit 22
+  cp "$CRANE_ARCHIVE" "$destination"
+  [[ ! -f "$FAKE/crane.replaced" ]] || echo more >> "$destination"
+  exit 0
+fi
+plan="$(cat "$FAKE/public.plan" 2> /dev/null || echo good)"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --output) output="$2"; shift ;;
+    --resolve) resolve="$2"; shift ;;
+  esac
+  shift
+done
+echo '{"status": "ok", "version": "1.2.3", "last": "Maria da Silva"}' > "$output"
+if [[ "$plan" == 'bad' || ( "$plan" == 'name-only' && -n "${resolve:-}" ) ]]; then
+  printf '503'
+else
+  printf '200'
+fi

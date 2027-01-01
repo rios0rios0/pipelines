@@ -419,7 +419,8 @@ dart_flutter_pin() {
 # manifest nor `jq` (see `dart_resolve_flutter_archive`), and finding out which
 # Flutter is already installed must not start to.
 dart_json_string() {
-  sed -n 's/^.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' | sed -n '1p'
+  _djs_key="$1"
+  sed -n 's/^.*"'"$_djs_key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*$/\1/p' | sed -n '1p'
 }
 
 # dart_flutter_version_from_files <sdk-root>
@@ -430,13 +431,14 @@ dart_json_string() {
 # carry, then the root `version` file older SDKs kept instead. Nothing when it
 # records none.
 dart_flutter_version_from_files() {
+  _dvf_root="$1"
   _dvf_version=""
-  if [ -r "$1/bin/cache/flutter.version.json" ]; then
-    _dvf_version="$(dart_json_string frameworkVersion < "$1/bin/cache/flutter.version.json")" \
+  if [ -r "$_dvf_root/bin/cache/flutter.version.json" ]; then
+    _dvf_version="$(dart_json_string frameworkVersion < "$_dvf_root/bin/cache/flutter.version.json")" \
       || _dvf_version=""
   fi
-  if [ -z "$_dvf_version" ] && [ -r "$1/version" ]; then
-    _dvf_version="$(sed -n '1{s/[[:space:]]//g;p;}' "$1/version")" || _dvf_version=""
+  if [ -z "$_dvf_version" ] && [ -r "$_dvf_root/version" ]; then
+    _dvf_version="$(sed -n '1{s/[[:space:]]//g;p;}' "$_dvf_root/version")" || _dvf_version=""
   fi
   printf '%s' "$_dvf_version"
   unset _dvf_version
@@ -453,9 +455,10 @@ dart_flutter_version_from_files() {
 # that has never run, say -- is asked with `flutter --version --machine`, which
 # can take a while there because that first run bootstraps the SDK's cache.
 dart_flutter_sdk_version() {
-  _dsv_version="$(dart_flutter_version_from_files "$1")"
-  if [ -z "$_dsv_version" ] && [ -x "$1/bin/flutter" ]; then
-    _dsv_version="$("$1/bin/flutter" --version --machine 2> /dev/null \
+  _dsv_root="$1"
+  _dsv_version="$(dart_flutter_version_from_files "$_dsv_root")"
+  if [ -z "$_dsv_version" ] && [ -x "$_dsv_root/bin/flutter" ]; then
+    _dsv_version="$("$_dsv_root/bin/flutter" --version --machine 2> /dev/null \
       | dart_json_string frameworkVersion)" || _dsv_version=""
   fi
   printf '%s' "$_dsv_version"
@@ -468,8 +471,10 @@ dart_flutter_sdk_version() {
 # 0 when <sdk-root> holds a runnable Flutter SDK -- of <version>, when one is
 # given.
 dart_flutter_sdk_is() {
-  [ -x "$1/bin/flutter" ] || return 1
-  [ -z "${2:-}" ] || [ "$(dart_flutter_sdk_version "$1")" = "$2" ]
+  _dsi_root="$1"
+  _dsi_version="${2:-}"
+  [ -x "$_dsi_root/bin/flutter" ] || return 1
+  [ -z "$_dsi_version" ] || [ "$(dart_flutter_sdk_version "$_dsi_root")" = "$_dsi_version" ]
 }
 
 # dart_flutter_root_of <flutter-executable>
@@ -547,10 +552,12 @@ dart_flutter_archive_version() {
 # needs glibc for the SDK itself); where it is refused and nothing is at
 # <destination> yet, a plain rename into that free name does the same.
 dart_place_directory() {
-  if mv -T "$1" "$2" 2> /dev/null; then
+  _dpd_from="$1"
+  _dpd_to="$2"
+  if mv -T "$_dpd_from" "$_dpd_to" 2> /dev/null; then
     return 0
   fi
-  if [ ! -e "$2" ] && [ ! -L "$2" ] && mv "$1" "$2" 2> /dev/null; then
+  if [ ! -e "$_dpd_to" ] && [ ! -L "$_dpd_to" ] && mv "$_dpd_from" "$_dpd_to" 2> /dev/null; then
     return 0
   fi
   return 1
@@ -666,10 +673,11 @@ dart_unpack_flutter_sdk() {
 # `dart` even on a Flutter project, and it must be the Flutter SDK's OWN Dart or
 # the analysis runs against another SDK than the app is built with.
 dart_flutter_use() {
-  DART_FLUTTER_ROOT="$1"
+  _dfu_root="$1"
+  DART_FLUTTER_ROOT="$_dfu_root"
   case ":$PATH:" in
-    ":$1/bin:"*) ;;
-    *) PATH="$1/bin:$PATH" && export PATH ;;
+    ":$_dfu_root/bin:"*) ;;
+    *) PATH="$_dfu_root/bin:$PATH" && export PATH ;;
   esac
 }
 
@@ -684,9 +692,10 @@ dart_flutter_use() {
 # running whatever it points at. A failure is not fatal, because PATH (see
 # `dart_flutter_use`), not the link, is what this job runs through.
 dart_flutter_link() {
+  _dfl_root="$1"
   for _dfl_tool in flutter dart; do
     if [ ! -x "$HOME/.local/bin/$_dfl_tool" ]; then
-      ln -sf "$1/bin/$_dfl_tool" "$HOME/.local/bin/$_dfl_tool" 2> /dev/null || true
+      ln -sf "$_dfl_root/bin/$_dfl_tool" "$HOME/.local/bin/$_dfl_tool" 2> /dev/null || true
     fi
   done
   unset _dfl_tool
@@ -1034,9 +1043,10 @@ dart_global_activate() {
 # YAML parser. Only top-level keys are matched -- the leading-space anchor is
 # what stops a nested `version:` under `dependencies:` from winning.
 dart_pubspec_field() {
+  _dpf_field="$1"
   _dpf_file="${DART_PUBSPEC:-pubspec.yaml}"
   [ -f "$_dpf_file" ] || return 0
-  sed -n "s/^$1:[[:space:]]*['\"]\{0,1\}\([^'\"#]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$_dpf_file" |
+  sed -n "s/^$_dpf_field:[[:space:]]*['\"]\{0,1\}\([^'\"#]*\)['\"]\{0,1\}[[:space:]]*$/\1/p" "$_dpf_file" |
     head -n 1 |
     sed 's/[[:space:]]*$//'
   unset _dpf_file

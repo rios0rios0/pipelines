@@ -105,4 +105,4 @@ else
 fi
 
 echo "[test-containers-detect] $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
+[[ "$FAIL" -eq 0 ]]

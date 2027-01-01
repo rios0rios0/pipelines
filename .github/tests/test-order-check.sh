@@ -11,6 +11,8 @@ set -e
 #   * stacks/*/outputs.tf main.tf declaration ordering
 #   * every variable/output block's arguments in the Terraform style guide's order
 
+PASSES_AFTER_FIX="re-check passes after --fix"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUN_SH="$SCRIPTS_DIR/global/scripts/languages/terraform/order-check/run.sh"
 TEST_DIR="$(mktemp -d)" || exit 1
@@ -215,7 +217,7 @@ assert_true "flags root-hcl-deps" "echo \"\$OUT2\" | grep -q 'root-hcl-deps'"
 oc --repo-dir "$R2" --fix >/dev/null 2>&1
 set +e; oc --repo-dir "$R2" >/dev/null 2>&1; RC2B=$?; set -e
 # then
-assert_true "re-check passes after --fix" "[ $RC2B -eq 0 ]"
+assert_true "$PASSES_AFTER_FIX" "[ $RC2B -eq 0 ]"
 assert_true "shared_common now precedes kubernetes" \
   "awk '/dependency \"shared_common\"/{s=NR} /dependency \"kubernetes\"/{k=NR} END{exit !(s<k)}' '$R2/environments/04_app/root.hcl'"
 
@@ -305,7 +307,7 @@ assert_true "does NOT blame 'tags' (local, unconstrained)" \
 oc --repo-dir "$R4" --fix >/dev/null 2>&1
 set +e; oc --repo-dir "$R4" >/dev/null 2>&1; RC4B=$?; set -e
 # then
-assert_true "re-check passes after --fix" "[ $RC4B -eq 0 ]"
+assert_true "$PASSES_AFTER_FIX" "[ $RC4B -eq 0 ]"
 assert_true "registry(01) now precedes kube(03)" \
   "awk '/variable \"registry\"/{r=NR} /variable \"kube\"/{k=NR} END{exit !(r<k)}' '$R4/stacks/04_app/variables.tf'"
 assert_true ".ENV section still after .HCL section" \
@@ -438,7 +440,7 @@ assert_true "flags providers in module too" "echo \"\$OUT7\" | grep -q 'modules/
 oc --repo-dir "$R7" --fix >/dev/null 2>&1
 set +e; oc --repo-dir "$R7" >/dev/null 2>&1; RC7B=$?; set -e
 # then
-assert_true "re-check passes after --fix" "[ $RC7B -eq 0 ]"
+assert_true "$PASSES_AFTER_FIX" "[ $RC7B -eq 0 ]"
 assert_true "azurerm now precedes random in required_providers" \
   "awk '/azurerm = {/{a=NR} /random = {/{r=NR} END{exit !(a<r)}' '$R7/stacks/04_app/providers.tf'"
 assert_true "azurerm provider block precedes random provider block" \
@@ -509,7 +511,7 @@ assert_true "flags outputs ordering" "echo \"\$OUT9\" | grep -q 'outputs'"
 oc --repo-dir "$R9" --fix >/dev/null 2>&1
 set +e; oc --repo-dir "$R9" >/dev/null 2>&1; RC9B=$?; set -e
 # then
-assert_true "re-check passes after --fix" "[ $RC9B -eq 0 ]"
+assert_true "$PASSES_AFTER_FIX" "[ $RC9B -eq 0 ]"
 assert_true "output a (module.alpha) precedes output b (module.beta)" \
   "awk '/output \"a\"/{a=NR} /output \"b\"/{b=NR} END{exit !(a<b)}' '$R9/stacks/04_app/outputs.tf'"
 assert_true "passthrough output preserved (not dropped)" \
@@ -1026,7 +1028,7 @@ assert_true "does NOT flag the output whose only argument is its value" "! echo 
 oc --repo-dir "$R24" --fix >/dev/null 2>&1
 set +e; oc --repo-dir "$R24" >/dev/null 2>&1; RC24B=$?; set -e
 # then
-assert_true "re-check passes after --fix" "[ $RC24B -eq 0 ]"
+assert_true "$PASSES_AFTER_FIX" "[ $RC24B -eq 0 ]"
 assert_true "description (with its comment) now precedes default" \
   "awk '/# Why the tag/{c=NR} /description = <<-EOT/{d=NR} /default = /{f=NR} END{exit !(c<d && d<f)}' '$R24/modules/foo/variables.tf'"
 assert_true "validation block stays last" \
@@ -1156,4 +1158,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

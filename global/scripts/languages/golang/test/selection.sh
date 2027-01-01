@@ -167,6 +167,7 @@ ALL"*)
       GO_TEST_SELECTION_REASON="$(printf '%s\n' "$selection_verdict" | awk -F '\t' '$1 == "ALL" { print $2; exit }')"
       return 0
       ;;
+    *) ;;
   esac
 
   selection_read="$(go_test_selection_documents_read "$selection_verdict")"
@@ -193,9 +194,10 @@ ALL"*)
 # missed test. Reads `selection_listing`, `selection_top` and their siblings
 # from go_test_selection_prepare.
 go_test_selection_documents_read() {
+  selection_records="$1"
   selection_prefix="$(git rev-parse --show-prefix 2> /dev/null)"
   selection_here="$(pwd -P)"
-  printf '%s\n' "$1" | awk -F '\t' '$1 == "I" { print $2 }' | while IFS= read -r selection_document; do
+  printf '%s\n' "$selection_records" | awk -F '\t' '$1 == "I" { print $2 }' | while IFS= read -r selection_document; do
     [ -n "$selection_document" ] || continue
     selection_name="${selection_document##*/}"
     selection_module_path="${selection_document#"$selection_prefix"}"

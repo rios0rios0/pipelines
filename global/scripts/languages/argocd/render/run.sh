@@ -32,12 +32,15 @@ mkdir -p "${RENDERED_DIR}"
 # `--include-crds` because Argo CD applies a chart's `crds/` too. Helm's
 # diagnostics stay out of the manifest: only stdout goes to the file.
 render_scenario() {
-  if argocd_is_library_chart "$1"; then
+  _rn_chart="$1"
+  _rn_scenario="$2"
+  _rn_values="${3:-}"
+  if argocd_is_library_chart "$_rn_chart"; then
     return 0
   fi
-  mkdir -p "${RENDERED_DIR}/$1"
-  _rn_output="${RENDERED_DIR}/$1/$2.yaml"
-  if helm template "$1" --include-crds ${3:+--values "$3"} > "${_rn_output}"; then
+  mkdir -p "${RENDERED_DIR}/$_rn_chart"
+  _rn_output="${RENDERED_DIR}/$_rn_chart/$_rn_scenario.yaml"
+  if helm template "$_rn_chart" --include-crds ${_rn_values:+--values "$_rn_values"} > "${_rn_output}"; then
     return 0
   fi
   rm -f "${_rn_output}"

@@ -14,6 +14,8 @@
 #   run.sh complete    the same for a project with code of its own: write into the project's own
 #                      `wrangler.toml` what differs between staging and production, which is the name of
 #                      the Worker, its second addresses and the variables CLOUDFLARE_WORKER_VARS names.
+#                      Before that it puts the files of CLOUDFLARE_BUILT_SITE, when it is set, in
+#                      STATIC_SITE_DIRECTORY.
 #   run.sh wait        after publishing: return when SITE_URL answers the version file of SITE_COMMIT,
 #                      five times in a row, because Cloudflare mixes old and new answers for a while.
 #   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again, when the live
@@ -25,7 +27,7 @@
 # CLOUDFLARE_PRODUCTION_WORKER; SITE_URL, the address of that environment; for `check` and `rollback`
 # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SITE_VERSION (the message of the deployment) and,
 # optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `check` SITE_ROLLBACK, `true` on a
-# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
+# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_BUILT_SITE, a folder another job filled, and CLOUDFLARE_WORKER_VARS, names of variables of this shell,
 # separated by spaces or lines; for `wait` SITE_COMMIT, STATIC_VERSION_FILE and, optionally,
 # SITE_HEADERS and SITE_USER_AGENT.
 
@@ -38,15 +40,18 @@ fail() {
 }
 
 require() {
-  eval "_re_value=\"\${$1:-}\""
+  _re_variable="$1"
+  _re_title="$2"
+  eval "_re_value=\"\${$_re_variable:-}\""
   # shellcheck disable=SC2154  # assigned by the eval above
-  [ -n "$_re_value" ] || fail "$2 is empty. Hold it at repository level and pass it by name: a secret of an environment never reaches this workflow."
+  [ -n "$_re_value" ] || fail "$_re_title is empty. Hold it at repository level and pass it by name: a secret of an environment never reaches this workflow."
 }
 
 # status <path>: the HTTP status of a read in the account, 000 when Cloudflare does not answer.
 status() {
+  _st_path="$1"
   {
-    printf 'url = "%s/accounts/%s/%s"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$1"
+    printf 'url = "%s/accounts/%s/%s"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$_st_path"
     printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN"
     printf 'proto = "=https"\nsilent\nmax-time = 30\noutput = "/dev/null"\nwrite-out = "%%{http_code}"\n'
   } | curl --config - || true
@@ -54,22 +59,25 @@ status() {
 
 # refuse_wide_token <path> <what it opens>: a token limited to its Workers cannot read this.
 refuse_wide_token() {
-  _rw_status="$(status "$1")"
+  _rw_url="$1"
+  _rw_opens="$2"
+  _rw_status="$(status "$_rw_url")"
   case "$_rw_status" in
     403) ;;
-    200) fail "cloudflare_api_token is too wide: it opens $2, and must change nothing but '$CLOUDFLARE_STAGING_WORKER' and '$CLOUDFLARE_PRODUCTION_WORKER'. Make another one: Manage account > Account API tokens > Create > Start from scratch > scope 'Specified Workers' > these two > Editor." ;;
-    *) fail "could not find out whether cloudflare_api_token is limited to its Workers: Cloudflare answered HTTP $_rw_status for $1" ;;
+    200) fail "cloudflare_api_token is too wide: it opens $_rw_opens, and must change nothing but '$CLOUDFLARE_STAGING_WORKER' and '$CLOUDFLARE_PRODUCTION_WORKER'. Make another one: Manage account > Account API tokens > Create > Start from scratch > scope 'Specified Workers' > these two > Editor." ;;
+    *) fail "could not find out whether cloudflare_api_token is limited to its Workers: Cloudflare answered HTTP $_rw_status for $_rw_url" ;;
   esac
 }
 
 # api <GET|POST>: the deployments of the Worker, on stdout; a failure when Cloudflare does not answer.
 # For a POST the body is in `body`. The token travels on stdin, never on a command line.
 api() {
+  _ap_method="$1"
   {
     printf 'url = "%s/accounts/%s/workers/scripts/%s/deployments"\n' "$CLOUDFLARE_API_URL" "$CLOUDFLARE_ACCOUNT_ID" "$worker"
     printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN"
-    printf 'request = "%s"\nproto = "=https"\nsilent\nshow-error\nmax-time = 30\n' "$1"
-    if [ "$1" = 'POST' ]; then
+    printf 'request = "%s"\nproto = "=https"\nsilent\nshow-error\nmax-time = 30\n' "$_ap_method"
+    if [ "$_ap_method" = 'POST' ]; then
       printf 'header = "Content-Type: application/json"\ndata = "%s"\n' "$(printf '%s' "$body" | sed 's/"/\\"/g')"
     fi
   } | curl --config -
@@ -77,12 +85,14 @@ api() {
 
 # live_version <answer of `api GET`>: the version most visitors get, empty when there is none.
 live_version() {
-  printf '%s' "$1" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
+  _lv_answer="$1"
+  printf '%s' "$_lv_answer" | jq -r '.result.deployments[0].versions // [] | max_by(.percentage).version_id // empty'
 }
 
 # refusal <answer>: what Cloudflare says about a request it refused.
 refusal() {
-  printf '%s' "$1" | jq -r '[.errors[]?.message] | join("; ")'
+  _rf_answer="$1"
+  printf '%s' "$_rf_answer" | jq -r '[.errors[]?.message] | join("; ")'
 }
 
 require CLOUDFLARE_STAGING_WORKER 'staging_worker'
@@ -187,19 +197,37 @@ configure() {
     "$(dirname "$(realpath "$0")")/../../../languages/static/browser/worker.json" > wrangler.json
 }
 
+# take_built_site: put the files another job built where the project's `wrangler.toml` looks for them. That
+# job ran other people's packages, so it may add nothing to what the commit holds, and no link: wrangler
+# would publish the file behind it, and on this machine that can be the key.
+take_built_site() {
+  [ -d "$CLOUDFLARE_BUILT_SITE" ] || fail 'the files of the build are not here'
+  [ -n "${STATIC_SITE_DIRECTORY:-}" ] || fail 'output_directory is empty'
+  kept="$(git ls-files -- "$STATIC_SITE_DIRECTORY")" || fail "output_directory '$STATIC_SITE_DIRECTORY' is not a folder of the project"
+  [ -z "$kept" ] || fail "output_directory '$STATIC_SITE_DIRECTORY' holds files of the commit, and the build must not replace them"
+  links="$(find "$CLOUDFLARE_BUILT_SITE" ! -type f ! -type d)"
+  [ -z "$links" ] || fail 'the build handed over a link, and only files are published'
+  rm -rf "$STATIC_SITE_DIRECTORY"
+  mkdir -p "$(dirname "$STATIC_SITE_DIRECTORY")"
+  mv "$CLOUDFLARE_BUILT_SITE" "$STATIC_SITE_DIRECTORY"
+}
+
 # complete_config: the values are written as JSON strings, which TOML reads the same way. Top-level keys go
 # first and tables last, because TOML gives a key to the table above it.
 complete_config() {
+  if [ -n "${CLOUDFLARE_BUILT_SITE:-}" ]; then
+    take_built_site
+  fi
   for own in wrangler.json wrangler.jsonc; do
     [ ! -e "$own" ] || fail "the project has a $own, and this pipeline completes a wrangler.toml"
   done
   [ -f wrangler.toml ] || fail 'the project has no wrangler.toml, which must name its code (main) and its files ([assets])'
   taken="$(awk '
     /^[ \t]*\[/ { table = 1 }
-    /^[ \t]*\[+[ \t]*(vars|env|routes)[ \t]*[.\]]/ { print; next }
-    !table && /^[ \t]*(name|route|routes|workers_dev|preview_urls|vars|env)[ \t]*[.=]/ { print }
+    /^[ \t]*\[+[ \t]*(vars|env|routes|build)[ \t]*[.\]]/ { print; next }
+    !table && /^[ \t]*(name|route|routes|workers_dev|preview_urls|vars|env|build)[ \t]*[.=]/ { print }
   ' wrangler.toml | paste -sd ' ' -)"
-  [ -z "$taken" ] || fail "wrangler.toml sets what this pipeline writes itself, or a route: $taken"
+  [ -z "$taken" ] || fail "wrangler.toml sets what this pipeline writes itself, a route, or a build command, which would run beside the key: $taken"
   require SITE_URL "${SITE_ENVIRONMENT:-}_url"
   workers_dev='false'
   if is_workers_dev; then

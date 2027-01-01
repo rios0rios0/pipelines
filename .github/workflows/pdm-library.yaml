@@ -65,8 +65,8 @@ jobs:
 #     workflow_dispatch:
 #
 #   permissions:
-#     checks: 'write' # tests-test_all (test results annotations)
-#     security-events: 'write' # security-sast_codeql
+#     checks: 'write' # management-report_results (test results annotations)
+#     security-events: 'write' # management-report_results (code scanning)
 #     actions: 'read' # security-sast_codeql (required only on a private repository)
 #     contents: 'write' # delivery-release
 #

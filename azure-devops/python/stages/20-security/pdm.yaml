@@ -64,6 +64,7 @@ stages:
               # `$(...)` form would substitute the real key into a comment.
               case "${SAFETY_API_KEY:-}" in
                 '$('*) unset SAFETY_API_KEY ;;
+                *) ;;
               esac
 
               pdm run safety-scan

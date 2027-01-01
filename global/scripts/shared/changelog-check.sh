@@ -59,6 +59,9 @@
 
 set -e
 
+message_ruler="============================================================"
+log_time_format="+%Y-%m-%d %H:%M:%S"
+
 TARGET_BRANCH="${1:?'ERROR: target branch name is required as the first argument'}"
 SOURCE_BRANCH="${2:-}"
 if [ -z "$SOURCE_BRANCH" ]; then
@@ -66,7 +69,7 @@ if [ -z "$SOURCE_BRANCH" ]; then
   [ "$SOURCE_BRANCH" = "HEAD" ] && SOURCE_BRANCH=""
 fi
 
-echo "$(date "+%Y-%m-%d %H:%M:%S") - Checking changelog modifications against '$TARGET_BRANCH'..."
+echo "$(date "$log_time_format") - Checking changelog modifications against '$TARGET_BRANCH'..."
 
 # Ensure we have the target branch available for comparison
 git fetch origin "$TARGET_BRANCH" --no-tags 2>/dev/null || {
@@ -76,7 +79,7 @@ git fetch origin "$TARGET_BRANCH" --no-tags 2>/dev/null || {
 
 # Guard: if HEAD is already merged into the target branch, skip the check
 if git merge-base --is-ancestor HEAD "origin/$TARGET_BRANCH"; then
-  echo "$(date "+%Y-%m-%d %H:%M:%S") - Branch HEAD is already part of '$TARGET_BRANCH' (likely merged). Skipping changelog check."
+  echo "$(date "$log_time_format") - Branch HEAD is already part of '$TARGET_BRANCH' (likely merged). Skipping changelog check."
   exit 0
 fi
 
@@ -128,20 +131,20 @@ fi
 # generates it from fragments. Mirrors AutoBump's DetectChlog so the two cannot
 # disagree about whether a repository uses chlog.
 if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; then
-  echo "$(date "+%Y-%m-%d %H:%M:%S") - Detected chlog-based changelog."
+  echo "$(date "$log_time_format") - Detected chlog-based changelog."
 
   case "$SOURCE_BRANCH" in
     chore/bump-*|bump/*)
       # Release/bump PRs run `chlog merge`, which moves the unreleased
       # fragments into CHANGELOG.md. They carry no new fragment, so the
       # requirement flips: the PR must update CHANGELOG.md instead.
-      echo "$(date "+%Y-%m-%d %H:%M:%S") - Release/bump branch detected ('$SOURCE_BRANCH')."
-      echo "$(date "+%Y-%m-%d %H:%M:%S") - Verifying CHANGELOG.md was updated (fragments merged into it)..."
+      echo "$(date "$log_time_format") - Release/bump branch detected ('$SOURCE_BRANCH')."
+      echo "$(date "$log_time_format") - Verifying CHANGELOG.md was updated (fragments merged into it)..."
 
       CHANGELOG_MODIFIED=$(git diff --name-only "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
       if [ -z "$CHANGELOG_MODIFIED" ]; then
         echo ""
-        echo "============================================================"
+        echo "$message_ruler"
         echo "  ERROR: Release/bump PR did not update CHANGELOG.md."
         echo ""
         echo "  On a bump, chlog moves the unreleased fragments into"
@@ -149,12 +152,12 @@ if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; 
         echo ""
         echo "  Run: chlog merge"
         echo "  See: https://github.com/luizjhonata/chlog"
-        echo "============================================================"
+        echo "$message_ruler"
         echo ""
         exit 1
       fi
 
-      echo "$(date "+%Y-%m-%d %H:%M:%S") - CHANGELOG.md was updated. OK."
+      echo "$(date "$log_time_format") - CHANGELOG.md was updated. OK."
       exit 0
       ;;
     dependabot/*)
@@ -200,7 +203,7 @@ if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; 
         PENDING_FRAGMENTS=$(git ls-tree -r --name-only "origin/$TARGET_BRANCH" -- '.changes/unreleased/' 2>/dev/null | grep -E '[.](yaml|yml)$' | head -1 || true)
         if [ -z "$PENDING_FRAGMENTS" ]; then
           echo ""
-          echo "============================================================"
+          echo "$message_ruler"
           echo "  ERROR: No changelog fragment was added, and none is pending."
           echo ""
           echo "  An automation branch may omit the fragment only when the"
@@ -210,7 +213,7 @@ if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; 
           echo ""
           echo "  Run: chlog new --kind <Kind> --body \"<description>\""
           echo "  See: https://github.com/luizjhonata/chlog"
-          echo "============================================================"
+          echo "$message_ruler"
           echo ""
           exit 1
         fi
@@ -220,14 +223,14 @@ if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; 
       exit 0
       ;;
     *)
-      echo "$(date "+%Y-%m-%d %H:%M:%S") - Checking for new fragments in '.changes/unreleased/'..."
+      echo "$(date "$log_time_format") - Checking for new fragments in '.changes/unreleased/'..."
 
       # `--diff-filter=A` on purpose: editing an existing fragment is not an entry
       # for THIS change, it is a correction to one that was already recorded.
       NEW_FRAGMENTS=$(git diff --name-only --diff-filter=A "origin/$TARGET_BRANCH"...HEAD -- '.changes/unreleased/' 2>/dev/null || true)
       if [ -z "$NEW_FRAGMENTS" ]; then
         echo ""
-        echo "============================================================"
+        echo "$message_ruler"
         echo "  ERROR: No changelog fragment was added."
         echo ""
         echo "  This project uses chlog for changelog management."
@@ -237,12 +240,12 @@ if [ -f ".chlog.yaml" ] || [ -f ".chlog.yml" ] || [ -d ".changes/unreleased" ]; 
         echo "  Kinds: Added, Changed, Deprecated, Removed, Fixed, Security"
         echo ""
         echo "  See: https://github.com/luizjhonata/chlog"
-        echo "============================================================"
+        echo "$message_ruler"
         echo ""
         exit 1
       fi
 
-      echo "$(date "+%Y-%m-%d %H:%M:%S") - Found changelog fragment(s):"
+      echo "$(date "$log_time_format") - Found changelog fragment(s):"
       echo "$NEW_FRAGMENTS"
       exit 0
       ;;
@@ -264,6 +267,7 @@ if [ -z "$CHANGED_FILES" ]; then
     "$AUTOUPDATE_PREFIX"*)
       PENDING_ENTRIES=$(git show "origin/$TARGET_BRANCH:CHANGELOG.md" 2>/dev/null | awk '/^##[[:space:]]*\[Unreleased\]/{inside=1;next} /^##[[:space:]]*\[/{inside=0} inside && /^[[:space:]]*[-*][[:space:]]/{print;exit}' || true)
       ;;
+    *) ;;
   esac
 
   if [ -n "$PENDING_ENTRIES" ]; then
@@ -273,19 +277,19 @@ if [ -z "$CHANGED_FILES" ]; then
   fi
 
   echo ""
-  echo "============================================================"
+  echo "$message_ruler"
   echo "  ERROR: CHANGELOG.md was NOT modified."
   echo ""
   echo "  Every change must include an entry in CHANGELOG.md"
   echo "  under the [Unreleased] section."
   echo ""
   echo "  See: https://keepachangelog.com/en/1.1.0/"
-  echo "============================================================"
+  echo "$message_ruler"
   echo ""
   exit 1
 fi
 
-echo "$(date "+%Y-%m-%d %H:%M:%S") - CHANGELOG.md was modified. Validating entry placement..."
+echo "$(date "$log_time_format") - CHANGELOG.md was modified. Validating entry placement..."
 
 # Get the diff of CHANGELOG.md to check where new lines were added
 DIFF_OUTPUT=$(git diff "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
@@ -294,7 +298,7 @@ DIFF_OUTPUT=$(git diff "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/n
 ADDED_LINES=$(echo "$DIFF_OUTPUT" | grep '^+' | grep -v '^+++' | grep -v '^+$' || true)
 
 if [ -z "$ADDED_LINES" ]; then
-  echo "$(date "+%Y-%m-%d %H:%M:%S") - No new content lines added to CHANGELOG.md. Skipping placement check."
+  echo "$(date "$log_time_format") - No new content lines added to CHANGELOG.md. Skipping placement check."
   exit 0
 fi
 
@@ -310,14 +314,14 @@ UNRELEASED_LINE=$(echo "$CHANGELOG_CONTENT" | grep -n '^\#\#\s*\[Unreleased\]' |
 
 if [ -z "$UNRELEASED_LINE" ]; then
   echo ""
-  echo "============================================================"
+  echo "$message_ruler"
   echo "  ERROR: CHANGELOG.md does not contain an [Unreleased] section."
   echo ""
   echo "  The changelog must have a '## [Unreleased]' header."
   echo "  All new entries must be added under this section."
   echo ""
   echo "  See: https://keepachangelog.com/en/1.1.0/"
-  echo "============================================================"
+  echo "$message_ruler"
   echo ""
   exit 1
 fi
@@ -352,7 +356,7 @@ done
 
 if [ "$HAS_INVALID_ENTRIES" = true ] && [ "$HAS_VALID_ENTRIES" = false ]; then
   echo ""
-  echo "============================================================"
+  echo "$message_ruler"
   echo "  ERROR: CHANGELOG.md entries are NOT under [Unreleased]."
   echo ""
   echo "  New entries were found below an existing version section."
@@ -362,9 +366,9 @@ if [ "$HAS_INVALID_ENTRIES" = true ] && [ "$HAS_VALID_ENTRIES" = false ]; then
   echo "  '## [Unreleased]' section."
   echo ""
   echo "  See: https://keepachangelog.com/en/1.1.0/"
-  echo "============================================================"
+  echo "$message_ruler"
   echo ""
   exit 1
 fi
 
-echo "$(date "+%Y-%m-%d %H:%M:%S") - CHANGELOG.md entries are correctly placed under [Unreleased]."
+echo "$(date "$log_time_format") - CHANGELOG.md entries are correctly placed under [Unreleased]."

@@ -272,12 +272,13 @@ chmod +x "$SIGN_WORK/bin/gh"
 # run_signing <case> <token> <key>: a fresh repository per case; the script's
 # stdout lands in <case>/out, its stderr in <case>/err, its status in STATUS.
 run_signing() {
-  local case_dir="$SIGN_WORK/$1"
+  local case_name="$1" token="$2" signing_key="$3"
+  local case_dir="$SIGN_WORK/$case_name"
   mkdir -p "$case_dir/repository"
   GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$case_dir/repository" init -q
   STATUS=0
   PATH="$SIGN_WORK/bin:$PATH" GITHUB_ACTOR='fixture-actor' GITHUB_ACTOR_ID='7' SIGNING_RETRY_DELAY=0 \
-    DEPENDENCY_UPDATES_TOKEN="$2" DEPENDENCY_UPDATES_SIGNING_KEY="$3" \
+    DEPENDENCY_UPDATES_TOKEN="$token" DEPENDENCY_UPDATES_SIGNING_KEY="$signing_key" \
     "$SIGNING" "$case_dir/repository" "${KEY_DIR:-$case_dir/key}" > "$case_dir/out" 2> "$case_dir/err" || STATUS=$?
 }
 FIXTURE_REGISTERED="$SIGN_WORK/owner_key.pub"

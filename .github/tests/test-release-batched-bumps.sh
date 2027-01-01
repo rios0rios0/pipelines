@@ -20,6 +20,10 @@
 # that the job must not take for the previous one.
 set -uo pipefail
 
+MERGED_FEATURE='Merged PR 103: feat: added a'
+MERGED_BUMP_1_0='Merged PR 101: chore(bump): bumped version to 1.0.0'
+MERGED_BUMP_1_1='Merged PR 102: chore(bump): bumped version to 1.1.0'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 RELEASE="$SCRIPTS_DIR/azure-devops/global/stages/40-delivery/release.yaml"
 
@@ -69,7 +73,8 @@ mkdir -p "$WORK/bin" "$WORK/repos" || exit 1
 # script_block <file> <n> -- the body of the n-th `script: |` block, dedented: the bash the agent
 # runs for that step.
 script_block() {
-  awk -v want="$2" '
+  local document="$1" display_name="$2"
+  awk -v want="$display_name" '
     function indent(s) { match(s, /^ */); return RLENGTH }
     !inside && /^ *- script: \|$/ {
       if (++count == want) { inside = 1; key = indent($0) + 2; body = -1 }
@@ -82,7 +87,7 @@ script_block() {
       lines[++n] = substr($0, body + 1)
     }
     END { while (n > 0 && lines[n] == "") { n-- } for (i = 1; i <= n; i++) { print lines[i] } }
-  ' "$1"
+  ' "$document"
 }
 
 script_block "$RELEASE" 1 > "$WORK/extract.sh"
@@ -109,13 +114,14 @@ assert_true "the job runs on the branch the consumer names" \
 # render <script> <commit> -- the script with the agent's macros filled in, the way the agent
 # substitutes them into the text before bash runs it. This run is build 500 of definition 7.
 render() {
-  sed -e "s/[$](Build\.SourceVersion)/$2/g" \
+  local script="$1" source_version="$2"
+  sed -e "s/[$](Build\.SourceVersion)/$source_version/g" \
       -e 's|[$](System\.TeamFoundationCollectionUri)|https://dev.example.invalid/org/|g' \
       -e 's/[$](System\.TeamProject)/project/g' \
       -e 's/[$](System\.DefinitionId)/7/g' \
       -e 's/[$](Build\.BuildId)/500/g' \
       -e 's/[$](Build\.Repository\.ID)/repository-id/g' \
-      -e 's/[$](System\.AccessToken)/fixture-token-placeholder/g' "$1"
+      -e 's/[$](System\.AccessToken)/fixture-token-placeholder/g' "$script"
 }
 assert_eq "no agent macro is left unfilled in the rendered scripts" "" \
   "$(cat "$WORK/extract.sh" "$WORK/create-tag.sh" | render /dev/stdin 0000000 | grep -oE '\$\([A-Za-z]+\.[A-Za-z.]+\)' | sort -u | tr '\n' ' ')"
@@ -167,17 +173,19 @@ chmod +x "$WORK/bin/curl" "$WORK/bin/sleep" || exit 1
 # vso_var <output> <name> -- the value a step set with `##vso[task.setvariable]`, which the agent
 # hands to the next step as an environment variable.
 vso_var() {
-  sed -n "s/^##vso\[task\.setvariable variable=$2\]//p" "$1" | tail -n 1
+  local output_file="$1" variable_name="$2"
+  sed -n "s/^##vso\[task\.setvariable variable=$variable_name\]//p" "$output_file" | tail -n 1
 }
 
 # builds_response <previous run's commit> <later run's commit> -- the builds query's answer: a
 # run queued AFTER this one (501, which the job must skip) and the run queued just before it
 # (499), newest first, as the API orders them. `none` answers with no run at all.
 builds_response() {
-  if [[ "$1" == 'none' ]]; then
+  local previous_sha="$1" current_sha="$2"
+  if [[ "$previous_sha" == 'none' ]]; then
     printf '{"count":0,"value":[]}'
   else
-    printf '{"count":2,"value":[{"id":501,"sourceVersion":"%s"},{"id":499,"sourceVersion":"%s"}]}' "$2" "$1"
+    printf '{"count":2,"value":[{"id":501,"sourceVersion":"%s"},{"id":499,"sourceVersion":"%s"}]}' "$current_sha" "$previous_sha"
   fi
 }
 
@@ -278,14 +286,15 @@ bump() {
 
 # released <repo> <version> [commit] -- the version's tag, as a previous run created it.
 released() {
-  git -C "$1" tag -a "$2" -m "$2" "${3:-HEAD}"
+  local repository="$1" tag_name="$2" tagged_commit="${3:-}"
+  git -C "$repository" tag -a "$tag_name" -m "$tag_name" "${tagged_commit:-HEAD}"
 }
 
 # ---------------------------------------------------------------------------------------------
 echo ""
 echo "=== HEAD is the bump: tagged exactly as before ==="
 R="$(new_repo head-is-bump)" || exit 1
-bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0' > /dev/null && released "$R" 1.0.0
+bump "$R" 1.0.0 "$MERGED_BUMP_1_0" > /dev/null && released "$R" 1.0.0
 PREVIOUS="$(merge "$R" feat/a 'Merged PR 102: feat: added a')"
 HEAD_SHA="$(bump "$R" 1.1.0 'Merged PR 103: chore(bump): bumped version to 1.1.0')"
 run_release "$R" refs/heads/main "$PREVIOUS"
@@ -298,9 +307,9 @@ assert_eq "the step succeeds" "0" "$TAG_EXIT"
 echo ""
 echo "=== The bump is one commit below HEAD: tagged on the bump, not on HEAD ==="
 R="$(new_repo bump-below-head)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-BUMP_SHA="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
-HEAD_SHA="$(merge "$R" feat/a 'Merged PR 103: feat: added a')"
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+BUMP_SHA="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
+HEAD_SHA="$(merge "$R" feat/a "$MERGED_FEATURE")"
 LATER_RUN="$BUMP_SHA" run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "HEAD is not a bump" "true" "$SKIP"
 assert_eq "the bump below HEAD is collected" "1.1.0=$BUMP_SHA" "$BATCHED"
@@ -357,8 +366,8 @@ assert_eq "a tag prefix applies to every tag" "v1.1.0@$FIRST v1.2.0@$SECOND" "$R
 echo ""
 echo "=== A bump whose own run failed its gate is left to a deliberate re-push ==="
 R="$(new_repo own-run-failed)" || exit 1
-bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0' > /dev/null && released "$R" 1.0.0
-BUMP_SHA="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+bump "$R" 1.0.0 "$MERGED_BUMP_1_0" > /dev/null && released "$R" 1.0.0
+BUMP_SHA="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
 merge "$R" fix/a 'Merged PR 103: fix: repaired what failed the gate' > /dev/null
 run_release "$R" refs/heads/main "$BUMP_SHA"
 assert_eq "a bump the previous run built (and failed on) is not collected" "" "$BATCHED"
@@ -369,9 +378,9 @@ assert_eq "...and the step succeeds" "0" "$TAG_EXIT"
 echo ""
 echo "=== Without a previous run placed below HEAD, nothing below HEAD is tagged ==="
 R="$(new_repo previous-unknown)" || exit 1
-bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0' > /dev/null && released "$R" 1.0.0
-BUMP_SHA="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
-merge "$R" feat/a 'Merged PR 103: feat: added a' > /dev/null
+bump "$R" 1.0.0 "$MERGED_BUMP_1_0" > /dev/null && released "$R" 1.0.0
+BUMP_SHA="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
+merge "$R" feat/a "$MERGED_FEATURE" > /dev/null
 run_release "$R" refs/heads/main fail
 assert_eq "an unreadable builds query collects nothing" "" "$BATCHED$REQUESTS"
 assert_true "...says why, naming the bump it leaves" \
@@ -390,17 +399,17 @@ assert_true "...and says so" "grep -q 'built this same commit' '$EXTRACT_OUT'"
 echo ""
 echo "=== The tag already exists: a no-op ==="
 R="$(new_repo exists-head)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-HEAD_SHA="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+HEAD_SHA="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
 CURL_STUB_EXISTING='1.1.0' run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "HEAD's tag is asked for once, as before" "1.1.0@$HEAD_SHA" "$REQUESTS"
 assert_eq "...and the 409 is a success" "0" "$TAG_EXIT"
 assert_true "...that says so" "grep -q \"Tag '1.1.0' already exists (HTTP 409)\" '$TAG_OUT'"
 
 R="$(new_repo exists-below)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0' > /dev/null && released "$R" 1.1.0
-merge "$R" feat/a 'Merged PR 103: feat: added a' > /dev/null
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+bump "$R" 1.1.0 "$MERGED_BUMP_1_1" > /dev/null && released "$R" 1.1.0
+merge "$R" feat/a "$MERGED_FEATURE" > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "a bump below HEAD that is already tagged is not collected" "" "$BATCHED"
 assert_eq "...and nothing is asked for" "" "$REQUESTS"
@@ -408,7 +417,7 @@ assert_true "...the step skips as before" "grep -q 'because no bump commit was d
 assert_eq "...and succeeds" "0" "$TAG_EXIT"
 
 R="$(new_repo exists-tag-run)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
 bump "$R" 1.0.5 'Merged PR 102: chore(bump): bumped version to 1.0.5' > /dev/null
 HEAD_SHA="$(bump "$R" 1.1.0 'Merged PR 103: chore(bump): bumped version to 1.1.0')" && released "$R" 1.1.0
 CURL_STUB_EXISTING='1.1.0' run_release "$R" refs/tags/1.1.0 "$PREVIOUS"
@@ -421,7 +430,7 @@ assert_eq "...and the 409 is a success" "0" "$TAG_EXIT"
 echo ""
 echo "=== No bump since the last tag: a no-op ==="
 R="$(new_repo no-bump)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
 merge "$R" feat/a 'Merged PR 102: feat: added a' > /dev/null
 merge "$R" feat/b 'Merged PR 103: feat: added b' > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"
@@ -441,27 +450,27 @@ assert_eq "a repository with no version tag at all collects nothing (a first rel
 assert_true "...and queries no builds" "[[ ! -s '$WORK/stub/builds-url.log' ]]"
 
 R="$(new_repo older-than-newest)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0' > /dev/null
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+bump "$R" 1.1.0 "$MERGED_BUMP_1_1" > /dev/null
 bump "$R" 1.2.0 'Merged PR 103: chore(bump): bumped version to 1.2.0' > /dev/null && released "$R" v1.2.0
 merge "$R" feat/a 'Merged PR 104: feat: added a' > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "the walk stops at the newest release, in any tag form, and an older untagged bump stays untagged" "" "$REQUESTS"
 
 R="$(new_repo duplicate)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0' chore/bump-1.1.0-first > /dev/null
-merge "$R" feat/a 'Merged PR 103: feat: added a' > /dev/null
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+bump "$R" 1.1.0 "$MERGED_BUMP_1_1" chore/bump-1.1.0-first > /dev/null
+merge "$R" feat/a "$MERGED_FEATURE" > /dev/null
 AGAIN="$(bump "$R" 1.1.0 'Merged PR 104: chore(bump): bumped version to 1.1.0' chore/bump-1.1.0-again)"
 merge "$R" feat/b 'Merged PR 105: feat: added b' > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "a version bumped twice is tagged once, on its newest bump" "1.1.0@$AGAIN" "$REQUESTS"
 
 R="$(new_repo inner-commit)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-MERGED="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+MERGED="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
 INNER="$(git -C "$R" rev-parse "$MERGED^2")"
-merge "$R" feat/a 'Merged PR 103: feat: added a' > /dev/null
+merge "$R" feat/a "$MERGED_FEATURE" > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"
 assert_eq "the merge commit on the branch is tagged, not the bump commit inside the pull request" "1.1.0@$MERGED" "$REQUESTS"
 assert_true "...whose message also says chore(bump)" "[[ '$INNER' != '$MERGED' ]] && git -C '$R' log -1 --format=%s '$INNER' | grep -q 'chore(bump)'"
@@ -488,7 +497,7 @@ assert_true "each tag carries its own version's notes" \
 R="$(new_repo four-segment-dash)" || exit 1
 PREVIOUS="$(bump "$R" 1.0.1-1 'Merged PR 101: chore(bump): bumped version to 1.0.1-1')" && released "$R" 1.0.1-1
 BUMP_SHA="$(bump "$R" 1.0.1-2 "Merge branch 'chore/bump-1.0.1-2'")"
-merge "$R" feat/a 'Merged PR 103: feat: added a' > /dev/null
+merge "$R" feat/a "$MERGED_FEATURE" > /dev/null
 # when
 run_release "$R" refs/heads/main "$PREVIOUS"
 # then
@@ -528,7 +537,7 @@ echo "=== A bump named only in a merge's description is not a bump ==="
 # feature merge whose pull request description reads like a bump to 1.2.0, and at HEAD one whose
 # description quotes a bump branch merge to 1.3.0
 R="$(new_repo description-only)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
 BUMP_SHA="$(bump "$R" 1.1.0 $'Merged PR 102: chore(bump): bumped version to 1.1.0\n\nBumped the version.')"
 merge "$R" feat/a $'Merged PR 103: feat: added a\n\nchore(bump): bumped version to 1.2.0' > /dev/null
 merge "$R" feat/b $'Merged PR 104: feat: added b\n\nMerge branch \'chore/bump-1.3.0\'' > /dev/null
@@ -564,8 +573,8 @@ echo "=== A clone of the last commits only ==="
 # given: two bumps since the previous run, cloned with every tag at a depth that reaches it (3) and
 # at one that does not (2)
 R="$(new_repo large-history)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-FIRST="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+FIRST="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
 SECOND="$(bump "$R" 1.2.0 'Merged PR 103: chore(bump): bumped version to 1.2.0')"
 for DEPTH in 2 3; do
   git init -q "$WORK/repos/depth-$DEPTH" \
@@ -586,8 +595,8 @@ assert_true "...and a warning names the one left out" \
 echo ""
 echo "=== Failures stay loud, and messages stay out of the log ==="
 R="$(new_repo failure)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-FIRST="$(bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0')"
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+FIRST="$(bump "$R" 1.1.0 "$MERGED_BUMP_1_1")"
 bump "$R" 1.2.0 'Merged PR 103: chore(bump): bumped version to 1.2.0' > /dev/null
 CURL_STUB_STATUS=500 run_release "$R" refs/heads/main "$PREVIOUS"
 assert_true "a tag the API keeps refusing fails the step" "[[ '$TAG_EXIT' -ne 0 ]]"
@@ -595,8 +604,8 @@ assert_eq "...after its retries, before HEAD's tag is asked for" \
   "1.1.0@$FIRST 1.1.0@$FIRST 1.1.0@$FIRST 1.1.0@$FIRST 1.1.0@$FIRST" "$REQUESTS"
 
 R="$(new_repo injection)" || exit 1
-PREVIOUS="$(bump "$R" 1.0.0 'Merged PR 101: chore(bump): bumped version to 1.0.0')" && released "$R" 1.0.0
-bump "$R" 1.1.0 'Merged PR 102: chore(bump): bumped version to 1.1.0' > /dev/null
+PREVIOUS="$(bump "$R" 1.0.0 "$MERGED_BUMP_1_0")" && released "$R" 1.0.0
+bump "$R" 1.1.0 "$MERGED_BUMP_1_1" > /dev/null
 merge "$R" feat/a $'Merged PR 103: feat: added a\n\n##vso[task.setvariable variable=INJECTED]boom' > /dev/null
 merge "$R" feat/b 'Merged PR 104: feat: added b' > /dev/null
 run_release "$R" refs/heads/main "$PREVIOUS"

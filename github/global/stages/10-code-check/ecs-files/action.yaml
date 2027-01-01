@@ -1,0 +1,32 @@
+name: 'ecs-files'
+description: 'Checks the files of a release to Amazon ECS, as the release itself does. Signs in nowhere.'
+
+inputs:
+  directories:
+    description: 'The folders to check, one a line: one for each environment, e.g. `.ci/ecs/staging`.'
+    type: 'string'
+    required: true
+  plain_names:
+    description: 'Settings whose name looks like a secret and that are none, one a line, as the release gets them.'
+    type: 'string'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Checkout code'
+      uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+      with:
+        persist-credentials: 'false'
+
+    # `$/` keeps the scripts on the same exact commit as this action.
+    - name: 'Get Scripts'
+      uses: '$/github/global/abstracts/scripts-repo'
+
+    - name: 'Execute'
+      shell: 'bash'
+      run: $SCRIPTS_DIR/global/scripts/deploy/ecs/run.sh files
+      env:
+        ECS_DIRECTORY: '${{ inputs.directories }}'
+        ECS_PLAIN_NAMES: '${{ inputs.plain_names }}'

@@ -159,7 +159,8 @@ run_lint() {
 
 # after_flag <flag> -- the argument ansible-lint was handed after <flag>, if it was.
 after_flag() {
-  grep -A1 -x -- "$1" "$WORK/argv" 2> /dev/null | sed -n '2p'
+  local flag="$1"
+  grep -A1 -x -- "$flag" "$WORK/argv" 2> /dev/null | sed -n '2p'
 }
 
 echo "=========================================="

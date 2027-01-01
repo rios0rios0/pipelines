@@ -29,9 +29,9 @@ list_all_folders() {
   find "${CONTAINERS_DIR}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -u
 }
 
-if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
-  if [ -n "${INPUT_FOLDER}" ]; then
-    if [ ! -d "${CONTAINERS_DIR}/${INPUT_FOLDER}" ]; then
+if [[ "${EVENT_NAME}" = "workflow_dispatch" ]]; then
+  if [[ -n "${INPUT_FOLDER}" ]]; then
+    if [[ ! -d "${CONTAINERS_DIR}/${INPUT_FOLDER}" ]]; then
       echo "ERROR: '${CONTAINERS_DIR}/${INPUT_FOLDER}' does not exist; pick one of:" >&2
       list_all_folders | sed 's/^/  - /' >&2
       exit 1
@@ -40,7 +40,7 @@ if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
   else
     CHANGED_DIRS="$(list_all_folders)"
   fi
-elif [ -z "${BEFORE}" ] || [ "${BEFORE}" = "0000000000000000000000000000000000000000" ]; then
+elif [[ -z "${BEFORE}" ]] || [[ "${BEFORE}" = "0000000000000000000000000000000000000000" ]]; then
   # First push of a branch: there is no parent to diff against, build everything.
   CHANGED_DIRS="$(list_all_folders)"
 else
@@ -51,7 +51,7 @@ fi
 # Drop folders that no longer exist (deleted or renamed in this push).
 EXISTING_DIRS=""
 for DIR in ${CHANGED_DIRS}; do
-  if [ -d "${CONTAINERS_DIR}/${DIR}" ]; then
+  if [[ -d "${CONTAINERS_DIR}/${DIR}" ]]; then
     EXISTING_DIRS="${EXISTING_DIRS}${DIR}"$'\n'
   else
     echo "Skipping '${DIR}': folder no longer exists at ${AFTER}." >&2
@@ -59,7 +59,7 @@ for DIR in ${CHANGED_DIRS}; do
 done
 CHANGED_DIRS="$(printf '%s' "${EXISTING_DIRS}" | sed '/^$/d')"
 
-if [ -z "${CHANGED_DIRS}" ]; then
+if [[ -z "${CHANGED_DIRS}" ]]; then
   echo "No container changes detected." >&2
   echo "has_changes=false"
   echo 'matrix={"include":[]}'
@@ -73,7 +73,7 @@ FIRST=true
 for DIR in ${CHANGED_DIRS}; do
   NAME="${DIR%%.*}"
   TAG="${DIR#*.}"
-  if [ "${FIRST}" = true ]; then FIRST=false; else MATRIX_JSON+=','; fi
+  if [[ "${FIRST}" = true ]]; then FIRST=false; else MATRIX_JSON+=','; fi
   MATRIX_JSON+="{\"name\":\"${NAME}\",\"tag\":\"${TAG}\"}"
 done
 MATRIX_JSON+=']}'

@@ -93,18 +93,20 @@ new_fixture() {
 
 # commit_all <repository> <message>: commits whatever the working tree holds.
 commit_all() {
-  fixture_git -C "$1" add -A || return 1
-  fixture_git -C "$1" commit --quiet -m "$2" || return 1
+  local directory="$1" message="$2"
+  fixture_git -C "$directory" add -A || return 1
+  fixture_git -C "$directory" commit --quiet -m "$message" || return 1
 }
 
 # on_target <name> <path> <content>: lands a file on `main` behind the clone's back, through the seed
 # repository, so only a fetch can tell the clone about it.
 on_target() {
-  local seed="$TEST_DIR/$1/seed"
-  mkdir -p "$(dirname "$seed/$2")" || return 1
-  printf '%s' "$3" > "$seed/$2" || return 1
-  commit_all "$seed" "target: $2" || return 1
-  fixture_git -C "$seed" push --quiet "$TEST_DIR/$1/origin.git" HEAD:refs/heads/main || return 1
+  local case_name="$1" target_file="$2" content="$3"
+  local seed="$TEST_DIR/$case_name/seed"
+  mkdir -p "$(dirname "$seed/$target_file")" || return 1
+  printf '%s' "$content" > "$seed/$target_file" || return 1
+  commit_all "$seed" "target: $target_file" || return 1
+  fixture_git -C "$seed" push --quiet "$TEST_DIR/$case_name/origin.git" HEAD:refs/heads/main || return 1
 }
 
 # run_check <repository> [NAME=value...]: runs the check inside <repository> with no CI variable but
@@ -255,8 +257,9 @@ echo "--- 4. the wiring ---"
 # The profiles the checker has, read from where they are declared.
 mapfile -t KNOWN < <(grep -o 'Language: *"[a-z]*"' "$PROFILES" | sed 's/.*"\(.*\)"/\1/' | sort)
 known() {
+  local wanted="$1"
   local language
-  for language in "${KNOWN[@]}"; do [[ "$language" == "$1" ]] && return 0; done
+  for language in "${KNOWN[@]}"; do [[ "$language" == "$wanted" ]] && return 0; done
   return 1
 }
 check "the profiles are the nine languages the pipelines test" \

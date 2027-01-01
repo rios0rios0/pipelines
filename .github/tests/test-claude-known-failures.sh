@@ -49,10 +49,11 @@ TESTS_FAILED=0
 pass() { echo -e "${GREEN}  PASS: $1${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1)); }
 fail() { echo -e "${RED}  FAIL: $1${NC}"; [[ -n "${2:-}" ]] && echo "        $2"; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    pass "$1"
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    pass "$description"
   else
-    fail "$1" "expected $(printf '%q' "$2"), got $(printf '%q' "$3")"
+    fail "$description" "expected $(printf '%q' "$expected"), got $(printf '%q' "$actual")"
   fi
 }
 
@@ -164,8 +165,9 @@ echo "--- 2. The token ---"
 # token <value|<unset>> [require_token] -- runs the extracted token step; leaves its output in OUT,
 # its status in RC and what it wrote to GITHUB_OUTPUT in STEP_OUTPUT.
 token() {
-  local -a variables=(PATH="$PATH" GITHUB_OUTPUT="$WORK/github-output" REQUIRE_TOKEN="${2:-false}")
-  [[ "$1" == '<unset>' ]] || variables+=(CLAUDE_CODE_OAUTH_TOKEN="$1")
+  local token_value="$1" require_token="${2:-}"
+  local -a variables=(PATH="$PATH" GITHUB_OUTPUT="$WORK/github-output" REQUIRE_TOKEN="${require_token:-false}")
+  [[ "$token_value" == '<unset>' ]] || variables+=(CLAUDE_CODE_OAUTH_TOKEN="$token_value")
   rm -f "$WORK/github-output"
   RC=0
   OUT="$(env -i "${variables[@]}" "$BASH" -eo pipefail "$TOKEN_SCRIPT" 2>&1)" || RC=$?

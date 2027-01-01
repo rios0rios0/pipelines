@@ -269,4 +269,4 @@ assert_true "run.sh drives the generator" \
 
 echo ""
 echo "Passed: $TESTS_PASSED  Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

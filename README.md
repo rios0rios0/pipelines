@@ -51,6 +51,7 @@ pipelines/
 │   ├── go-docker.yaml         # Go with Docker delivery
 │   ├── go-render.yaml         # Go with Docker delivery + Render deployment
 │   ├── go-flyio.yaml          # Go with Docker delivery + Fly.io deployment
+│   ├── aws-ecs.yaml           # A delivered image released to Amazon ECS on Fargate
 │   ├── go-binary.yaml         # Go binary compilation
 │   ├── pdm-docker.yaml        # Python/PDM with Docker
 │   ├── gradle-docker.yaml     # Java/Gradle with Docker delivery
@@ -108,7 +109,8 @@ pipelines/
 │   │   │   ├── vercel/        # Vercel
 │   │   │   ├── render/        # Render
 │   │   │   ├── netlify/       # Netlify
-│   │   │   └── flyio/         # Fly.io
+│   │   │   ├── flyio/         # Fly.io
+│   │   │   └── ecs/           # Amazon ECS on Fargate (GitHub Actions only)
 │   │   └── shared/            # Common utilities
 │   ├── containers/            # Custom Docker images
 │   │   ├── golang.*/          # Go development images
@@ -193,6 +195,7 @@ GitHub Actions workflows are located in `.github/workflows/` and can be used as 
 | `go-docker.yaml`             | Go with Docker image delivery              | Go            |
 | `go-render.yaml`             | Go with Docker delivery + Render deployment | Go            |
 | `go-flyio.yaml`              | Go with Docker delivery + Fly.io deployment | Go            |
+| `aws-ecs.yaml`               | A delivered image released to [Amazon ECS on Fargate](#amazon-ecs-on-fargate-aws-ecsyaml) | any |
 | `go-library.yaml`            | Go module tagged for the proxy             | Go            |
 | `go-binary.yaml`             | Go binary compilation and release          | Go            |
 | `pdm.yaml`                   | Python/PDM testing and quality checks      | Python        |
@@ -539,6 +542,28 @@ ONLY=workflow-composition` (Test 19) holds its shape in every base workflow and 
 own `default.yaml`, holds every gate to one script, and runs that script against the results it must
 pass and refuse.
 
+#### Only One Job of the Checks Can Write
+
+The jobs that build, test and scan a project run its code and its packages, so each of them names
+`permissions: contents: 'read'`. What they found is published by one more job,
+**`management > report:results`**: the `Test Results` check, the coverage comment and the code scanning
+alerts. It takes the files the other jobs hand over and runs no code of the project.
+
+- **Keep the `permissions:` of the caller as the examples below show them.** That job names no rights of
+  its own. It takes what the caller gives and publishes what that allows; a part that is refused turns
+  yellow and blocks nothing. A called workflow can only lower what its caller gives, never raise it.
+- **The files travel as artifacts**, named `publish-tests` and `publish-codeql-<language>`, kept for one
+  day. Without storage for artifacts the results are not published, and the checks still decide.
+- **These jobs still hold the caller's rights**, because they write: the release (`delivery-release`), the
+  image (`delivery-docker`), the binaries of `go-binary.yaml` and the publication of `dart-library.yaml`.
+  None of them runs on a pull request.
+- **Call the workflows, not the CodeQL action by itself.** The action
+  `github/global/stages/20-security/codeql` uploads nothing any more. A workflow of your own that uses it
+  needs a job with `github/global/stages/35-management/publish-results` after it.
+
+`make test ONLY=workflow-composition` (Test 20) reads every workflow and fails when a job can write that
+is not on its list. `make test ONLY=publish-results` holds what is handed over and what is published.
+
 The gate of `default.yaml` needs that file's release and container jobs as well as its checks. None of
 them runs on a pull request, where they reach the gate as skipped; on a push or a dispatch it
 concludes after them and reports them too. No job needs the gate, so no release or image waits for it.
@@ -714,6 +739,20 @@ the `Cache-Control` of a page keeps Cloudflare from changing it, and from compre
 The secrets are repository secrets: those of an environment never reach a workflow of another
 owner's repository.
 
+**A runner of its own for the job with the key.** `deployment > cloudflare` holds the API token. On a
+runner that is kept between jobs, a process that an earlier job left behind could see it. Name a runner
+that is thrown away after each job, and the other jobs stay on `runs_on`:
+
+```yaml
+    runs_on: '["self-hosted"]'
+    deployment_runs_on: '["ubuntu-latest"]'
+```
+
+Empty, the default, publishes where everything else runs. When one token covers both Workers, do not
+make this depend on the tag: the publication to staging then holds the key of production too. The job
+also checks the published site, so a firewall has to let that runner in: see `smoke_user_agent` and
+`smoke_headers`.
+
 **Going back.** `rollback_on_failure: true` makes the version that was live before live again when
 the check after a release fails, runs out of its 30 minutes or is cancelled, and when the
 publication itself fails or is cancelled halfway; the run stays red. It goes back only from the
@@ -767,21 +806,62 @@ jobs:
 ```
 
 A caller that names no Worker keeps publishing to Pages, and nothing changes for it. With the two
-Workers, `deployment > cloudflare` does this:
+Workers, `delivery > build` builds first, in a job without the API token and without `smoke_headers`,
+adds `version_file` to the output, with the version and the commit, and hands over the files of
+`output_directory`. Then `deployment > cloudflare` does this:
 
-1. It checks the settings before it builds. It refuses an empty setting, a Worker that does not
-   exist, and a token that reaches more than the two Workers.
-2. It builds, and adds `version_file` to the output, with the version and the commit.
+1. It checks the settings. It refuses an empty setting, a Worker that does not exist, and a token that
+   reaches more than the two Workers.
+2. It takes the built files. It refuses a link, and an `output_directory` that holds files of the
+   commit.
 3. It completes the project's own `wrangler.toml`: the name of the Worker, its `workers.dev` address
    (off, unless that is the address you gave) and the variables `worker_vars` names. They come from
    the build, so the code and the bundle get the same value. The project's file must not set any of
-   these, nor a route: connect the domain to the Worker once, by hand. Everything else in the file is
+   these, nor a route: connect the domain to the Worker once, by hand. Nor a `[build]` command, which
+   would run beside the key. Everything else in the file is
    the same for both Workers, bindings included: with a database or a KV namespace in it, staging reads
    and writes the same data as production.
 4. It publishes, and waits until the address answers the new version five times in a row.
 5. It runs `verify_command`. When a production release fails or is cancelled after it began to publish,
    `rollback_on_failure` makes the version before it live again, unless another run published
    meanwhile. The run stays red.
+
+**What the separate build protects, and what not.** The build runs the packages of other people, and of
+those only `wrangler` itself runs in the job that holds the token. So:
+
+- The code of the Worker (`main` in `wrangler.toml`) comes from the commit, and the job that publishes
+  installs no packages of the project. That code can import its own files, and no package.
+- `verify_command` runs there too, after publishing, and gets `smoke_headers`. Keep it to files of the
+  commit.
+- The build can read `build_env_secrets`. Put nothing there that the build does not need.
+- A runner that is kept between jobs is one machine for both. A build that leaves a process behind on it
+  could still see the next job. Only a runner that is thrown away after each job closes that:
+  `deployment_runs_on` sends `deployment > cloudflare` alone to one. This uses GitHub's own runner for a
+  tag, which holds the key of production, and leaves the rest on `runs_on`:
+
+  ```yaml
+      runs_on: '["self-hosted"]'
+      deployment_runs_on: "${{ github.ref_type == 'tag' && '[\"ubuntu-latest\"]' || '' }}"
+  ```
+
+  Empty, the default, publishes where everything else runs. The job brings its own Node and `wrangler`;
+  from the runner it takes `bash`, `git`, `curl` and `jq`.
+- `wrangler` is never one that the runner already has. It comes from
+  `global/scripts/deploy/cloudflare/wrangler/package-lock.json`, which names every package below it with
+  its checksum, and no install script runs. `WRANGLER_CLI_SPEC` in `build_env` names another version,
+  without that lock. Node, npm and the other tools are still the runner's: only a runner that is thrown
+  away protects those. To take a newer `wrangler`, change the version in `package.json` there and run
+  `npm install --package-lock-only --ignore-scripts` in that folder.
+  Look first whether the new `bin/wrangler.js` starts only its own `cli.js`: older versions handed over
+  to another `wrangler` that they found in the `node_modules` of the project.
+  `dependency-updates.yaml` asks OSV.dev about every package in that lock. A known vulnerability turns it
+  red, and a newer `wrangler` is only named in its report. `overrides` in `package.json` takes the fixed
+  version of a package that `wrangler` itself still pins to an older one, as it does for `ws`; remove such
+  an entry when `wrangler` names that version or a newer one.
+
+The build reads the variables of the environment without recording a deployment. An environment with
+required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.
+The files are kept as an artifact for five days at most; without storage for artifacts nothing is published.
 
 One Worker gets one deployment at a time; of those that wait, GitHub keeps the newest and cancels the
 others. When its turn comes, or when somebody uses "Re-run failed jobs", a tag that a newer release
@@ -1544,7 +1624,7 @@ that passes nothing gets an empty variable. Every workflow composed on `dart.yam
 GitLab CI and Azure DevOps need no equivalent: a masked CI/CD or pipeline variable already reaches
 `DART_TEST_BUILD_COMMAND`.
 
-**Coverage on a pull request.** `tests > test:all` posts one sticky comment per pull request --
+**Coverage on a pull request.** `management > report:results` posts one sticky comment per pull request --
 the totals table, the floor it was judged against and the coverage of every source file the change
 touches -- updated in place on every push, and writes the same table to the job summary of every
 run. It is the parity the JavaScript pipelines carry through `vitest-coverage-report-action`. Dart
@@ -1556,10 +1636,10 @@ read-only whatever the caller grants), the posting step is a warning rather than
 table still lands in the job summary. GitLab CI and Azure DevOps need nothing of the kind: their
 merge-request widget and Code Coverage tab read the Cobertura report the same runner writes.
 
-**Test results on the Checks tab.** The same job publishes the suite as a `Test Results` check
+**Test results on the Checks tab.** That job also publishes the suite as a `Test Results` check
 run -- every test listed, every failure annotated at the line its stack trace names, on pushes
 and pull requests alike -- which is what `go.yaml` and `yarn.yaml` have published through
-`dorny/test-reporter` all along. It reads the runner's `test-results.json` through the action's
+`dorny/test-reporter` all along. `tests > test:all` hands over the runner's `test-results.json`, which is read through the action's
 Dart or Flutter parser (`dart-json` or `flutter-json`, picked by the toolchain the test action
 resolves and publishes as its `toolchain` output) rather than the JUnit through its experimental
 `java-junit` one, because `tojunit` records each suite's class name as the runner's absolute path
@@ -2384,6 +2464,7 @@ merged for you: the pull request is how you see the updates and decide.
 | Container images | does the pinned tag still resolve to the digest we pinned? | the digest the same tag resolves to now, once a scan shows the rebuild brings no new known vulnerability |
 | Binaries and packages | is there a newer version upstream? | the version, and every SHA-256 of the new release's assets |
 | Vendored files | is there a newer upstream release of a file copied here? | the file, upstream's change re-merged onto this repository's adjustments |
+| The lock file of `wrangler` | does any package in it have a known vulnerability? is there a newer `wrangler`? | nothing: a person takes it, because only npm can write the file |
 | Inline copies | do the two copies of a value still agree? | every copy, so a template that cannot read the manifest is not left behind |
 | Go toolchain | is there a newer patch of the pinned Go line, and is the Go in use vulnerable? | the pin, every `go-version:` and `GoTool@0` input, and every `golang:<release>` image -- moved to the new release's tag at its digest, after a scan against the old image |
 | Image tags a pin names | is there a newer release of an image whose tag names one exact build, such as the SonarQube scanner? | the pin, and every copy of the image -- moved to the new release's tag at its digest, after a scan against the old image |
@@ -3786,6 +3867,24 @@ auto-creation requires an org-scoped token (`flyctl tokens create org --org <org
 every app in the organisation. Leave `FLY_ORG` unset to keep the tighter app-scoped token, one per
 environment, and create the apps deliberately.
 
+`deployment > flyio` runs with that token, so `flyctl` and `crane` are never ones that the runner already
+has. Each deploy downloads the pinned versions, compares them with their checksums and deletes them
+afterwards. A runner that is kept between jobs still shares one machine with the jobs before. So keep
+production's token away from it: give each environment the token of its own app, and send the deploy of a
+tag to a runner that is thrown away. This needs `FLY_ORG` unset and both apps created:
+
+```yaml
+    with:
+      runs_on: '["self-hosted"]'
+      deployment_runs_on: "${{ github.ref_type == 'tag' && '[\"ubuntu-latest\"]' || '' }}"
+      fly_app_name_var: 'FLY_APP_NAME'
+    secrets:
+      fly_api_token: "${{ github.ref_type == 'tag' && secrets.FLY_PRODUCTION_TOKEN || secrets.FLY_STAGING_TOKEN }}"
+```
+
+Keep the order of the two secrets. When production's is missing, a tag gets the token of staging, which
+cannot touch the production app. The other way round, staging would get production's.
+
 The app to create is named by `FLY_APP_NAME`, or by `app = "..."` in the committed `fly.toml` when
 that variable is unset — the same two sources the deploy itself uses, so the configuration
 `fly_app_name` documents as optional is not one where `FLY_ORG` quietly does nothing. When neither
@@ -3810,6 +3909,345 @@ an API key the script polls the deploy to a terminal state, and the job's status
 Set `DEPLOY_ENVIRONMENT` to anything other than `production` to get a preview/draft deploy where the
 provider supports one. Set `DEPLOY_DRY_RUN=true` to resolve and record the deploy command without
 performing it — this is how `make test ONLY=deploy-providers` exercises all five offline.
+
+## Amazon ECS on Fargate (`aws-ecs.yaml`)
+
+Releases an image that is already delivered to one or more services of Amazon ECS, and is red unless
+each service really runs what was released. GitHub Actions only: the sign-in is GitHub's short-lived
+identity, and there is no input for an access key.
+
+**Amazon's "stable" is not "released".** When a new version does not start, Amazon goes back to the old
+one and calls the service stable, so a step that waits for "stable" ends green with the old version
+running. This one follows its own deployment to the end and then compares the definition that runs with
+the one it registered. Something else than that is red, with the reason Amazon gave.
+
+### Who Owns What
+
+| The infrastructure code makes | This step changes |
+|---|---|
+| Cluster, network, roles, secrets, log groups, ECR repository | Images in the repository: one tag for each digest |
+| The service | Only its task definition, its way of changing when a `service.json` gives one, and its number of copies when `desired_count` gives one |
+| The function that moves the address, when there is no balancer | Nothing: it calls the function |
+
+The infrastructure code must therefore **ignore changes of `task_definition` and `desired_count`** of the
+service, and of `deployment_configuration` when there is a `service.json`. Without that, its next run puts
+an old version back. The repository's clean-up rule must keep the images of the versions you may go back to.
+
+### The Files
+
+One folder for each environment, and in it one folder for each service or task, in the project's own
+repository:
+
+```
+.ci/ecs/staging/
+├── web/                      # the exact name of the ECS service
+│   ├── task-definition.json  # what `aws ecs register-task-definition --cli-input-json` reads
+│   └── service.json          # optional: {"deploymentConfiguration": {...}} and nothing else
+└── migrate/                  # a task that runs once before the change
+    ├── task-definition.json  # with its own command and its own secrets
+    └── run-task.json         # optional: {"networkConfiguration": {...}}; else the first service's
+```
+
+```json
+{
+  "family": "shop-web",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": { "cpuArchitecture": "ARM64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "shop-execution",
+  "containerDefinitions": [{
+    "name": "web",
+    "image": "<IMAGE>",
+    "stopTimeout": 90,
+    "environment": [{ "name": "LOG_LEVEL", "value": "info" }],
+    "secrets": [{ "name": "DATABASE_URL", "valueFrom": "/shop/DATABASE_URL" }]
+  }]
+}
+```
+
+`<IMAGE>` is the only place-holder, and it stands as the whole value. A role's short name and a parameter's
+name are enough, so no account number needs to be in the files. Refused before anything is asked:
+
+- a plain `environment` value under a name that looks like a secret, and a password inside an address. A
+  harmless name (`TOKEN_TTL`) goes on `plain_names`. The value is never shown, and neither is the definition;
+- a `stopTimeout` over 120 seconds, which is Fargate's limit;
+- another image without `@sha256:`;
+- a value that is still a mark to fill in, such as `<OPEN>`;
+- blue/green without a bake time, or rolling without its two percentages.
+
+**Check the files before the first release**, in every pull request, by the same rules and without signing in
+anywhere. It names every setting that looks like a secret, so you see at once which ones are missing in
+`plain_names`:
+
+```yaml
+  ecs-files:
+    runs-on: 'ubuntu-latest'
+    permissions: { contents: 'read' }
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/ecs-files@<commit>'
+        with:
+          directories: |
+            .ci/ecs/staging
+            .ci/ecs/production
+          plain_names: |
+            TOKEN_TTL
+```
+
+On your own machine, with a clone of this repository:
+
+```bash
+ECS_DIRECTORY='.ci/ecs/staging .ci/ecs/production' ECS_PLAIN_NAMES='TOKEN_TTL' \
+  <pipelines>/global/scripts/deploy/ecs/run.sh files
+```
+
+Hand both calls the same `plain_names`. Put a name on that list only after reading what the setting holds.
+
+Each service has its own way of changing:
+
+```json
+{ "deploymentConfiguration": { "strategy": "BLUE_GREEN", "bakeTimeInMinutes": 5, "minimumHealthyPercent": 100, "maximumPercent": 200 } }
+```
+
+```json
+{ "deploymentConfiguration": { "strategy": "ROLLING", "bakeTimeInMinutes": 0, "minimumHealthyPercent": 0, "maximumPercent": 100, "deploymentCircuitBreaker": { "enable": true, "rollback": true } } }
+```
+
+The second one is for a service that may never run twice: the old copy ends before the new one starts. Amazon
+refuses it while the service has Availability Zone rebalancing, so the infrastructure code must turn that off
+(`availability_zone_rebalancing = "DISABLED"`).
+
+Write every field. One that is left out keeps the value the service has: a rolling change without
+`bakeTimeInMinutes` can wait for the minutes of an earlier blue/green setting.
+
+### Usage
+
+It builds nothing and repeats no check, so it is a job of its own beside the workflow that delivers the
+image. With `go-flyio.yaml`, one run releases the same image to both hosts, which is what a move needs:
+
+```yaml
+on:
+  push:
+    branches: ['main']
+    tags: ['*']
+  workflow_dispatch:
+    inputs:
+      ecs_image:
+        description: 'Go back: the older image. Start the run on the older tag.'
+        required: false
+
+# Never cancel a run of `main`, of a tag or of a dispatch: a one-time task may be changing the database.
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    if: "!inputs.ecs_image"
+    uses: 'rios0rios0/pipelines/.github/workflows/go-flyio.yaml@<commit>'
+    # ... as before
+
+  ecs:
+    needs: ['pipeline']
+    # Also after a failed deployment to the other host: a called workflow that failed still hands its image
+    # on, and it has one only when every check before the delivery passed. The run stays red, and each
+    # job says what it did.
+    if: "!cancelled() && (needs.pipeline.outputs.image != '' || inputs.ecs_image != '')"
+    permissions:
+      contents: 'read'
+      checks: 'read'
+      packages: 'read'
+      id-token: 'write'
+    uses: 'rios0rios0/pipelines/.github/workflows/aws-ecs.yaml@<commit>'
+    with:
+      image: ${{ inputs.ecs_image || needs.pipeline.outputs.image }}
+      directory: ${{ github.ref_type == 'tag' && '.ci/ecs/production' || '.ci/ecs/staging' }}
+      services: |
+        web
+        worker
+      run_once: 'migrate'
+      desired_count: '1'
+      aws_region_var: 'AWS_REGION'
+      aws_role_var: 'AWS_RELEASE_ROLE'
+      ecs_cluster_var: 'ECS_CLUSTER'
+      ecr_repository_var: 'ECR_REPOSITORY'
+      check_url_var: 'ECS_CHECK_URL'
+      allow_rollback: ${{ inputs.ecs_image != '' }}
+```
+
+A name ending in `_var` is the name of a variable of the GitHub environment (`production` on a tag,
+`staging` otherwise). An input that is empty, or a named variable that is not set, ends the job with a
+sentence that names it.
+
+A tag is released only when its commit is in the default branch (`require_default_branch`, on by default here).
+
+Use `go-docker.yaml` in place of `go-flyio.yaml` when there is one host. Any other workflow that hands on a
+pushed image works the same way.
+
+**What runs, in order:**
+
+1. The files are checked, before the sign-in.
+2. The image is copied to ECR with `crane`, by digest and never rebuilt, all its platforms or the one in
+   `image_platform`. Nothing is copied when the digest is already there.
+3. The one-time task runs, and its **exit code** decides. "Stopped" alone is no success, and a task that never
+   started is a failure. Nothing is replaced when it fails, and no other definition was registered yet. Past
+   `run_once_timeout` the release is red and the task is **not** stopped; the next release waits for it.
+4. The definitions of the services are registered. This has a price for a one-time task that is a database
+   migration: if Amazon refuses a service's definition, the migration has already run. The old version goes on
+   running, so a migration must leave a database that both versions can read.
+5. All services change. Nothing is forced.
+6. With `address_function` or `check_url`, the public address is checked as soon as the new copy runs,
+   while the old one still does. When it does not answer in time, the step asks Amazon to go back.
+7. What runs is compared with what was registered.
+8. Only when every service was released, the ones in `definitions` are registered, which have no service and are
+   not started. Whoever starts the newest one never gets the version of a release that failed.
+
+**Nothing that a program said is in the run.** Of the one-time task it has the exit code, Amazon's reason and the
+exact command that reads the log at Amazon; of the public address and the function, whether they agreed. An error
+of a database can carry a person's data. `show_log: true` shows the log, for a product without any, and only then
+the role needs `logs:GetLogEvents`.
+
+**On a release tag, the image is the one of that version.** Its registry must have the same digest under the tag
+`<version>`, as `go-docker.yaml` pushes it, or nothing is changed. `allow_other_version: true` is for an image that
+is published under another name.
+
+**A cancelled run orders nothing.** Amazon goes on with the change, and its own guard decides how it ends. The last
+step says what runs, gives a service that was started for the check only its zero copies back, and prints the exact
+commands to go back. Amazon does not know your `check_url`: after a cancelled run nobody has asked it.
+
+**How long a start may take.** `address_timeout` (240 seconds) counts from the moment the new copy *runs*, not
+from the moment it is healthy. A program that migrates its database when it starts must be healthy, and the
+address moved, within that time, or the step goes back in the middle of the migration. Raise it together with
+`startPeriod` of the container's health check (300 seconds at most), and keep the bake time longer.
+
+**Count three copies.** In a release that goes wrong, three can run at once: the old one, the sick one that is
+still ending, and the next try. Whoever shares a database counts its connections times three.
+
+**All waits fit in one sign-in.** The one-time task (900 seconds), the change (1200), the address (240), going
+back (600), the copy of the image (300) and the short work around them (360) are one hour together, which is how
+long the sign-in to Amazon is good for. Limits that add up to more are refused at the start: past the sign-in the
+step could neither go back nor say what runs. For longer ones raise `aws_role_duration`, and the role's longest
+session with it.
+
+When one of several services fails, the job is red, the others are still followed to their end, and the
+summary says which version each one runs. The outputs `before`, `after` and `definitions` are JSON, without
+the account's number, because GitHub drops an output that holds a masked value.
+
+**A service with zero copies proves nothing**, and Amazon calls it stable at once. So it is refused, before
+anything is changed, unless `desired_count` gives a number (one for all, or `<service>=<number>` lines) or
+`check_stopped` asks for one copy during the check only. An empty `desired_count` leaves every number alone.
+
+### Without a Balancer: `address_function`
+
+A Lambda function of yours moves the DNS record to the new copy. The step calls it with
+
+```json
+{ "source": "release", "cluster": "<name>", "service": "<name>", "taskDefinition": "<ARN of the new definition>" }
+```
+
+and reads two fields of its answer, both for what the record holds **now**:
+
+```json
+{ "taskDefinitions": ["<ARN>"], "addresses": ["192.0.2.10"] }
+```
+
+It asks again until `taskDefinitions` is exactly the new one. Then `check_url` must answer 200 at each of
+`addresses`, with its certificate checked as always, and once more by its name alone. The name by itself is no
+proof: a resolver may remember the old address, and the old copy, which still runs, answers well. Keep
+`address_timeout` shorter than the bake time.
+
+### Going Back
+
+Start the workflow by hand **on the older tag**, with that version's image:
+
+```bash
+gh workflow run <workflow>.yaml --ref 1.4.2 -f ecs_image=ghcr.io/<owner>/<repository>:1.4.2
+```
+
+The run takes the definitions of that tag, its one-time task included, and every service goes back. It builds
+nothing and repeats no check. The workflow file of that tag is the one that runs, so this works for tags
+made after the call above was added. The one-time task of an older version must be able to run against the
+newer database, or end well without doing anything.
+
+A caller that uses `deployment_required_checks` leaves it empty for such a run. GitHub deletes the checks of a commit
+after the repository's retention, a run that skips the pipeline records none of them again, and the way back
+would be refused for that.
+
+**When your own check after the release fails**, call the workflow again with the release's output `before`:
+
+```yaml
+  ecs-back:
+    needs: ['ecs', 'my-check']
+    if: "!cancelled() && needs.ecs.result == 'success' && needs.my-check.result == 'failure'"
+    permissions: { contents: 'read', checks: 'read', packages: 'read', id-token: 'write' }
+    uses: 'rios0rios0/pipelines/.github/workflows/aws-ecs.yaml@<commit>'
+    with:
+      before: ${{ needs.ecs.outputs.before }}
+      # and the same `aws_*`, `ecs_cluster*`, `address_*` and `check_url*` as above
+```
+
+Every service goes back to the definition it ran before, which Amazon still has, and is followed to its end in the
+same way. No image, file or one-time task is used. A way back that fails ends red and orders nothing more. Two
+things stay as the release left them: the number of copies, and the newest revision of the `definitions` without a
+service. Keep the `concurrency:` of the example above, so that no other release comes in between.
+
+### The Role
+
+One role for each environment, trusted only for that environment of that repository:
+
+```json
+{
+  "Effect": "Allow",
+  "Principal": { "Federated": "arn:aws:iam::<account>:oidc-provider/token.actions.githubusercontent.com" },
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": { "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub": "<prefix>:environment:<environment>"
+  } }
+}
+```
+
+**Ask for the prefix, do not guess it.** It is `repo:<owner>/<name>` for older repositories. GitHub gives a
+repository made after 15 July 2026 one with the numbers of owner and repository,
+`repo:<owner>@<number>/<name>@<number>`, and there the short form never matches:
+
+```bash
+gh api repos/<owner>/<name>/actions/oidc/customization/sub
+```
+
+**Where the job runs, and what its keys can do.** By default on one of GitHub's own machines (`ubuntu-latest`),
+which is thrown away after the job. Keep it there: whoever shares a machine of your own with this job could
+use its sign-in to Amazon while it is good. So do not hand `runs_on` a shared runner. GitHub's token in this
+job can only read (`contents`, `checks`, `packages`). `id-token: write` lets the job ask GitHub for its
+identity and writes nothing in the repository. The sign-in to Amazon ends by itself after `aws_role_duration`.
+
+**What may release.** The action refuses, before its checkout, every run that was not started by a push or by
+hand, and every ref that is neither the default branch nor a release tag (`1.2.3`, `v1.2.3-rc.1`). So neither a
+pull request, one from a fork included, nor an unmerged branch started by hand is ever released, also when the
+caller's own `if:` is wrong.
+
+That guard is in code, and somebody who can push a branch can write a workflow without it. Limit the
+environment to the branch and the tags that may release, in its settings on GitHub: the role trusts
+the environment, and not the branch. The role's longest session must be at least `aws_role_duration` (3600
+seconds). Its permissions, with `R` the region, `A` the account and `C` the cluster:
+
+| Action | Resource |
+|---|---|
+| `ecr:GetAuthorizationToken` | `*` |
+| `ecr:DescribeRepositories`, `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` | the repository |
+| `ecs:RegisterTaskDefinition` | `arn:aws:ecs:R:A:task-definition/<family>:*`, for each family |
+| `ecs:DescribeServices`, `ecs:UpdateService`, `ecs:ListServiceDeployments` | `arn:aws:ecs:R:A:service/C/<service>` |
+| `ecs:DescribeServiceDeployments`, `ecs:StopServiceDeployment` | the service, and `arn:aws:ecs:R:A:service-deployment/C/<service>/*` |
+| `ecs:DescribeServiceRevisions` | the service, and `arn:aws:ecs:R:A:service-revision/C/<service>/*` |
+| `iam:PassRole` | the execution role and the task roles, when `iam:PassedToService` is `ecs-tasks.amazonaws.com` |
+| `lambda:InvokeFunction` | the function, with `address_function` |
+| `ecs:RunTask`, with `run_once` | `arn:aws:ecs:R:A:task-definition/<its family>:*`, when `ecs:cluster` is the cluster |
+| `ecs:ListTasks`, with `run_once` | `*`, when `ecs:cluster` is the cluster |
+| `ecs:DescribeTasks`, with `run_once` | `arn:aws:ecs:R:A:task/C/*` |
+| `logs:GetLogEvents`, only with `show_log` | `arn:aws:logs:R:A:log-group:<group>:log-stream:*` |
+
+`ecs:DescribeTaskDefinition` is not needed: it cannot be limited to one family, and it shows every setting.
 
 ## Container Images
 

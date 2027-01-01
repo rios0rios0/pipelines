@@ -67,7 +67,8 @@ terra_test_root_dirs() {
 # A `*.tftest.json` is reported, not read -- this check parses HCL only -- and
 # a file that cannot be read is reported too, so the check fails closed.
 terra_test_root_apply_runs() {
-  for terra_test_file in "$1"/*.tftest.hcl "$1"/tests/*.tftest.hcl; do
+  terra_test_root="$1"
+  for terra_test_file in "${terra_test_root}"/*.tftest.hcl "${terra_test_root}"/tests/*.tftest.hcl; do
     [ -f "${terra_test_file}" ] || continue
     # shellcheck disable=SC2094 # only read: the name reaches awk for the report, nothing writes the file
     TERRA_TEST_FILE="${terra_test_file}" LC_ALL=C awk '
@@ -205,7 +206,7 @@ terra_test_root_apply_runs() {
       }
     ' < "${terra_test_file}" || printf '%s: could not be read\n' "${terra_test_file}"
   done
-  for terra_test_file in "$1"/*.tftest.json "$1"/tests/*.tftest.json; do
+  for terra_test_file in "${terra_test_root}"/*.tftest.json "${terra_test_root}"/tests/*.tftest.json; do
     [ -f "${terra_test_file}" ] || continue
     printf '%s: a JSON test file, which this check cannot read; write it as .tftest.hcl\n' "${terra_test_file}"
   done

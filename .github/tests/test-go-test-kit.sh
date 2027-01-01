@@ -24,7 +24,7 @@ PASSED=0
 
 echo "[test-go-test-kit] testing the unit phase's test-kit selection..." >&2
 
-if [ ! -f "$RUN_SH" ]; then
+if [[ ! -f "$RUN_SH" ]]; then
     echo "[test-go-test-kit] FAIL: runner not found at $RUN_SH" >&2
     exit 1
 fi
@@ -43,7 +43,7 @@ fail() { EXIT_CODE=1; echo "[test-go-test-kit] FAIL: $1" >&2; }
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -90,7 +90,7 @@ package doubles
 
 func Written() string { return "double" }
 EOF
-    if [ "$verdict" = "pass" ]; then
+    if [[ "$verdict" = "pass" ]]; then
         cat > "$dir/test/doubles/double_test.go" << 'EOF'
 package doubles
 
@@ -188,7 +188,7 @@ check "the kit's test runs once" \
     "$(grep -c 'name="TestKitDouble"' "$KITONLY/junit.xml" 2> /dev/null)" "1"
 
 echo "" >&2
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-test-kit] all $PASSED checks passed" >&2
 else
     echo "[test-go-test-kit] failures detected ($PASSED checks passed)" >&2

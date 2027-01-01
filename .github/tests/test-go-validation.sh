@@ -163,7 +163,7 @@ if "$GO_TEST_RUN"; then
   if grep -q "pkg/utils" coverage.txt; then
     echo "✓ Untested package correctly included in coverage report"
   else
-    echo "✗ ERROR: Untested package missing from coverage report"
+    echo "✗ ERROR: Untested package missing from coverage report" >&2
     exit 1
   fi
 else
@@ -267,7 +267,7 @@ if "$GO_TEST_RUN"; then
   if grep -q "pkg/utils" coverage.txt; then
     echo "✓ Untested package correctly included in coverage report"
   else
-    echo "✗ ERROR: Untested package missing from coverage report"
+    echo "✗ ERROR: Untested package missing from coverage report" >&2
     exit 1
   fi
 else
@@ -423,9 +423,9 @@ if "$GO_TEST_RUN"; then
   
   # Verify that test packages are NOT included in coverage
   if cat coverage.txt | grep -q "/test/domain/\|/test/infrastructure/\|\.go:.*test/"; then
-    echo "✗ ERROR: Test packages incorrectly included in coverage report"
-    echo "Coverage content:"
-    cat coverage.txt
+    echo "✗ ERROR: Test packages incorrectly included in coverage report" >&2
+    echo "Coverage content:" >&2
+    cat coverage.txt >&2
     exit 1
   else
     echo "✓ Test packages correctly excluded from coverage report"
@@ -435,7 +435,7 @@ if "$GO_TEST_RUN"; then
   if cat coverage.txt | grep -q "/cmd/app/\|/internal/service/"; then
     echo "✓ Production packages correctly included in coverage report"
   else
-    echo "✗ ERROR: Production packages missing from coverage report"
+    echo "✗ ERROR: Production packages missing from coverage report" >&2
     exit 1
   fi
 else
@@ -510,7 +510,7 @@ if "$GO_TEST_RUN" > "$FALLBACK_LOG" 2>&1; then
   if grep -q "falling back to ./..." "$FALLBACK_LOG"; then
     echo "✓ Runner logged the ./... fallback"
   else
-    echo "✗ ERROR: Runner did not log the ./... fallback"
+    echo "✗ ERROR: Runner did not log the ./... fallback" >&2
     exit 1
   fi
 
@@ -518,7 +518,7 @@ if "$GO_TEST_RUN" > "$FALLBACK_LOG" 2>&1; then
   if grep -q "calculator.go" coverage.txt; then
     echo "✓ Root package discovered via ./... fallback and included in coverage"
   else
-    echo "✗ ERROR: Root package missing from coverage report"
+    echo "✗ ERROR: Root package missing from coverage report" >&2
     exit 1
   fi
 else

@@ -40,7 +40,7 @@ assert_true() {
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -163,7 +163,7 @@ run_scan() {
   echo "$record"
 }
 
-record_of() { cat "$1/$2" 2>/dev/null; }
+record_of() { local directory="$1" record_name="$2"; cat "$directory/$record_name" 2>/dev/null; }
 
 echo "Testing what a Go CodeQL scan's build does to the pipelines checkout..."
 echo ""
@@ -202,4 +202,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

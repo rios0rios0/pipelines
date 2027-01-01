@@ -259,6 +259,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -275,6 +277,8 @@ jobs:
     name: 'code-check > style:golangci-lint'
     # Its own selector, falling back to the pipeline's: see `lint_runs_on`.
     runs-on: ${{ fromJSON(inputs.lint_runs_on || inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/10-code-check/golangci-lint@main'
     if: "!startsWith(github.ref, 'refs/tags/')"
@@ -282,6 +286,8 @@ jobs:
   code_check-docs_openapi_sync:
     name: 'code-check > docs:openapi-sync'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/10-code-check/openapi-sync@main'
         with:
@@ -296,6 +302,8 @@ jobs:
   code_check-cross_compile:
     name: 'code-check > quality:cross-compile'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/10-code-check/cross-compile@main'
     if: "inputs.cross_compile && !startsWith(github.ref, 'refs/tags/')"
@@ -308,6 +316,8 @@ jobs:
   code_check-quality_migration_order:
     name: 'code-check > quality:migration-order'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/10-code-check/migration-order@main'
     if: "github.event_name == 'pull_request'"
@@ -328,6 +338,8 @@ jobs:
     # Its own selector, falling back to the pipeline's: see `codeql_runs_on`. An empty string is
     # falsy in an expression, so the default leaves this job wherever every other job runs.
     runs-on: ${{ fromJSON(inputs.codeql_runs_on || inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/codeql@main'
         with:
@@ -340,6 +352,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -350,6 +364,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order' ]
@@ -360,6 +376,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order' ]
@@ -368,6 +386,8 @@ jobs:
   security-sca_govulncheck:
     name: 'security > sca:govulncheck'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/20-security/govulncheck@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order' ]
@@ -379,6 +399,8 @@ jobs:
     name: 'tests > test:all'
     # Its own selector, falling back to the pipeline's: see `tests_runs_on`.
     runs-on: ${{ fromJSON(inputs.tests_runs_on || inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/golang/stages/30-tests/all@main'
         with:
@@ -392,16 +414,11 @@ jobs:
           test_selection: "${{ inputs.test_selection }}"
           race: "${{ inputs.race }}"
 
-      - name: 'Test Results'
-        if: "always() && hashFiles('junit.xml') != ''"
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          name: 'Test Results'
-          path: 'junit.xml'
-          reporter: 'java-junit'
-          # A narrowed run of a documentation-only change tests nothing, and its empty report is
-          # the expected outcome; every full run still fails on an empty one.
-          fail-on-empty: "${{ inputs.test_selection != 'affected' }}"
+          test_results: 'junit.xml'
 
       - name: 'Upload Coverage Report'
         if: "always() && hashFiles('coverage.txt') != ''"
@@ -427,6 +444,8 @@ jobs:
     name: "tests > test:${{ inputs.extra_test_name }}"
     # Its own selector, falling back to the pipeline's, like `security > sast:codeql`.
     runs-on: ${{ fromJSON(inputs.extra_test_runs_on || inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     # Bounded, as the consumer jobs it replaces were (20 minutes each): a hung test on a Windows
     # runner otherwise holds it for the platform's six hours while delivery waits.
     timeout-minutes: 30
@@ -448,6 +467,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -460,6 +481,8 @@ jobs:
   management-report_sonarqube:
     name: 'management > report:sonarqube'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     container:
       image: 'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84'
     needs: [ 'tests-test_all', 'tests-test_extra', 'tests-test_pyramid' ]
@@ -490,6 +513,20 @@ jobs:
           SONAR_TOKEN: ${{ secrets.sonar_token }}
 
 
+  # Writes the checks, the comments and the alerts of the jobs above, which can only read. It runs no
+  # code of the project. It names no rights of its own: GitHub refuses the whole run of a caller that
+  # grants less than a job names, so it takes what the caller gives and publishes what that allows.
+  # Nothing waits for its verdict, and a part that is refused turns yellow.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    needs: [ 'security-sast_codeql', 'tests-test_all', 'tests-test_extra', 'tests-test_pyramid' ]
+    if: "!cancelled() && ((inputs.codeql_upload != 'never' && needs.security-sast_codeql.result != 'skipped') || needs.tests-test_all.result != 'skipped') && !startsWith(github.ref, 'refs/tags/')"
+    continue-on-error: true
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/35-management/publish-results@main'
+
   # The pipeline's one required check. It needs every other job of this file, so it concludes last,
   # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
   # off a pull request, an opt-in check, every job on a tag) passes. `always()`, never
@@ -501,7 +538,7 @@ jobs:
     name: 'gate'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_govulncheck', 'tests-test_all', 'tests-test_extra', 'tests-test_pyramid', 'management-report_sonarqube' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_golangci_lint', 'code_check-docs_openapi_sync', 'code_check-cross_compile', 'code_check-quality_migration_order', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_govulncheck', 'tests-test_all', 'tests-test_extra', 'tests-test_pyramid', 'management-report_sonarqube', 'management-report_results' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -551,6 +588,6 @@ jobs:
 #   workflow_dispatch:
 #
 # permissions:
-#   checks: 'write' # code_check-style_golangci_lint, tests-test_all (test results annotations)
-#   security-events: 'write' # security-sast_codeql
+#   checks: 'write' # management-report_results (test results annotations)
+#   security-events: 'write' # management-report_results (code scanning)
 #   actions: 'read' # security-sast_codeql (required only on a private repository)

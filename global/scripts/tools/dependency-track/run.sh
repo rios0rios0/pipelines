@@ -172,8 +172,8 @@ bomUploadUrl="$baseUrl/api/v1/bom"
 # Is this ref a merge/pull request? Positively identifiable everywhere.
 dt_is_pull_request() {
   [ -n "${CI_MERGE_REQUEST_IID:-}" ] && return 0
-  case "${BUILD_SOURCEBRANCH:-}" in refs/pull/*) return 0 ;; esac
-  case "${GITHUB_REF:-}" in refs/pull/*) return 0 ;; esac
+  case "${BUILD_SOURCEBRANCH:-}" in refs/pull/*) return 0 ;; *) ;; esac
+  case "${GITHUB_REF:-}" in refs/pull/*) return 0 ;; *) ;; esac
   [ "${BUILD_REASON:-}" = 'PullRequest' ] && return 0
   return 1
 }
@@ -186,8 +186,8 @@ dt_is_release_ref() {
 
   # Tags are unambiguous on all three platforms.
   [ -n "${CI_COMMIT_TAG:-}" ] && return 0
-  case "${BUILD_SOURCEBRANCH:-}" in refs/tags/*) return 0 ;; esac
-  case "${GITHUB_REF:-}" in refs/tags/*) return 0 ;; esac
+  case "${BUILD_SOURCEBRANCH:-}" in refs/tags/*) return 0 ;; *) ;; esac
+  case "${GITHUB_REF:-}" in refs/tags/*) return 0 ;; *) ;; esac
 
   # GitLab publishes the default branch, so a branch build is decidable.
   if [ -n "${CI_COMMIT_BRANCH:-}" ] && [ -n "${CI_DEFAULT_BRANCH:-}" ]; then

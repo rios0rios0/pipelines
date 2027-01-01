@@ -8,6 +8,9 @@ import (
 	"github.com/rios0rios0/pipelines/global/scripts/languages/terraform/internal/text"
 )
 
+// modulePrefix starts the address of a module.
+const modulePrefix = "module."
+
 var (
 	moduleDeclaration   = regexp.MustCompile(`(?m)^module` + text.Space + `+"([^"]+)"` + text.Space + `*\{`)
 	resourceDeclaration = regexp.MustCompile(
@@ -33,7 +36,7 @@ func MainPositions(mains []string) map[string]int {
 		}
 		var declarations []declaration
 		for _, match := range moduleDeclaration.FindAllStringSubmatchIndex(source, -1) {
-			declarations = append(declarations, declaration{match[0], "module." + source[match[2]:match[3]]})
+			declarations = append(declarations, declaration{match[0], modulePrefix + source[match[2]:match[3]]})
 		}
 		for _, match := range resourceDeclaration.FindAllStringSubmatchIndex(source, -1) {
 			declarations = append(declarations,
@@ -74,7 +77,7 @@ func SortMains(names []string) {
 func anchor(output string, positions map[string]int) (int, bool) {
 	best, offset, found := 0, -1, false
 	if at, name, ok := moduleReference(output); ok {
-		if position, known := positions["module."+name]; known {
+		if position, known := positions[modulePrefix+name]; known {
 			best, offset, found = position, at, true
 		}
 	}
@@ -92,13 +95,12 @@ func anchor(output string, positions map[string]int) (int, bool) {
 
 // moduleReference is the first `module.<name>` that starts a word.
 func moduleReference(source string) (int, string, bool) {
-	const prefix = "module."
-	for at := strings.Index(source, prefix); at >= 0; {
-		nameEnd := spanName(source, at+len(prefix))
-		if text.WordBoundaryBefore(source, at) && nameEnd > at+len(prefix) {
-			return at, source[at+len(prefix) : nameEnd], true
+	for at := strings.Index(source, modulePrefix); at >= 0; {
+		nameEnd := spanName(source, at+len(modulePrefix))
+		if text.WordBoundaryBefore(source, at) && nameEnd > at+len(modulePrefix) {
+			return at, source[at+len(modulePrefix) : nameEnd], true
 		}
-		next := strings.Index(source[at+1:], prefix)
+		next := strings.Index(source[at+1:], modulePrefix)
 		if next < 0 {
 			break
 		}

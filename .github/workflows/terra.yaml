@@ -54,6 +54,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -63,6 +65,8 @@ jobs:
   code_check-style_terra_format:
     name: 'code-check > style:terra-format'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -142,6 +146,8 @@ jobs:
   code_check-style_tflint:
     name: 'code-check > style:tflint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -201,6 +207,8 @@ jobs:
   code_check-style_order_check:
     name: 'code-check > style:order-check'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     env:
       REPORT_PATH: 'build/reports'
     steps:
@@ -283,6 +291,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -294,6 +304,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_terra_format', 'code_check-style_tflint', 'code_check-style_order_check' ]
@@ -308,6 +320,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_terra_format', 'code_check-style_tflint', 'code_check-style_order_check' ]
@@ -326,6 +340,8 @@ jobs:
   security-sast_checkov:
     name: 'security > sast:checkov'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/checkov@main'
         with:
@@ -351,6 +367,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     env:
       REPORT_PATH: 'build/reports'
       TERRA_TEST_ROOTS: ${{ inputs.terra_test_roots }}
@@ -436,7 +454,7 @@ jobs:
           path=""
           if [ -f "${tests_dir}/go.mod" ]; then
             # `go 1.25` means 1.25.0, but `sort -V` orders 1.25 before 1.25.0.
-            full() { case "$1" in *.*.*) echo "$1" ;; *.*) echo "$1.0" ;; *) echo "$1" ;; esac; }
+            full() { local version="$1"; case "$version" in *.*.*) echo "$version" ;; *.*) echo "$version.0" ;; *) echo "$version" ;; esac; }
             # setup-go reads the `toolchain` directive first, then `go`.
             wanted="$(awk '$1 == "toolchain" { sub(/^go/, "", $2); print $2; exit }' "${tests_dir}/go.mod")"
             [ -n "${wanted}" ] || wanted="$(awk '$1 == "go" { print $2; exit }' "${tests_dir}/go.mod")"
@@ -525,6 +543,8 @@ jobs:
   tests-test_validate:
     name: 'tests > test:validate'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     env:
       REPORT_PATH: 'build/reports'
       VALIDATE_ROOTS: ${{ inputs.validate_roots }}
@@ -622,6 +642,8 @@ jobs:
   tests-test_structural:
     name: 'tests > test:structural'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     env:
       REPORT_PATH: 'build/reports'
     steps:
@@ -706,6 +728,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:

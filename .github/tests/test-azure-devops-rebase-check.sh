@@ -42,10 +42,10 @@ check() {
     printf '%s\n' "rc=${RC:-unset}" "${OUT:-}" | sed 's/^/        /'
   fi
 }
-exited() { [[ "$RC" -eq "$1" ]]; }
-has() { [[ "$1" == *"$2"* ]]; }
-lacks() { [[ "$1" != *"$2"* ]]; }
-absent() { ! grep -qE -- "$1" "$2"; }
+exited() { local status="$1"; [[ "$RC" -eq "$status" ]]; }
+has() { local text="$1" needle="$2"; [[ "$text" == *"$needle"* ]]; }
+lacks() { local text="$1" needle="$2"; [[ "$text" != *"$needle"* ]]; }
+absent() { local pattern="$1" file="$2"; ! grep -qE -- "$pattern" "$file"; }
 
 SANDBOX="$(mktemp -d)" || exit 1
 trap 'rm -rf "$SANDBOX"' EXIT
@@ -115,10 +115,11 @@ REBASED_SHA="$("$REAL_GIT" -C "$SEED" rev-parse 'feat/rebased')"
 # checkout <dir> <ref>: what the agent does for a pull request build -- every branch and the merge
 # ref fetched with no credentials kept, then the merge ref checked out detached.
 checkout() {
-  "$REAL_GIT" init -q "$1" || return 1
-  "$REAL_GIT" -C "$1" remote add origin "$ORIGIN" || return 1
-  "$REAL_GIT" -C "$1" fetch -q --force --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' "+$2:refs/remotes/${2#refs/}" || return 1
-  "$REAL_GIT" -C "$1" checkout -q --force "refs/remotes/${2#refs/}"
+  local directory="$1" ref="$2"
+  "$REAL_GIT" init -q "$directory" || return 1
+  "$REAL_GIT" -C "$directory" remote add origin "$ORIGIN" || return 1
+  "$REAL_GIT" -C "$directory" fetch -q --force --no-tags --prune origin '+refs/heads/*:refs/remotes/origin/*' "+$ref:refs/remotes/${ref#refs/}" || return 1
+  "$REAL_GIT" -C "$directory" checkout -q --force "refs/remotes/${ref#refs/}"
 }
 
 # run_step <dir> [NAME=value ...]: runs the step in <dir> with the variables of a pull request build

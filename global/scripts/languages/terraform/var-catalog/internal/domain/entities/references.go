@@ -46,12 +46,12 @@ func stripLine(line string, inBlock bool) (string, bool) {
 		if inBlock {
 			// A block comment ends only outside a string; a `*/` inside one
 			// cannot close it, because it was never opened there.
-			if strings.HasPrefix(line[i:], "*/") {
-				inBlock = false
-				i += len("*/")
-				continue
+			closing := strings.Index(line[i:], "*/")
+			if closing < 0 {
+				break
 			}
-			i++
+			inBlock = false
+			i += closing + len("*/")
 			continue
 		}
 		current := line[i]

@@ -163,6 +163,8 @@ func (c *ApplyUpdatesCommand) prepare(task *entities.Task) {
 		plan, err = c.prepareAction(task)
 	case entities.GroupImage:
 		plan, err = c.prepareImage(task)
+	case entities.GroupLocked:
+		err = entities.Refuse("only npm can make a lock file new, so a person does it")
 	}
 	var refused *entities.RefusedError
 	switch {
@@ -535,6 +537,8 @@ func (c *ApplyUpdatesCommand) write(task *entities.Task, targets map[string]stri
 				task.Rewritten += count
 			}
 		}
+	case entities.GroupLocked:
+		// Never proposed, so there is nothing to write.
 	}
 	return nil
 }

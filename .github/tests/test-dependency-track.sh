@@ -25,6 +25,13 @@ set -e
 # is actually told rather than what the script looks like it says — the same
 # approach as .github/tests/test-dependency-check.sh.
 
+SENDS_LATEST='[[ "$ARGV" == *"isLatest=true"* ]]'
+NOTHING_SENT='[[ -z "$ARGV" ]]'
+EXITS_GREEN='[[ $RC -eq 0 ]]'
+API_HOST='example.test/api'
+RELEASE_TAG='v1.2.3'
+RULER='============================================================'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
 RUN_SH="$SCRIPTS_DIR/global/scripts/tools/dependency-track/run.sh"
@@ -183,31 +190,31 @@ BOM_SCOPED='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component"
 BOM_NO_COMPONENT='{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}'
 BOM_NO_VERSION='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"type":"application","name":"my-app"}},"components":[]}'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 1: a BOM with no metadata.component fails loudly'
-echo '============================================================'
+echo "$RULER"
 # `jq -r` prints the STRING `null` for a missing key, and `null` is a perfectly
 # valid project name — so this used to create a project literally called `null`
 # and keep updating it forever, with a green job every time.
 run_against_stub "$BOM_NO_COMPONENT"
 assert_true 'exits non-zero instead of uploading' '[[ $RC -ne 0 ]]'
-assert_true 'never calls curl' '[[ -z "$ARGV" ]]'
+assert_true 'never calls curl' "$NOTHING_SENT"
 assert_true 'names the missing field' '[[ "$STDOUT" == *"metadata.component.name"* ]]'
 assert_true 'never sends a project named null' '[[ "$ARGV" != *"projectName=null"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 2: the happy path sends the identity fields'
-echo '============================================================'
+echo "$RULER"
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
-assert_true 'exits zero' '[[ $RC -eq 0 ]]'
+assert_true 'exits zero' "$EXITS_GREEN"
 assert_true 'sends projectName' '[[ "$ARGV" == *"projectName=my-app"* ]]'
 assert_true 'sends projectVersion' '[[ "$ARGV" == *"projectVersion=7.8.0"* ]]'
 assert_true 'sends autoCreate' '[[ "$ARGV" == *"autoCreate=true"* ]]'
 assert_true 'sends the BOM file' '[[ "$ARGV" == *"bom=@build/reports/bom.json"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 3: the API key never reaches argv'
-echo '============================================================'
+echo "$RULER"
 # argv is world-readable through `ps` and /proc/<pid>/cmdline, which on a shared
 # or self-hosted runner means every other job on that host. Same rule the deploy
 # providers and the Dependency-Check runner already follow.
@@ -216,9 +223,9 @@ assert_true 'no X-Api-Key header on argv' '[[ "$ARGV" != *"X-Api-Key"* ]]'
 assert_true 'token is passed on stdin instead' '[[ "$CURL_STDIN" == *"X-Api-Key: fixture-token-placeholder"* ]]'
 assert_true 'stdin is a curl config header line' '[[ "$CURL_STDIN" == "header = "* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 4: the scoped-name normalisation is applied'
-echo '============================================================'
+echo "$RULER"
 # The GitLab inline curl used to skip this, so a scoped npm package uploaded as
 # `@org/app` from GitLab and `@org-app` from Azure — two projects, one app.
 run_against_stub "$BOM_SCOPED" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
@@ -245,9 +252,9 @@ run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main \
 assert_true 'override is normalised too' '[[ "$ARGV" == *"projectName=@org-override"* ]]'
 assert_true 'override keeps no raw slash' '[[ "$ARGV" != *"projectName=@org/override"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 4b: a token containing a line break is refused'
-echo '============================================================'
+echo "$RULER"
 # curl's config format is LINE-based, so a newline ends the `header = "..."`
 # directive regardless of quoting and everything after it parses as further
 # directives — `output = ...` to capture the response, another `header = ...`
@@ -260,30 +267,30 @@ echo '============================================================'
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main \
   "DEPENDENCY_TRACK_TOKEN=good"$'\n'"output = /tmp/pwned"
 assert_true 'exits non-zero' '[[ $RC -ne 0 ]]'
-assert_true 'never calls curl' '[[ -z "$ARGV" ]]'
+assert_true 'never calls curl' "$NOTHING_SENT"
 assert_true 'no injected directive reaches curl stdin' '[[ "$CURL_STDIN" != *"output = /tmp/pwned"* ]]'
 assert_true 'names the cause' '[[ "$STDOUT" == *"line break"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 5: isLatest is gated on the ref'
-echo '============================================================'
+echo "$RULER"
 # At most one version per name carries isLatest, and a collection project with
 # AGGREGATE_LATEST_VERSION_CHILDREN reads its metrics from that child. Asserting
 # it from every run moved the flag backwards onto older versions.
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
-assert_true 'GitLab default branch  -> isLatest=true' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'GitLab default branch  -> isLatest=true' "$SENDS_LATEST"
 
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=feature/x CI_DEFAULT_BRANCH=main
 assert_true 'GitLab feature branch  -> isLatest=false' '[[ "$ARGV" == *"isLatest=false"* ]]'
 
 run_against_stub "$BOM_OK" CI_COMMIT_TAG=v1.2.3
-assert_true 'GitLab tag             -> isLatest=true' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'GitLab tag             -> isLatest=true' "$SENDS_LATEST"
 
 run_against_stub "$BOM_OK" BUILD_SOURCEBRANCH=refs/tags/v1.2.3
-assert_true 'Azure tag              -> isLatest=true' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'Azure tag              -> isLatest=true' "$SENDS_LATEST"
 
 run_against_stub "$BOM_OK" GITHUB_REF=refs/tags/v1.2.3
-assert_true 'GitHub tag             -> isLatest=true' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'GitHub tag             -> isLatest=true' "$SENDS_LATEST"
 
 # Azure publishes no default-branch variable, so an unaided branch build cannot
 # be classified. It must still UPLOAD (silence is worse than an extra project)
@@ -293,43 +300,43 @@ assert_true 'Azure branch, unaided  -> uploads' '[[ "$ARGV" == *"projectName=my-
 assert_true 'Azure branch, unaided  -> isLatest=false' '[[ "$ARGV" == *"isLatest=false"* ]]'
 
 run_against_stub "$BOM_OK" BUILD_SOURCEBRANCH=refs/heads/main DEPENDENCY_TRACK_DEFAULT_BRANCH=refs/heads/main
-assert_true 'Azure branch + hint    -> isLatest=true' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'Azure branch + hint    -> isLatest=true' "$SENDS_LATEST"
 
 run_against_stub "$BOM_OK" BUILD_SOURCEBRANCH=refs/heads/main DEPENDENCY_TRACK_DEFAULT_BRANCH=main
-assert_true 'the hint accepts a bare branch name too' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'the hint accepts a bare branch name too' "$SENDS_LATEST"
 
 run_against_stub "$BOM_OK"
 assert_true 'no CI at all           -> isLatest=false' '[[ "$ARGV" == *"isLatest=false"* ]]'
 
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=feature/x CI_DEFAULT_BRANCH=main DEPENDENCY_TRACK_IS_LATEST=true
-assert_true 'an explicit override wins' '[[ "$ARGV" == *"isLatest=true"* ]]'
+assert_true 'an explicit override wins' "$SENDS_LATEST"
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 6: a merge/pull request never creates a project'
-echo '============================================================'
+echo "$RULER"
 # The single largest contributor to sprawl: a PR whose version file is already
 # bumped mints that version's project before the merge, and keeps it if the
 # merge never happens.
 run_against_stub "$BOM_OK" CI_MERGE_REQUEST_IID=42
-assert_true 'GitLab MR    -> skipped'    '[[ -z "$ARGV" ]]'
-assert_true 'GitLab MR    -> exit 0'     '[[ $RC -eq 0 ]]'
+assert_true 'GitLab MR    -> skipped'    "$NOTHING_SENT"
+assert_true 'GitLab MR    -> exit 0'     "$EXITS_GREEN"
 assert_true 'GitLab MR    -> says why'   '[[ "$STDOUT" == *"pull request"* ]]'
 
 run_against_stub "$BOM_OK" BUILD_REASON=PullRequest
-assert_true 'Azure PR     -> skipped'    '[[ -z "$ARGV" ]]'
+assert_true 'Azure PR     -> skipped'    "$NOTHING_SENT"
 
 run_against_stub "$BOM_OK" BUILD_SOURCEBRANCH=refs/pull/7/merge
-assert_true 'Azure PR ref -> skipped'    '[[ -z "$ARGV" ]]'
+assert_true 'Azure PR ref -> skipped'    "$NOTHING_SENT"
 
 run_against_stub "$BOM_OK" GITHUB_REF=refs/pull/7/merge
-assert_true 'GitHub PR    -> skipped'    '[[ -z "$ARGV" ]]'
+assert_true 'GitHub PR    -> skipped'    "$NOTHING_SENT"
 
 run_against_stub "$BOM_OK" CI_MERGE_REQUEST_IID=42 DEPENDENCY_TRACK_UPLOAD_ON_PULL_REQUEST=true
 assert_true 'the opt-in restores the upload' '[[ "$ARGV" == *"projectName=my-app"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 7: the collection parent is sent when configured'
-echo '============================================================'
+echo "$RULER"
 # BomResource.uploadBom resolves the parent ONLY inside its
 # `if (project == null && autoCreate)` branch — verified in both 4.14 and 5.0.5
 # — so these fields parent the projects this pipeline CREATES and can never
@@ -346,9 +353,9 @@ assert_true 'sends parentVersion when set' '[[ "$ARGV" == *"parentVersion=collec
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
 assert_true 'sends no parent by default' '[[ "$ARGV" != *"parentName="* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 8: identity overrides and the versionless case'
-echo '============================================================'
+echo "$RULER"
 run_against_stub "$BOM_OK" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main \
   DEPENDENCY_TRACK_PROJECT_NAME=override-name DEPENDENCY_TRACK_PROJECT_VERSION=override-version
 assert_true 'the name override wins'    '[[ "$ARGV" == *"projectName=override-name"* ]]'
@@ -358,21 +365,21 @@ assert_true 'the version override wins' '[[ "$ARGV" == *"projectVersion=override
 # to null and keeps ONE versionless project that every build updates — strictly
 # better than one project pinned to the literal version `null`.
 run_against_stub "$BOM_NO_VERSION" CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
-assert_true 'versionless BOM still uploads' '[[ $RC -eq 0 ]]'
+assert_true 'versionless BOM still uploads' "$EXITS_GREEN"
 assert_true 'versionless BOM warns'         '[[ "$STDOUT" == *"versionless"* ]]'
 assert_true 'never sends the literal null'  '[[ "$ARGV" != *"projectVersion=null"* ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 9: a missing BOM is skipped, not failed'
-echo '============================================================'
+echo "$RULER"
 # Consumers without a language-specific BOM generator hit this on every build.
 run_against_stub 'NO_BOM' CI_COMMIT_BRANCH=main CI_DEFAULT_BRANCH=main
-assert_true 'exits zero'      '[[ $RC -eq 0 ]]'
-assert_true 'never calls curl' '[[ -z "$ARGV" ]]'
+assert_true 'exits zero'      "$EXITS_GREEN"
+assert_true 'never calls curl' "$NOTHING_SENT"
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 10: cross-platform wiring parity'
-echo '============================================================'
+echo "$RULER"
 # A divergent second implementation is exactly what produced the duplication
 # this whole change exists to remove, and three files that are each valid YAML
 # on their own is something nothing else in CI would catch.
@@ -461,9 +468,9 @@ for f in "$SCRIPTS_DIR"/gitlab/*/stages/35-management/*.yaml; do
   fi
 done
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 11: a server that is briefly away is retried, nothing else is'
-echo '============================================================'
+echo "$RULER"
 # A restarting instance answers for a few minutes with no response at all, its
 # proxy's 502/503/504, or Cloudflare's 521 ("origin down"). On 2026-10-21 one
 # consuming instance went away for about two minutes, and the upload that
@@ -509,9 +516,9 @@ assert_true 'a non-integer knob warns' \
   '[[ "$STDOUT" == *"DEPENDENCY_TRACK_ATTEMPTS="*"using 5"* && "$STDOUT" == *"DEPENDENCY_TRACK_RETRY_DELAY="*"using 30"* ]]'
 assert_true 'and falls back to the default instead of giving up' '[[ $CALLS -eq 2 && $RC -eq 0 && "$SLEEPS" == "30" ]]'
 
-echo '============================================================'
+echo "$RULER"
 echo 'Test 12: one project per module, under the repository'"'"'s project'
-echo '============================================================'
+echo "$RULER"
 # A repository with no Go module at its root and several below it gets one BOM
 # per module (KI-08). Each is uploaded as the project its module path names, under
 # a project for the repository, which has to exist first: a child naming a parent
@@ -521,18 +528,20 @@ module_bom() {
 }
 # call_args <n>: the argv of the n-th call, one argument per line.
 call_args() {
-  printf '%s\n' "$ARGV_ALL" | awk -v n="$1" '/^=== end of call$/ { call++; next } call == n - 1 { print }'
+  local call_number="$1"
+  printf '%s\n' "$ARGV_ALL" | awk -v n="$call_number" '/^=== end of call$/ { call++; next } call == n - 1 { print }'
 }
 # field_of <n> <field>: the value the n-th call sent for a form field, or nothing.
 field_of() {
-  call_args "$1" | sed -n "s|^$2=||p" | head -n 1
+  local call_number="$1" field_name="$2"
+  call_args "$call_number" | sed -n "s|^$field_name=||p" | head -n 1
 }
 MODULE_BOMS=(
-  ['api']="$(module_bom 'example.test/api' 'v1.2.3')"
-  ['lib/tools']="$(module_bom 'example.test/lib/tools' 'v1.2.3')"
+  ['api']="$(module_bom "$API_HOST" "$RELEASE_TAG")"
+  ['lib/tools']="$(module_bom 'example.test/lib/tools' "$RELEASE_TAG")"
 )
 run_against_stub NO_BOM BUILD_SOURCEBRANCH=refs/tags/v1.2.3 BUILD_REPOSITORY_NAME=tenant-template
-assert_true 'the upload succeeds' '[[ $RC -eq 0 ]]'
+assert_true 'the upload succeeds' "$EXITS_GREEN"
 assert_true 'three uploads: the repository, then each module' '[[ $CALLS -eq 3 ]]'
 assert_true 'the repository'"'"'s project comes first, named after the repository' \
   '[[ "$(field_of 1 projectName)" == "tenant-template" ]]'
@@ -580,28 +589,28 @@ assert_true 'a refused module does not stop the others, and fails the job naming
   '[[ $RC -ne 0 && $CALLS -eq 3 && "$STDOUT" == *"did not take the BOM of: example.test-api"* ]]'
 
 MODULE_BOMS=(
-  ['api']="$(module_bom 'example.test/api' 'v1.2.3')"
-  ['copy']="$(module_bom 'example.test/api' 'v1.2.3')"
+  ['api']="$(module_bom "$API_HOST" "$RELEASE_TAG")"
+  ['copy']="$(module_bom "$API_HOST" "$RELEASE_TAG")"
 )
 run_against_stub NO_BOM CI_COMMIT_TAG=v1.2.3 CI_PROJECT_NAME=tenant-template
 assert_true 'two modules declaring one module path fail before any upload' \
   '[[ $RC -ne 0 && $CALLS -eq 0 && "$STDOUT" == *"two modules both declare"* ]]'
 
 MODULE_BOMS=(
-  ['api']="$(module_bom 'example.test/api' 'v1.2.3')"
+  ['api']="$(module_bom "$API_HOST" "$RELEASE_TAG")"
   ['nameless']='{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{},"components":[]}'
 )
 run_against_stub NO_BOM CI_COMMIT_TAG=v1.2.3 CI_PROJECT_NAME=tenant-template
 assert_true 'a module BOM without a name fails before any upload' \
   '[[ $RC -ne 0 && $CALLS -eq 0 && "$STDOUT" == *"has no .metadata.component.name"* ]]'
 
-MODULE_BOMS=(['api']="$(module_bom 'example.test/api' 'v1.2.3')")
+MODULE_BOMS=(['api']="$(module_bom "$API_HOST" "$RELEASE_TAG")")
 run_against_stub "$BOM_OK" CI_COMMIT_TAG=v1.2.3 CI_PROJECT_NAME=tenant-template
 assert_true 'a root bom.json wins over module BOMs left beside it' '[[ $RC -eq 0 && $CALLS -eq 1 && "$ARGV" == *"projectName=my-app"* ]]'
 MODULE_BOMS=()
 
 echo
-echo '============================================================'
+echo "$RULER"
 echo "Passed: $TESTS_PASSED  Failed: $TESTS_FAILED"
-echo '============================================================'
+echo "$RULER"
 [[ $TESTS_FAILED -eq 0 ]]

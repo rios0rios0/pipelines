@@ -204,8 +204,13 @@ func (c *checker) checkDefaultSteps(steps, fixture []*yamldoc.Node) {
 			}
 		}
 	}
-	for _, key := range keysOf(steps[0].Get("with"), fixture[0].Get("with")) {
-		got, expected := steps[0].Get("with").Get(key), fixture[0].Get("with").Get(key)
+	c.checkDefaultInputs(steps[0].Get("with"), fixture[0].Get("with"))
+}
+
+// checkDefaultInputs compares what the default job hands the action with the fixture, `files` aside.
+func (c *checker) checkDefaultInputs(inputs, fixture *yamldoc.Node) {
+	for _, key := range keysOf(inputs, fixture) {
+		got, expected := inputs.Get(key), fixture.Get(key)
 		if key == filesInput && got.Is(reference(filesInput)) {
 			continue
 		}
@@ -410,7 +415,11 @@ func (c *checker) checkSteps(jobs *yamldoc.Node) {
 			}
 		}
 	}
-	merged := jobs.Get(mergedJob).Get("steps").Items()
+	c.checkReports(reports, jobs.Get(mergedJob).Get("steps").Items())
+}
+
+// checkReports holds the merge to the steps the default job publishes its reports with.
+func (c *checker) checkReports(reports, merged []*yamldoc.Node) {
 	for index := 1; index < max(len(reports), len(merged)); index++ {
 		if index >= len(reports) || index >= len(merged) || reports[index].Repr() != merged[index].Repr() {
 			c.emitf(

@@ -42,7 +42,8 @@ trap cleanup EXIT
 COV="$TEST_DIR/terra-coverage"
 REPORTS="$TEST_DIR/terraform-reports"
 build() {
-  CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off go -C "$SCRIPTS_DIR" build -trimpath -o "$1" "$2"
+  local binary="$1" package="$2"
+  CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off go -C "$SCRIPTS_DIR" build -trimpath -o "$binary" "$package"
 }
 if ! build "$COV" ./global/scripts/languages/terraform/terra-test/coverage \
   || ! build "$REPORTS" ./internal/testsuites/terraform-reports; then

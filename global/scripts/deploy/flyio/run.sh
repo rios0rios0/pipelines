@@ -34,6 +34,7 @@ fi
 TOOL_NAME="deploy-flyio" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
 . "$SCRIPTS_DIR/global/scripts/deploy/common.sh"
 . "$SCRIPTS_DIR/global/scripts/shared/build-version.sh"
+. "$SCRIPTS_DIR/global/scripts/shared/install-release-tool.sh"
 
 # fly_image_registry <reference>
 #
@@ -122,6 +123,7 @@ if [ -n "${FLY_MACHINE_COUNT:-}" ]; then
       echo "Nothing has been deployed. Check the value for stray whitespace or quotes." >&2
       exit 1
       ;;
+    *) ;;
   esac
 fi
 
@@ -241,106 +243,54 @@ if [ -n "$FLY_IMAGE" ] && [ -z "$FLY_RESOLVED_APP" ]; then
   exit 1
 fi
 
-# A dry run only resolves and records the command line, so downloading the CLI
-# would be pure cost -- and skipping it is what lets the validation harness run
-# this provider offline.
-if ! command -v flyctl > /dev/null 2>&1 && deploy_is_dry_run; then
-  echo "DRY RUN: skipping installation of flyctl."
-elif ! command -v flyctl > /dev/null 2>&1; then
-  echo "Downloading flyctl..."
+# Both tools run with the Fly token, so neither is ever one that the runner already has: on a runner
+# that is kept between jobs, an earlier job could have left it there. Each deploy downloads the pinned
+# version, whose archive must match the digest in `pinned-versions.sh`, into a folder of its own that is
+# deleted when the script ends. A dry run needs neither, and downloads nothing.
+#
+# `download_verified` allows HTTPS only, redirects included: release addresses redirect to a CDN.
+FLY_TOOLS=""
+FLY_DOCKER_CONFIG=""
+fly_remove_folders() {
+  for _frf_folder in "$FLY_TOOLS" "$FLY_DOCKER_CONFIG"; do
+    [ -z "$_frf_folder" ] || rm -rf "$_frf_folder"
+  done
+}
+trap fly_remove_folders EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-  # The version is PINNED and the archive is CHECKSUM-VERIFIED. Resolving
-  # `releases/latest` at run time left the deploy client -- the process that
-  # holds the production Fly API token -- chosen by whoever answered the
-  # redirect, and left a deploy unable to state which client shipped it.
-  #
-  # `download_verified` keeps the HTTPS constraint that mattered here
-  # (`--proto '=https' --proto-redir '=https'`): release URLs redirect to a
-  # CDN, and by default curl follows an HTTPS response into a plain-HTTP
-  # location, so a hostile redirect could otherwise choose the bytes that
-  # become this executable.
-  ARCH=$(uname -m)
-  case "$ARCH" in
-    x86_64)        FLYCTL_ARCH="x86_64"; FLYCTL_DIGEST_ARCH="X86_64" ;;
-    aarch64|arm64) FLYCTL_ARCH="arm64";  FLYCTL_DIGEST_ARCH="ARM64" ;;
+install_flyctl() {
+  case "$(uname -m)" in
+    x86_64)        _if_arch="x86_64"; _if_digest_arch="X86_64" ;;
+    aarch64|arm64) _if_arch="arm64";  _if_digest_arch="ARM64" ;;
     *)
-      echo "Unsupported architecture: $ARCH" >&2
-      exit 1
+      echo "Unsupported architecture: $(uname -m)" >&2
+      return 1
       ;;
   esac
+  _if_sha256=$(pinned_digest FLYCTL "$_if_digest_arch") || return 1
+  echo "Installing flyctl v$FLYCTL_VERSION (Linux/$_if_arch)..."
+  download_verified \
+    "https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/flyctl_${FLYCTL_VERSION}_Linux_${_if_arch}.tar.gz" \
+    "$FLY_TOOLS/flyctl.tar.gz" \
+    "$_if_sha256" || return 1
+  unpack_release_tool flyctl "$FLY_TOOLS"
+}
 
-  FLYCTL_SHA256=$(pinned_digest FLYCTL "$FLYCTL_DIGEST_ARCH") || exit 1
-
-  echo "Installing flyctl v$FLYCTL_VERSION (Linux/$FLYCTL_ARCH)..."
-  if ! download_verified \
-    "https://github.com/superfly/flyctl/releases/download/v${FLYCTL_VERSION}/flyctl_${FLYCTL_VERSION}_Linux_${FLYCTL_ARCH}.tar.gz" \
-    /tmp/flyctl.tar.gz \
-    "$FLYCTL_SHA256"; then
+if deploy_is_dry_run; then
+  echo "DRY RUN: skipping installation of flyctl."
+  [ -z "$FLY_IMAGE" ] || echo "DRY RUN: skipping installation of crane."
+else
+  FLY_TOOLS=$(mktemp -d) || exit 1
+  # crane copies FLY_IMAGE into registry.fly.io, registry to registry, with no Docker daemon.
+  if ! install_flyctl || { [ -n "$FLY_IMAGE" ] && ! install_crane "$FLY_TOOLS"; }; then
+    echo "ERROR: the tools could not be installed. Nothing has been deployed." >&2
     exit 1
   fi
-  if ! tar -xzf /tmp/flyctl.tar.gz -C /tmp flyctl; then
-    echo "ERROR: failed to extract flyctl from /tmp/flyctl.tar.gz (corrupt download or no space in /tmp)." >&2
-    rm -f /tmp/flyctl.tar.gz
-    exit 1
-  fi
-  rm -f /tmp/flyctl.tar.gz
-  chmod +x /tmp/flyctl
-  mv /tmp/flyctl "$HOME/.local/bin/flyctl"
-fi
-
-if ! command -v flyctl > /dev/null 2>&1 && ! deploy_is_dry_run; then
-  echo "ERROR: flyctl installation did not produce a runnable 'flyctl' binary." >&2
-  exit 1
-fi
-
-# crane copies FLY_IMAGE into registry.fly.io, registry to registry, with no
-# Docker daemon. Installed the way flyctl is above: a pinned version whose
-# release archive must match the digest committed in `pinned-versions.sh`
-# before anything is unpacked, and nothing at all on a dry run. Only `crane` is
-# taken from the archive, which also carries `gcrane` and `krane`. The archive
-# lands in a private directory rather than at a fixed name under /tmp, so two
-# deploys on one self-hosted host cannot swap each other's download.
-if [ -n "$FLY_IMAGE" ]; then
-  if ! command -v crane > /dev/null 2>&1 && deploy_is_dry_run; then
-    echo "DRY RUN: skipping installation of crane."
-  elif ! command -v crane > /dev/null 2>&1; then
-    echo "Downloading crane..."
-
-    ARCH=$(uname -m)
-    case "$ARCH" in
-      x86_64)        CRANE_ARCH="x86_64"; CRANE_DIGEST_ARCH="X86_64" ;;
-      aarch64|arm64) CRANE_ARCH="arm64";  CRANE_DIGEST_ARCH="ARM64" ;;
-      *)
-        echo "Unsupported architecture: $ARCH" >&2
-        exit 1
-        ;;
-    esac
-
-    CRANE_SHA256=$(pinned_digest CRANE "$CRANE_DIGEST_ARCH") || exit 1
-
-    CRANE_DOWNLOAD_DIR=$(mktemp -d) || exit 1
-    echo "Installing crane v$CRANE_VERSION (Linux/$CRANE_ARCH)..."
-    if ! download_verified \
-      "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/go-containerregistry_Linux_${CRANE_ARCH}.tar.gz" \
-      "$CRANE_DOWNLOAD_DIR/crane.tar.gz" \
-      "$CRANE_SHA256"; then
-      rm -rf "$CRANE_DOWNLOAD_DIR"
-      exit 1
-    fi
-    if ! tar -xzf "$CRANE_DOWNLOAD_DIR/crane.tar.gz" -C "$CRANE_DOWNLOAD_DIR" crane; then
-      echo "ERROR: failed to extract crane from its release archive (corrupt download or no space left)." >&2
-      rm -rf "$CRANE_DOWNLOAD_DIR"
-      exit 1
-    fi
-    chmod +x "$CRANE_DOWNLOAD_DIR/crane"
-    mv "$CRANE_DOWNLOAD_DIR/crane" "$HOME/.local/bin/crane"
-    rm -rf "$CRANE_DOWNLOAD_DIR"
-  fi
-
-  if ! command -v crane > /dev/null 2>&1 && ! deploy_is_dry_run; then
-    echo "ERROR: crane installation did not produce a runnable 'crane' binary." >&2
-    exit 1
-  fi
+  PATH="$FLY_TOOLS:$PATH"
+  export PATH
 fi
 
 # Create the app on its first deploy, so standing up a new environment does not
@@ -483,10 +433,6 @@ if [ -n "$FLY_IMAGE" ]; then
       echo "ERROR: could not create a temporary directory for the registry credentials." >&2
       exit 1
     fi
-    trap 'rm -rf "$FLY_DOCKER_CONFIG"' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     DOCKER_CONFIG="$FLY_DOCKER_CONFIG"
     export DOCKER_CONFIG
 

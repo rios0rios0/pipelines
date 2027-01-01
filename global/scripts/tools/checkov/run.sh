@@ -90,12 +90,13 @@ github_warning() {
 # The scan could not reach a verdict. Blocking, that fails it; advisory, it is a
 # warning, which is the promise advisory mode makes.
 scan_incomplete() {
-  echo "ERROR: $1" >&2
+  scan_problem="$1"
+  echo "ERROR: $scan_problem" >&2
   if [ "$CHECKOV_BLOCKING" = "true" ]; then
     exit 1
   fi
   echo "Checkov is advisory here (CHECKOV_BLOCKING is not 'true'), so this does not fail the job." >&2
-  github_warning "the scan did not complete: $1"
+  github_warning "the scan did not complete: $scan_problem"
   exit 0
 }
 
@@ -302,7 +303,9 @@ _ck_unreasoned=${_ck_unreasoned%% *}
 # Terraform reads identically -- that gets the file scanned. Each test looks at the line the parser
 # stopped on and the one before it, since an exponent is reported on the line that follows it.
 checkov_rewrite_hints() {
-  awk -v line="$1" '
+  hint_line="$1"
+  hint_file="$2"
+  awk -v line="$hint_line" '
     BEGIN {
       hint[1] = "a conditional whose \047?\047 or \047:\047 starts a line after a unary operator such as \047!\047 in its condition" \
         " (bridgecrewio/python-hcl2#153): end the line before with the operator instead"
@@ -317,7 +320,7 @@ checkov_rewrite_hints() {
     }
     NR >= line { exit }
     END { for (i = 1; i <= 3; i++) if (i in hit) print "likely cause: " hint[i] }
-  ' "$2"
+  ' "$hint_file"
 }
 
 if [ "$_ck_unreasoned" -gt 0 ]; then
@@ -394,6 +397,7 @@ PY
           fi
         fi
         ;;
+      *) ;;
     esac
   done
   exec 3<&-

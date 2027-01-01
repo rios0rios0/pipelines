@@ -36,6 +36,9 @@ set -e
 # RELATIONSHIP: nothing that has to read a module may be older than the module, and the Go
 # analysis must bring its own toolchain rather than inherit one it cannot choose.
 
+RULER="================================"
+SECOND_FIELD='{print $2}'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 GREEN='\033[0;32m'
@@ -92,9 +95,9 @@ version_le() {
   return 0
 }
 
-echo "================================"
+echo "$RULER"
 echo "Go module toolchain agreement"
-echo "================================"
+echo "$RULER"
 echo ""
 
 # ---------------------------------------------------------------------------
@@ -116,7 +119,7 @@ while IFS= read -r gomod; do
   MODULE_COUNT=$((MODULE_COUNT + 1))
   [[ "$gomod" == "$ROOT_MODULE" ]] && continue
 
-  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk '{print $2}')"
+  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk "$SECOND_FIELD")"
   if [[ -z "$directive" ]]; then
     FINDINGS+="${gomod#"$SCRIPTS_DIR"/}: declares no 'go' directive"$'\n'
     continue
@@ -186,10 +189,11 @@ echo "1b. The root module is paired with every template that builds it"
 # `pinned-versions.sh` names the dependency-updates runner in a comment, and every
 # installer sources it.
 code() {
+  local file="$1" first_line="${2:-}" last_line="${3:-}"
   if [[ $# -eq 3 ]]; then
-    sed -n "${2},${3}p" "$1"
+    sed -n "$first_line,${last_line}p" "$file"
   else
-    cat "$1"
+    cat "$file"
   fi | grep -vE '^[[:space:]]*#'
 }
 
@@ -230,7 +234,7 @@ helper_entries() {
         [[ -n "$module_dir" && "$root/$package/" == "$module_dir/"* ]] && nested=true
       done <<< "$nested_modules"
       [[ "$nested" == false ]] && entries+=("${script#"$root"/}")
-    done < <(code "$script" | grep -oE 'go_helper_run[[:space:]]+[A-Za-z0-9_./-]+' | awk '{print $2}')
+    done < <(code "$script" | grep -oE 'go_helper_run[[:space:]]+[A-Za-z0-9_./-]+' | awk "$SECOND_FIELD")
   done
   local changed=true
   while [[ "$changed" == true ]]; do
@@ -309,17 +313,19 @@ github_findings() {
 
 # gitlab_block <file> <job> -- the lines of a top-level GitLab CI job, comments dropped.
 gitlab_block() {
-  awk -v job="$2" '
+  local file="$1" job_name="$2"
+  awk -v job="$job_name" '
     { line = $0; sub(/[ \t]+$/, "", line) }
     line == job ":" { inside = 1; next }
     inside && /^[^ #]/ { exit }
     inside && !/^[ \t]*#/ { print }
-  ' "$1"
+  ' "$file"
 }
 
 # gitlab_key <key> -- on stdin a job's lines; those of one of its keys.
 gitlab_key() {
-  awk -v key="$1" '
+  local key_name="$1"
+  awk -v key="$key_name" '
     index($0, "  " key ":") == 1 { inside = 1; print; next }
     inside && /^  [^ ]/ { exit }
     inside { print }
@@ -328,9 +334,10 @@ gitlab_key() {
 
 # gitlab_includes <root> <file> -- the files of this repository a template includes.
 gitlab_includes() {
-  grep -oE "remote: *'https://raw\.githubusercontent\.com/rios0rios0/pipelines/[^/']+/[^']+'" "$2" \
+  local tree="$1" file="$2"
+  grep -oE "remote: *'https://raw\.githubusercontent\.com/rios0rios0/pipelines/[^/']+/[^']+'" "$file" \
     | sed -E "s|.*/rios0rios0/pipelines/[^/]+/||; s|'$||" | while IFS= read -r path; do
-      [[ -f "$1/$path" ]] && echo "$1/$path"
+      [[ -f "$tree/$path" ]] && echo "$tree/$path"
     done
   return 0
 }
@@ -347,14 +354,15 @@ gitlab_files() {
 
 # gitlab_definition <root> <file> <job> -- the file defining a job the template can see.
 gitlab_definition() {
+  local tree="$1" file="$2" job_name="$3"
   local candidate
   while IFS= read -r candidate; do
-    if awk -v job="$3" '{ line = $0; sub(/[ \t]+$/, "", line) } line == job ":" { found = 1; exit } END { exit !found }' \
+    if awk -v job="$job_name" '{ line = $0; sub(/[ \t]+$/, "", line) } line == job ":" { found = 1; exit } END { exit !found }' \
       "$candidate"; then
       echo "$candidate"
       return 0
     fi
-  done < <(gitlab_files "$1" "$2" | awk '!seen[$0]++')
+  done < <(gitlab_files "$tree" "$file" | awk '!seen[$0]++')
   return 0
 }
 
@@ -482,6 +490,7 @@ gitlab_findings() {
 # azure_jobs <file> -- `first last name` for every `- job:` of a template, a job ending at
 # the next line indented no deeper than its own `-`.
 azure_jobs() {
+  local file="$1"
   awk '
     function flush() { if (name != "") print start, last, name; name = "" }
     {
@@ -497,7 +506,7 @@ azure_jobs() {
       if (name != "") last = NR
     }
     END { flush() }
-  ' "$1"
+  ' "$file"
 }
 
 # azure_text <root> <file> <first> <last> [depth] -- a job's lines, comments dropped, with
@@ -560,7 +569,7 @@ if [[ -f "$ROOT_MODULE" ]]; then
   FIXTURE="$(mktemp -d)" || exit 1
   trap 'rm -rf "$FIXTURE"' EXIT
 
-  ROOT_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$ROOT_MODULE" | head -1 | awk '{print $2}')"
+  ROOT_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$ROOT_MODULE" | head -1 | awk "$SECOND_FIELD")"
   assert_true "the root module declares a 'go' directive" "[[ -n '$ROOT_DIRECTIVE' ]]"
 
   ENTRIES=()
@@ -777,7 +786,8 @@ YAML
   azure_findings "$TREE" 1.25.0 > "$FIXTURE/azure-fixture.txt" || true
   # fired <file> <pattern> -- true when a fixture's findings hold a line matching the pattern.
   fired() {
-    grep -qE "$2" "$FIXTURE/$1-fixture.txt"
+    local fixture_name="$1" pattern="$2"
+    grep -qE "$pattern" "$FIXTURE/$fixture_name-fixture.txt"
   }
   assert_true "the GitHub rule fires on a job with no pinned Go" "fired github 'job no_go: .*no .go-version.'"
   assert_true "the GitHub rule fires on a job with an older Go" "fired github \"job old_go: go-version '1.24.9'\""
@@ -875,7 +885,7 @@ NEWEST_DIRECTIVE=""
 NEWEST_MODULE=""
 while IFS= read -r gomod; do
   [[ -z "$gomod" ]] && continue
-  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk '{print $2}')"
+  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk "$SECOND_FIELD")"
   [[ -z "$directive" ]] && continue
   if [[ -z "$NEWEST_DIRECTIVE" ]] || ! version_le "$directive" "$NEWEST_DIRECTIVE"; then
     NEWEST_DIRECTIVE="$directive"
@@ -884,7 +894,7 @@ while IFS= read -r gomod; do
 done < <(find "$SCRIPTS_DIR" -type f -name 'go.mod' -not -path '*/.git/*' | sort)
 NAMED_DIRECTIVE=""
 if [[ -n "$NAMED_FILE" && -f "$SCRIPTS_DIR/$NAMED_FILE" ]]; then
-  NAMED_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$SCRIPTS_DIR/$NAMED_FILE" | head -1 | awk '{print $2}')"
+  NAMED_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$SCRIPTS_DIR/$NAMED_FILE" | head -1 | awk "$SECOND_FIELD")"
 fi
 assert_true "the go.mod it names carries the newest directive here, go $NEWEST_DIRECTIVE of $NEWEST_MODULE, so its Go reads every module" \
   "[[ -n '$NAMED_DIRECTIVE' && -n '$NEWEST_DIRECTIVE' ]] && version_le '$NEWEST_DIRECTIVE' '$NAMED_DIRECTIVE'"
@@ -1006,9 +1016,14 @@ assert_empty "no waiver job or expiry date is left behind" \
 
 # A leg that runs, fails and is forgiven is worse than one that is honestly absent. Comment lines
 # are dropped before matching, for the reason `test-supply-chain.sh` gives about its own rules: a
-# check that forbids a pattern must not be failed by a paragraph explaining it.
-assert_empty "no continue-on-error hides a failing analysis" \
-  "$(grep -n 'continue-on-error' "$SELF_WORKFLOW" | grep -vE '^[0-9]+: *#' || true)"
+# check that forbids a pattern must not be failed by a paragraph explaining it. The job that only
+# uploads what the analysis found is left out: the analysis has decided before it starts.
+forgiven_jobs() {
+  awk '/^  [a-z_-]+:$/ { job = $1 } /^ *#/ { next } job != "management-report_results:" && /continue-on-error/ { print NR ": " $0 }' "$@"
+}
+assert_empty "no continue-on-error hides a failing analysis" "$(forgiven_jobs "$SELF_WORKFLOW")"
+assert_true "a forgiven analysis is reported" \
+  "[[ -n '$(sed 's/^  security-sast_codeql:$/&\n    continue-on-error: true/' "$SELF_WORKFLOW" | forgiven_jobs)' ]]"
 
 # The bundle `run.sh` installs -- GitLab CI, Azure DevOps, `make codeql` -- has to read the newest
 # directive too, and it is the EXTRACTOR that refuses one, not the toolchain: a prebuilt binary, so
@@ -1029,12 +1044,12 @@ assert_true "the pinned bundle ($PINNED_BUNDLE) reads go $NEWEST_MINOR, as every
   "[[ -n '$PINNED_BUNDLE' && -n '$FIRST_BUNDLE' ]] && version_le '$FIRST_BUNDLE' '$PINNED_BUNDLE'"
 echo ""
 
-echo "================================"
+echo "$RULER"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 if [[ $TESTS_FAILED -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
-  echo "================================"
+  echo "$RULER"
   exit 1
 fi
-echo "================================"
+echo "$RULER"
 echo -e "${GREEN}Go module toolchain agreement holds${NC}"

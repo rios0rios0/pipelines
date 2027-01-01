@@ -143,5 +143,5 @@ if CYCLONEDX_STATUS=7 run_generator "$project"; then
 fi
 # then generation remains fatal and no BOM is published
 grep -Fq 'fixture: CycloneDX generation failed' "$project/output.log"
-test ! -e "$project/build/reports/bom.json"
+[[ ! -e "$project/build/reports/bom.json" ]] || exit 1
 echo 'PASS: should fail when CycloneDX cannot generate the BOM'

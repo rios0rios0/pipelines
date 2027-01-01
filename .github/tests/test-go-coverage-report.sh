@@ -10,6 +10,8 @@
 # away from the script or from the flag gocover-cobertura actually takes.
 set -u
 
+PARSER_FILE='internal/parser/parser.go'
+
 SCRIPT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RUN_SH="$SCRIPT_DIR/global/scripts/languages/golang/test/run.sh"
 EXIT_CODE=0
@@ -17,7 +19,7 @@ PASSED=0
 
 echo "[test-go-coverage-report] testing the Cobertura report..." >&2
 
-if [ ! -f "$RUN_SH" ]; then
+if [[ ! -f "$RUN_SH" ]]; then
     echo "[test-go-coverage-report] FAIL: runner not found at $RUN_SH" >&2
     exit 1
 fi
@@ -36,7 +38,7 @@ fail() { EXIT_CODE=1; echo "[test-go-coverage-report] FAIL: $1" >&2; }
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -82,53 +84,55 @@ FIXTURE
 # second argument leaves the variable unset, which is every consumer that did not
 # opt in.
 run_report() { # run_report <case> [GO_COVERAGE_IGNORE_GENERATED]
-    local log="$SANDBOX/$1.log"
+    local case_name="$1" ignore_generated="${2:-}"
+    local log="$SANDBOX/$case_name.log"
 
     rm -f "$MODULE/cobertura.xml" "$MODULE/coverage.txt"
-    if [ "$#" -gt 1 ]; then
-        (cd "$MODULE" && GO_COVERAGE_IGNORE_GENERATED="$2" "$RUN_SH") > "$log" 2>&1
+    if [[ "$#" -gt 1 ]]; then
+        (cd "$MODULE" && GO_COVERAGE_IGNORE_GENERATED="$ignore_generated" "$RUN_SH") > "$log" 2>&1
     else
         (cd "$MODULE" && env -u GO_COVERAGE_IGNORE_GENERATED "$RUN_SH") > "$log" 2>&1
     fi
     local status=$?
-    if [ "$status" -ne 0 ]; then
-        fail "the runner exited $status on the $1 case"
+    if [[ "$status" -ne 0 ]]; then
+        fail "the runner exited $status on the $case_name case"
         tail -20 "$log" >&2
     fi
 }
 
 mentions() { # mentions <file> <text>
-    grep -cF "$2" "$MODULE/$1"
+    local report_file="$1" text="$2"
+    grep -cF "$text" "$MODULE/$report_file"
 }
 
 echo "== generated files stay in the report unless a repository asks ==" >&2
 
 run_report default
 check "the report keeps a generated file by default" \
-    "$(mentions cobertura.xml 'internal/parser/parser.go')" "1"
+    "$(mentions cobertura.xml "$PARSER_FILE")" "1"
 check "the report keeps a written file by default" \
     "$(mentions cobertura.xml 'internal/app/app.go')" "1"
 
 run_report off false
 check "false keeps a generated file in the report" \
-    "$(mentions cobertura.xml 'internal/parser/parser.go')" "1"
+    "$(mentions cobertura.xml "$PARSER_FILE")" "1"
 
 echo "== GO_COVERAGE_IGNORE_GENERATED leaves them out of the report alone ==" >&2
 
 run_report opted true
 check "true leaves a generated file out of the report" \
-    "$(mentions cobertura.xml 'internal/parser/parser.go')" "0"
+    "$(mentions cobertura.xml "$PARSER_FILE")" "0"
 check "true keeps a written file in the report" \
     "$(mentions cobertura.xml 'internal/app/app.go')" "1"
 check "true leaves coverage.txt whole, which the gate and SonarQube read" \
-    "$(grep -c 'internal/parser/parser.go' "$MODULE/coverage.txt")" "1"
+    "$(grep -c "$PARSER_FILE" "$MODULE/coverage.txt")" "1"
 check "true says what it left out" \
     "$(grep -c 'Leaving generated files out of cobertura.xml' "$SANDBOX/opted.log")" "1"
 
 # Azure DevOps stringifies a `boolean` template parameter as `True`.
 run_report azure True
 check "True, Azure's spelling of a boolean, opts in too" \
-    "$(mentions cobertura.xml 'internal/parser/parser.go')" "0"
+    "$(mentions cobertura.xml "$PARSER_FILE")" "0"
 
 # ── the GitHub path carries it as an input ────────────────────────────────────
 # A reusable workflow receives only `inputs` and `secrets`, so a caller's `env:`
@@ -152,7 +156,7 @@ for workflow in go go-docker go-flyio go-render; do
         "$(grep -cE '^ +coverage_ignore_generated: "?\$\{\{ inputs\.coverage_ignore_generated \}\}"?$' "$file")" "1"
 done
 
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-coverage-report] all $PASSED checks passed" >&2
 fi
 exit "$EXIT_CODE"

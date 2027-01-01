@@ -101,18 +101,22 @@ func keysOf(lines []string, step item) map[string]string {
 	return keys
 }
 
+// withLine is the line of an item's `with:`, or -1.
+func withLine(lines []string, step item) int {
+	for index := step.start + 1; index < step.end; index++ {
+		if indentOf(lines[index]) == step.keyIndent &&
+			strings.HasPrefix(strings.TrimLeftFunc(lines[index], unicode.IsSpace), "with:") {
+			return index
+		}
+	}
+	return -1
+}
+
 // withOf maps the keys of an item's `with:` to their raw value text, and to the
 // lines of the block each one opens.
 func withOf(lines []string, step item) (map[string]string, map[string][]string) {
 	values, blocks := map[string]string{}, map[string][]string{}
-	opening := -1
-	for index := step.start + 1; index < step.end; index++ {
-		if indentOf(lines[index]) == step.keyIndent &&
-			strings.HasPrefix(strings.TrimLeftFunc(lines[index], unicode.IsSpace), "with:") {
-			opening = index
-			break
-		}
-	}
+	opening := withLine(lines, step)
 	if opening < 0 {
 		return values, blocks
 	}

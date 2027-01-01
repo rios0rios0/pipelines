@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added `aws-ecs.yaml`, which releases a delivered image to one or more services of Amazon ECS on Fargate with GitHub''s short-lived identity: it copies the image to ECR by digest, runs an optional one-time task first and reads its exit code without showing its log, changes each service its own way (blue/green with a bake time, or rolling), checks the public address while the old copy still runs, and is red unless what runs is what it registered, also when Amazon went back and calls the service stable; it goes back with an older tag, or with the output `before` when the caller''s own check fails; `go-flyio.yaml` now has the outputs `image` and `tag_name`, so a project can release to both hosts from one run'
+time: '2027-01-01T00:24:08.550743225Z'

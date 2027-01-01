@@ -63,8 +63,9 @@ for tier in ${TIERS}; do
 done
 # wants TIER: whether this run includes TIER.
 wants() {
+  wanted_tier="$1"
   case " ${TIERS} " in
-    *" $1 "*) return 0 ;;
+    *" $wanted_tier "*) return 0 ;;
     *) return 1 ;;
   esac
 }

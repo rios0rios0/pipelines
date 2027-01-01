@@ -9,11 +9,10 @@ RUN apt-get update && apt-get install --yes --no-install-recommends unzip \
 ARG TARGETARCH
 
 RUN AWS_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86_64") \
-	&& cd /tmp && curl -fsSLO --proto '=https' --proto-redir '=https' "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" \
-	&& unzip "awscli-exe-linux-${AWS_ARCH}.zip" && ./aws/install \
-	&& rm -rf * && aws --version
-
-RUN SAM_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x86_64") \
-	&& cd /tmp && curl -fsSLO --proto '=https' --proto-redir '=https' "https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-${SAM_ARCH}.zip" \
-	&& unzip "aws-sam-cli-linux-${SAM_ARCH}.zip" -d "aws-sam-installation" && ./aws-sam-installation/install \
-	&& rm -rf * && sam --version
+	&& curl -fsSL --output /tmp/awscli.zip --proto '=https' --proto-redir '=https' "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" \
+	&& unzip /tmp/awscli.zip -d /tmp && /tmp/aws/install \
+	&& rm -rf /tmp/awscli.zip /tmp/aws && aws --version \
+	&& SAM_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x86_64") \
+	&& curl -fsSL --output /tmp/aws-sam.zip --proto '=https' --proto-redir '=https' "https://github.com/aws/aws-sam-cli/releases/latest/download/aws-sam-cli-linux-${SAM_ARCH}.zip" \
+	&& unzip /tmp/aws-sam.zip -d /tmp/aws-sam-installation && /tmp/aws-sam-installation/install \
+	&& rm -rf /tmp/aws-sam.zip /tmp/aws-sam-installation && sam --version

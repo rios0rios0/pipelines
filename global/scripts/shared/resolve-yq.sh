@@ -41,7 +41,8 @@
 # prints a bare `yq <version>`. Matching the URL is what separates them, since
 # both answer `--version` and both exit 0.
 yq_is_mikefarah() {
-  [ -n "$1" ] && "$1" --version 2>&1 | grep -q 'mikefarah'
+  _ym_binary="$1"
+  [ -n "$_ym_binary" ] && "$_ym_binary" --version 2>&1 | grep -q 'mikefarah'
 }
 
 # resolve_yq [target_dir]

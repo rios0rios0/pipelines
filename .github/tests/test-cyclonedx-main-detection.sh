@@ -15,6 +15,8 @@
 
 set -euo pipefail
 
+GO_MAIN_LINE='package main'
+
 echo "=== Testing Go CycloneDX entry-point detection ==="
 echo ""
 
@@ -40,7 +42,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -118,7 +120,7 @@ new_module() {
 echo "TEST 1: a module with ONE main package uses 'app' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ./cmd"* ]]; then
@@ -133,8 +135,8 @@ fi
 echo "TEST 2: a module with TWO main packages falls back to 'mod' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/cmd/worker"
-echo 'package main' > "$workdir/cmd/main.go"
-echo 'package main' > "$workdir/cmd/worker/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/worker/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == mod\ * ]]; then
@@ -150,7 +152,7 @@ else
 fi
 
 # The regression itself: a newline-separated list reaching -main.
-if [ "$(wc -l < "$workdir/invocation.log")" -eq 1 ]; then
+if [[ "$(wc -l < "$workdir/invocation.log")" -eq 1 ]]; then
   print_result 0 "the invocation is a single line (no multi-line -main value)"
 else
   print_result 1 "the invocation spans several lines: $invocation"
@@ -160,7 +162,7 @@ fi
 # Test 3: two entry points still produce a BOM
 # =============================================================================
 echo "TEST 3: a module with two main packages still writes a BOM"
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "bom.json exists for a multi-entry-point module"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -173,7 +175,7 @@ echo "TEST 4: a module with a pkg/ directory uses 'mod' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/pkg" "$workdir/cmd"
 echo 'package example' > "$workdir/pkg/example.go"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == mod\ * ]]; then
@@ -207,7 +209,7 @@ fi
 echo "TEST 6: a non-sparse repo carrying extensions.worktreeConfig has it cleared"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 (
   cd "$workdir" || exit 1
   git init -q .
@@ -217,13 +219,13 @@ echo 'package main' > "$workdir/cmd/main.go"
 )
 run_generator "$workdir"
 leftover="$(cd "$workdir" && git config --local --get extensions.worktreeConfig 2>/dev/null || true)"
-if [ -z "$leftover" ]; then
+if [[ -z "$leftover" ]]; then
   print_result 0 "extensions.worktreeConfig is cleared for a non-sparse worktree"
 else
   print_result 1 "extensions.worktreeConfig survived as '$leftover'"
 fi
 
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "a BOM is still written once the config is normalised"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -235,7 +237,7 @@ fi
 echo "TEST 7: a sparse worktree keeps extensions.worktreeConfig"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 (
   cd "$workdir" || exit 1
   git init -q .
@@ -246,7 +248,7 @@ echo 'package main' > "$workdir/cmd/main.go"
 )
 run_generator "$workdir"
 kept="$(cd "$workdir" && git config --local --get extensions.worktreeConfig 2>/dev/null || true)"
-if [ "$kept" = "true" ]; then
+if [[ "$kept" = "true" ]]; then
   print_result 0 "a sparse worktree keeps its load-bearing extension"
 else
   print_result 1 "the extension the sparse worktree depends on was removed"
@@ -258,9 +260,9 @@ fi
 echo "TEST 8: a non-git working directory still produces a BOM"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "the absence of a git repository is not an error"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -288,11 +290,11 @@ fi
 echo "TEST 10: a //go:build ignore generator and a nested module's main.go are not entry points"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/internal/gen" "$workdir/tools"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 echo 'package gen' > "$workdir/internal/gen/doc.go"
 printf '//go:build ignore\n\npackage main\n' > "$workdir/internal/gen/generate.go"
 printf 'module example.test/tools\n\ngo 1.24\n' > "$workdir/tools/go.mod"
-echo 'package main' > "$workdir/tools/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/tools/main.go"
 run_generator "$workdir" || true
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ./cmd" ]]; then
@@ -306,7 +308,7 @@ fi
 # =============================================================================
 echo "TEST 11: a main package at the module root resolves to '-main .'"
 workdir="$(new_module)"
-echo 'package main' > "$workdir/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/main.go"
 run_generator "$workdir" || true
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ." ]]; then
@@ -323,12 +325,12 @@ workdir="$(mktemp -d "$TEST_DIR/modules-XXXXXX")" || exit 1
 mkdir -p "$workdir/api/cmd" "$workdir/lib" "$workdir/lib/tools/cmd/a" "$workdir/lib/tools/cmd/b" \
   "$workdir/vendor/example.test/dep" "$workdir/testdata/fixture" "$workdir/.go/pkg/mod/example.test/cached"
 printf 'module example.test/api\n\ngo 1.24\n' > "$workdir/api/go.mod"
-echo 'package main' > "$workdir/api/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/api/cmd/main.go"
 printf 'module example.test/lib\n\ngo 1.24\n' > "$workdir/lib/go.mod"
 echo 'package lib' > "$workdir/lib/lib.go"
 printf 'module example.test/lib/tools\n\ngo 1.24\n' > "$workdir/lib/tools/go.mod"
-echo 'package main' > "$workdir/lib/tools/cmd/a/main.go"
-echo 'package main' > "$workdir/lib/tools/cmd/b/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/lib/tools/cmd/a/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/lib/tools/cmd/b/main.go"
 for skipped in vendor/example.test/dep testdata/fixture .go/pkg/mod/example.test/cached; do
   printf 'module example.test/skipped\n\ngo 1.24\n' > "$workdir/$skipped/go.mod"
 done
@@ -338,13 +340,13 @@ else
   print_result 1 "the generator failed: $(cat "$workdir/stdout.log")"
 fi
 written="$(cd "$workdir/build/reports" && find . -name bom.json | sort | tr '\n' ' ')"
-if [ "$written" = "./modules/api/bom.json ./modules/lib/bom.json ./modules/lib/tools/bom.json " ]; then
+if [[ "$written" = "./modules/api/bom.json ./modules/lib/bom.json ./modules/lib/tools/bom.json " ]]; then
   print_result 0 "one BOM per module, nested module included, under build/reports/modules"
 else
   print_result 1 "expected the three module BOMs, got: $written $(cat "$workdir/stdout.log")"
 fi
 cwds="$(sed "s|^$workdir/||" "$workdir/invocation.log.cwd" | tr '\n' ' ')"
-if [ "$cwds" = "api lib lib/tools " ]; then
+if [[ "$cwds" = "api lib lib/tools " ]]; then
   print_result 0 "each module is described from its own directory, and vendor/, testdata/ and .go/ are skipped"
 else
   print_result 1 "expected the runs in api, lib and lib/tools, got: $cwds"
@@ -357,7 +359,7 @@ if [[ "$(sed -n 1p "$workdir/invocation.log")" == app\ *"-main ./cmd" ]] \
 else
   print_result 1 "unexpected modes: $invocations"
 fi
-if [ ! -e "$workdir/build/reports/bom.json" ]; then
+if [[ ! -e "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "no repository-wide bom.json is written beside the module BOMs"
 else
   print_result 1 "a bom.json was written at the root of the reports"
@@ -369,7 +371,7 @@ fi
 echo "TEST 13: a repository with no Go module at all fails loudly"
 workdir="$(mktemp -d "$TEST_DIR/nomodule-XXXXXX")" || exit 1
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 if run_generator "$workdir"; then
   print_result 1 "expected a non-zero exit when no go.mod exists"
 else
@@ -387,10 +389,10 @@ fi
 echo "TEST 14: each layout removes the BOMs the other one wrote"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/build/reports/modules/old"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 echo '{}' > "$workdir/build/reports/modules/old/bom.json"
 run_generator "$workdir" || true
-if [ -f "$workdir/build/reports/bom.json" ] && [ ! -e "$workdir/build/reports/modules" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]] && [[ ! -e "$workdir/build/reports/modules" ]]; then
   print_result 0 "a root module's run removes stale module BOMs"
 else
   print_result 1 "stale module BOMs survived a root module's run: $(cd "$workdir" && find build -type f)"
@@ -403,4 +405,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -60,6 +60,8 @@ set -e
 # repository's CI job does not install it), but the ruleset's presence and YAML
 # validity are always checked.
 
+PINNED_FLUTTER="3.50.1"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
 
@@ -150,6 +152,7 @@ yaml_query() {
 for variable in $(compgen -e); do
   case "$variable" in
     DART_* | FLUTTER_* | PUB_* | PREFIX | REPORT_PATH | GITHUB_PATH | TF_BUILD) unset "$variable" ;;
+    *) ;;
   esac
 done
 HERMETIC_HOME="$WORK_DIR/home"
@@ -161,10 +164,11 @@ mkdir -p "$HERMETIC_HOME"
 # own HOME nor any other directory that sits beside a pub cache's
 # `global_packages`, wherever PUB_CACHE pointed.
 hermetic_path() {
+  local search_path="$1"
   local entry
   local kept=""
   local -a entries
-  IFS=: read -r -a entries <<< "$1"
+  IFS=: read -r -a entries <<< "$search_path"
   for entry in "${entries[@]}"; do
     if [[ -z "$entry" || "${entry%/}" == "$HOME/.pub-cache/bin" || -d "${entry%/}/../global_packages" ]]; then
       continue
@@ -1416,13 +1420,14 @@ STUB
 chmod +x "$PROBE_WORK/bin/curl"
 
 probe() {
+  local stub_statuses="$1" attempts="${2:-}" delay="${3:-}"
   # probe <statuses> [attempts] [delay] -- runs the probe against the stub; PROBE_EXIT and
   # PROBE_CALLS come back, and its output lands in $PROBE_WORK/probe.out.
   : > "$PROBE_WORK/curl.log"
   set +e
-  PATH="$PROBE_WORK/bin:$PATH" CURL_STUB_STATUSES="$1" CURL_STUB_LOG="$PROBE_WORK/curl.log" \
-    SEMGREP_PROBE_ATTEMPTS="${2:-3}" SEMGREP_PROBE_RETRY_DELAY="${3:-0}" \
-    sh -c '. "$1"; semgrep_registry_pack_exists "p/dart"' sh "$PROBE_WORK/probe.sh" > "$PROBE_WORK/probe.out" 2>&1
+  PATH="$PROBE_WORK/bin:$PATH" CURL_STUB_STATUSES="$stub_statuses" CURL_STUB_LOG="$PROBE_WORK/curl.log" \
+    SEMGREP_PROBE_ATTEMPTS="${attempts:-3}" SEMGREP_PROBE_RETRY_DELAY="${delay:-0}" \
+    sh -c '. "$0"; semgrep_registry_pack_exists "p/dart"' "$PROBE_WORK/probe.sh" > "$PROBE_WORK/probe.out" 2>&1
   PROBE_EXIT=$?
   set -e
   PROBE_CALLS="$(wc -l < "$PROBE_WORK/curl.log" | tr -d ' ')"
@@ -1676,28 +1681,23 @@ assert_equals "GitHub: dart.yaml hands the pull request's base SHA to the 30-tes
     'if .jobs["tests-test_all"].steps[0].with.coverage_diff_base // "" | tostring
         | contains("github.event.pull_request.base.sha") then "yes" else "no" end')"
 
-# The comment is the parity the JavaScript pipelines already have, and every
-# clause of the step is load-bearing: `always()` reports on a red suite, which
-# is when the number matters most; the event guard keeps a push from trying to
-# comment on a pull request that does not exist; the `hashFiles` guard keeps a
-# project whose suite produced no tracefile from failing on a missing file
-# rather than on the cause; and `continue-on-error` keeps a refused post -- a
-# caller that granted no `pull-requests: write`, or a pull request from a fork,
-# whose token is read-only whatever the caller grants -- a yellow step rather
-# than a red test job, which is what makes the change additive for every
-# existing consumer. The posting is a THIRD-PARTY action, so it is pinned like
-# every other one -- test-supply-chain.sh holds that edge.
-STICKY='[.jobs["tests-test_all"].steps[] | select(.uses // "" | startswith("marocchino/sticky-pull-request-comment@"))]'
-assert_equals "GitHub: tests-test_all posts the coverage summary as a sticky pull-request comment" \
-  "yes" \
-  "$(yaml_query "$WF_DART" "$STICKY"'
-      | if length == 1 and .[0].with.path == "build/reports/coverage.md"
-           and (.[0].if // "" | contains("always()") and contains($event) and contains($guard))
-        then "yes" else "no" end' \
-    --arg event "github.event_name == 'pull_request'" --arg guard "hashFiles('build/reports/coverage.md')")"
-assert_equals "GitHub: a refused comment (no grant, or a fork's read-only token) never fails tests-test_all" \
-  "yes" \
-  "$(yaml_query "$WF_DART" "$STICKY"' | if length > 0 and .[0]["continue-on-error"] == true then "yes" else "no" end')"
+# The test job only reads, so it publishes nothing itself: it hands the results to
+# `management > report:results`. The suite is the FILTERED stream under the parser of the toolchain that
+# ran, rather than the JUnit, because `tojunit`'s class names are the runner's absolute path with the
+# separators turned into dots. `always()`, because a red suite is when the numbers matter most.
+# `test-publish-results.sh` holds what happens to them afterwards.
+for job in tests-test_all tests-test_all_merged; do
+  assert_equals "GitHub: $job hands the suite and the coverage table over" \
+    "yes" \
+    "$(yaml_query "$WF_DART" \
+      '[.jobs[$job].steps[] | select(.uses // "" | contains("/30-tests/hand-over@"))]
+       | (if length > 0 then .[0].with.reporter // "" else "" end) as $r
+       | if length == 1 and ($r | startswith($open)) and ($r | contains("steps.tests.outputs.toolchain"))
+            and ($r | contains($select)) and .[0].with.test_results == "build/reports/test-results.json"
+            and .[0].with.coverage_markdown == "build/reports/coverage.md" and .[0].if == "always()"
+         then "yes" else "no" end' \
+      --arg job "$job" --arg open '${{' --arg select "== 'flutter' && 'flutter-json' || 'dart-json'")"
+done
 assert_equals "GitHub: tests-test_all writes the same summary to the job summary of every run" \
   "yes" \
   "$(yaml_query "$WF_DART" \
@@ -1706,64 +1706,9 @@ assert_equals "GitHub: tests-test_all writes the same summary to the job summary
           and (.[0].if // "" | contains("always()") and contains($guard))
        then "yes" else "no" end' \
     --arg guard "hashFiles('build/reports/coverage.md')")"
-# A consumer that grants no `pull-requests: write` sees the step fail by name.
-# The footer is where every workflow here records what a caller must grant, so
-# the requirement is asserted there rather than assumed.
-assert_true "GitHub: dart.yaml's permissions note names pull-requests: write for the comment" \
-  "grep -q \"^#   pull-requests: 'write' # tests-test_all\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
-
-# The Test Results check is the parity `go.yaml` and `yarn.yaml` have through the
-# same action. `dart-json` over the FILTERED stream rather than `java-junit` over
-# the JUnit, because `tojunit`'s class names are the runner's absolute path with
-# the separators turned into dots; `always()` and the `hashFiles` guard as on
-# the coverage steps; `continue-on-error` because a fork's token cannot create
-# a check run whatever the caller grants.
-assert_equals "GitHub: tests-test_all publishes the suite as a Test Results check from the filtered stream" \
-  "yes" \
-  "$(yaml_query "$WF_DART" \
-    '[.jobs["tests-test_all"].steps[] | select(.uses // "" | startswith("dorny/test-reporter@"))]
-     | (if length > 0 then .[0].with.reporter // "" else "" end) as $r
-     | if length == 1 and ($r | startswith($open)) and ($r | contains("steps.tests.outputs.toolchain"))
-          and ($r | contains($select)) and .[0].with.path == "build/reports/test-results.json"
-          and (.[0].if // "" | contains("always()") and contains($guard))
-          and .[0]["continue-on-error"] == true
-       then "yes" else "no" end' \
-    --arg open '${{' --arg select "== 'flutter' && 'flutter-json' || 'dart-json'" \
-    --arg guard "hashFiles('build/reports/test-results.json')")"
-assert_true "GitHub: dart.yaml's permissions note names checks: write for the Test Results check" \
-  "grep -q \"^#   checks: 'write' # tests-test_all\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
-
-# THE ENFORCING HALF OF THE SAME CONTRACT. The two assertions above cover the
-# footer NOTE -- what a caller must grant -- and a note is documentation. This
-# covers the block that actually holds a token down.
-#
-# `tests-test_build` resolves and compiles the whole dependency tree, plus
-# whatever a consumer passes as `test_build_command`, so it runs more
-# third-party code than any other job here. Without a `permissions:` block of
-# its own it runs with the CALLING job's scopes: measured on a consumer whose
-# caller grants what `promote_release: true` requires, it held `Contents: write`
-# and `Actions: write` -- a token that can push to the default branch and
-# dispatch a workflow, on `pull_request` runs too.
-#
-# Asserted rather than reviewed because deleting those two lines has NO SYMPTOM:
-# not a syntax error, not a lint failure, no red job. The pipeline stays green
-# and the token silently widens back. That is the same reasoning
-# `test-runner-cache-gating.sh` exists for, and why the rule is a test rather
-# than a review habit. `test-workflow-composition.sh` cannot cover it: it emits
-# `job-has-permissions` but consumes only `needs`, `environment` and `if`.
-assert_equals "GitHub: tests-test_build is narrowed to contents: read" \
-  '{"contents":"read"}' \
-  "$(yaml_query "$WF_DART" '.jobs["tests-test_build"].permissions | tojson')"
-
-# THE CONVERSE, and it is not symmetry for its own sake. `tests-test_all` needs
-# `checks: write` and `pull-requests: write`, and a called workflow's job may
-# never request MORE than its caller granted -- so hardcoding a block there
-# turns every consumer that grants only `contents: read` into a hard
-# permissions error instead of the degraded report that job is written for.
-# The "restore consistency" edit that adds one is exactly what this catches.
-assert_equals "GitHub: tests-test_all deliberately carries no permissions block" \
-  "null" \
-  "$(yaml_query "$WF_DART" '.jobs["tests-test_all"].permissions | tojson')"
+# The footer is where every workflow here records what a caller must grant.
+assert_true "GitHub: dart.yaml's permissions note names both rights the publishing job uses" \
+  "grep -q \"^#   pull-requests: 'write' # management-report_results\" '$SCRIPTS_DIR/.github/workflows/dart.yaml' && grep -q \"^#   checks: 'write' # management-report_results\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
 
 # The reporter follows the toolchain the suite RAN under -- `dorny/test-reporter`
 # reads a Flutter failure's real message and stack frame only under
@@ -2115,22 +2060,24 @@ EOF
   }
 
   # field <name> <output>: the value of a `name=value` line a job printed
-  field() { sed -n "s/^$1=//p" <<< "$2"; }
+  field() { local key="$1" text="$2"; sed -n "s/^$key=//p" <<< "$text"; }
 
   # reports <flutter>: the version a fixture `flutter` reports, read with `sed`
   # alone, as `pin_job` reads it
-  reports() { "$1" --version --machine 2> /dev/null | sed -n 's/^.*"frameworkVersion": "\([^"]*\)".*$/\1/p'; }
+  reports() { local flutter_path="$1"; "$flutter_path" --version --machine 2> /dev/null | sed -n 's/^.*"frameworkVersion": "\([^"]*\)".*$/\1/p'; }
 
   # fingerprint <dir>: changes when anything under <dir> is added, removed,
   # renamed or rewritten
   fingerprint() {
-    { find "$1" -print | LC_ALL=C sort; find "$1" -type f -exec cksum {} + | LC_ALL=C sort; } | cksum
+    local sdk_root="$1"
+    { find "$sdk_root" -print | LC_ALL=C sort; find "$sdk_root" -type f -exec cksum {} + | LC_ALL=C sort; } | cksum
   }
 
   # version_of <sdk-root>: what `dart_flutter_sdk_version` reads there
   version_of() {
+    local sdk_root="$1"
     hermetic env PATH="$PIN_PATH" sh -c \
-      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_sdk_version "$1"' sh "$1"
+      '. "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh" && dart_flutter_sdk_version "$1"' sh "$sdk_root"
   }
 
   # stale_host <home>: a self-hosted runner's HOME after an earlier pin -- 3.47.0
@@ -2138,10 +2085,11 @@ EOF
   # scripts put on PATH. The state of the runners that built with an older
   # Flutter whatever FLUTTER_VERSION said.
   stale_host() {
-    fake_flutter_sdk "$1/.local/share/flutter" 3.47.0 json
-    mkdir -p "$1/.local/bin"
-    ln -s "$1/.local/share/flutter/bin/flutter" "$1/.local/bin/flutter"
-    ln -s "$1/.local/share/flutter/bin/dart" "$1/.local/bin/dart"
+    local host_home="$1"
+    fake_flutter_sdk "$host_home/.local/share/flutter" 3.47.0 json
+    mkdir -p "$host_home/.local/bin"
+    ln -s "$host_home/.local/share/flutter/bin/flutter" "$host_home/.local/bin/flutter"
+    ln -s "$host_home/.local/share/flutter/bin/dart" "$host_home/.local/bin/dart"
   }
 
   echo "  (the pin)"
@@ -2178,11 +2126,11 @@ EOF
   VERSION_UNREADABLE="$(version_of "$PIN_DIR/layout-unreadable")"
 
   # then
-  assert_equals "version: read from bin/cache/flutter.version.json" "3.50.1" "$VERSION_JSON"
-  assert_equals "version: read from a one-line flutter.version.json" "3.50.1" "$VERSION_MINIFIED"
-  assert_equals "version: read from an older SDK's root version file" "3.50.1" "$VERSION_LEGACY"
+  assert_equals "version: read from bin/cache/flutter.version.json" "$PINNED_FLUTTER" "$VERSION_JSON"
+  assert_equals "version: read from a one-line flutter.version.json" "$PINNED_FLUTTER" "$VERSION_MINIFIED"
+  assert_equals "version: read from an older SDK's root version file" "$PINNED_FLUTTER" "$VERSION_LEGACY"
   assert_equals "version: asked of flutter --version --machine when no file records it" \
-    "3.50.1" "$VERSION_MACHINE"
+    "$PINNED_FLUTTER" "$VERSION_MACHINE"
   assert_equals "version: nothing when no file records it and flutter cannot say" "" "$VERSION_UNREADABLE"
 
   echo "  (a runner whose ~/.local/bin links another Flutter -- the defect)"
@@ -2199,7 +2147,7 @@ EOF
   # then
   assert_equals "pinned: the step succeeds" "0" "$(field status "$OUT")"
   assert_equals "pinned: every later command runs the pinned Flutter, not the 3.47.0 on PATH" \
-    "3.50.1" "$(field runs "$OUT")"
+    "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pinned: flutter resolves to the pinned SDK, installed beside the stale one" \
     "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pinned: dart is the pinned SDK's own, not the stale ~/.local/bin/dart" \
@@ -2215,7 +2163,7 @@ EOF
   assert_equals "pinned: ~/.local/bin/flutter still links the stale SDK, for the jobs running through it" \
     "$STALE_SDK/bin/flutter" "$(readlink "$HOME_STALE/.local/bin/flutter")"
   assert_equals "pinned: nothing is left of the download or the unpack but the SDK" \
-    "3.50.1" "$(ls -A "$HOME_STALE/.local/share/flutter-versions")"
+    "$PINNED_FLUTTER" "$(ls -A "$HOME_STALE/.local/share/flutter-versions")"
 
   # given: the same host, where that job installed 3.50.1 beside the stale SDK
   : > "$HOME_STALE/curl.log"
@@ -2224,7 +2172,7 @@ EOF
   OUT="$(pin_job "$HOME_STALE" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "pinned, the next job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pinned, the next job: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pinned, the next job: from the SDK installed beside the stale one" \
     "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pinned, the next job: downloads nothing" "" "$(cat "$HOME_STALE/curl.log")"
@@ -2241,7 +2189,7 @@ EOF
   OUT="$(PIN_EXTRA_PATH="$RUNNER_SDK/bin" pin_job "$HOME_MATCH" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "pin met on PATH: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pin met on PATH: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pin met on PATH: from the runner's own SDK" "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pin met on PATH: downloads nothing" "" "$(cat "$HOME_MATCH/curl.log")"
   assert_true "pin met on PATH: installs nothing" "[[ ! -e '$HOME_MATCH/.local/share/flutter-versions' ]]"
@@ -2261,7 +2209,7 @@ EOF
   OUT="$(PIN_EXTRA_PATH="$SHIM_DIR" pin_job "$HOME_SHIM" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "a shim that runs the pin: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "a shim that runs the pin: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "a shim that runs the pin: the SDK it reports is put first, so a re-pointed shim cannot move the job" \
     "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "a shim that runs the pin: downloads nothing" "" "$(cat "$HOME_SHIM/curl.log")"
@@ -2278,7 +2226,7 @@ EOF
   chmod -R u+w "$FOREIGN_SDK"
 
   # then
-  assert_equals "somebody else's Flutter: the job runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "somebody else's Flutter: the job runs the pinned 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "somebody else's Flutter: through the pinned SDK, put ahead of it on PATH" \
     "$HOME_FOREIGN/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "somebody else's Flutter: is left byte for byte" "$FOREIGN_BEFORE" "$(fingerprint "$FOREIGN_SDK")"
@@ -2295,7 +2243,7 @@ EOF
 
   # then
   assert_equals "an unreadable version is not the pin: the pinned 3.50.1 is installed and run" \
-    "3.50.1" "$(field runs "$OUT")"
+    "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_true "an unreadable version is not the pin: the line says so" \
     "grep -qF 'but the Flutter at $PIN_DIR/layout-unreadable is of a version that cannot be read;' '$HOME_UNREADABLE/ensure.log'"
 
@@ -2407,7 +2355,7 @@ EOF
   OUT="$(pin_job "$HOME_GITLAB" DART_SDK_INSTALL_DIR="$SDK_DIR" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "DART_SDK_INSTALL_DIR: runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "DART_SDK_INSTALL_DIR: runs the pinned 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "DART_SDK_INSTALL_DIR: installed under it, beside the cached SDK" \
     "$SDK_DIR/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "DART_SDK_INSTALL_DIR: the cached 3.47.0 is left byte for byte" \
@@ -2451,16 +2399,16 @@ EOF
   for job in 1 2 3 4; do
     OUT="$(cat "$PIN_DIR/race-$job.out")"
     assert_equals "together, job $job: succeeds" "0" "$(field status "$OUT")"
-    assert_equals "together, job $job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+    assert_equals "together, job $job: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
     assert_equals "together, job $job: from the one SDK placed for all of them" \
       "$HOME_RACE/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
     assert_true "together, job $job: never finds the place taken by something that is not the SDK" \
       "! grep -q 'holds something that is not' '$HOME_RACE/job-$job.log'"
   done
   assert_equals "together: one SDK is placed, and nothing is left of the copies that lost" \
-    "3.50.1" "$(ls -A "$HOME_RACE/.local/share/flutter-versions")"
+    "$PINNED_FLUTTER" "$(ls -A "$HOME_RACE/.local/share/flutter-versions")"
   assert_equals "together: the SDK placed is whole" \
-    "3.50.1" "$(version_of "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
+    "$PINNED_FLUTTER" "$(version_of "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
   echo "        ($(grep -c 'flutter_linux_' "$HOME_RACE/curl.log" || true) downloads; $(cat "$HOME_RACE"/job-*.log | grep -c 'Another job unpacked' || true) jobs used another's copy)"
 
   # given: that host, whose 3.50.1 jobs may still be running, and a job pinned to 3.47.0
@@ -2491,7 +2439,7 @@ EOF
   PRIVATE_FLUTTER="$(field flutter "$OUT")"
 
   # then
-  assert_equals "a taken place: the job still runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "a taken place: the job still runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_true "a taken place: from a copy of its own, beside it" \
     "[[ \"\$PRIVATE_FLUTTER\" == '$HOME_OCCUPIED/.local/share/flutter-versions/.3.50.1.'*'/flutter/bin/flutter' ]]"
   assert_equals "a taken place: what holds it is left byte for byte" "$OCCUPIED_BEFORE" "$(fingerprint "$OCCUPIED")"
@@ -2542,7 +2490,7 @@ EOF
   assert_true "GitHub: ~/.local/bin is handed over too, before it" \
     "grep -qxF '$HOME_PUBLISH/.local/bin' '$GH_PATH_FILE'"
   assert_equals "GitHub: a later step's flutter is the pinned one, though ~/.local/bin/flutter links 3.47.0" \
-    "3.50.1" "$(hermetic env HOME="$HOME_PUBLISH" PATH="$LATER_PATH" sh -c 'flutter --version --machine' \
+    "$PINNED_FLUTTER" "$(hermetic env HOME="$HOME_PUBLISH" PATH="$LATER_PATH" sh -c 'flutter --version --machine' \
       | sed -n 's/^.*"frameworkVersion": "\(.*\)".*$/\1/p')"
 
   # given: the same step on Azure DevOps

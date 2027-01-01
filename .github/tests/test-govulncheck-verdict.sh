@@ -30,7 +30,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -126,7 +126,7 @@ run_scan() {
 # =============================================================================
 echo "TEST 1: a vulnerability the code calls fails the job"
 run_scan 0 3
-[ "$STATUS" -eq 3 ] \
+[[ "$STATUS" -eq 3 ]] \
   && print_result 0 "a reached vulnerability exits 3 although the -json run exited 0" \
   || print_result 1 "a reached vulnerability should exit 3, exited $STATUS: $OUTPUT"
 grep -q "GO-0000-0000" <<< "$OUTPUT" \
@@ -138,7 +138,7 @@ grep -q "GO-0000-0000" <<< "$OUTPUT" \
 # =============================================================================
 echo "TEST 2: nothing reached passes the job"
 run_scan 0 0
-[ "$STATUS" -eq 0 ] \
+[[ "$STATUS" -eq 0 ]] \
   && print_result 0 "no reached vulnerability exits 0" \
   || print_result 1 "no reached vulnerability should exit 0, exited $STATUS: $OUTPUT"
 
@@ -147,7 +147,7 @@ run_scan 0 0
 # =============================================================================
 echo "TEST 3: a scan that could not run fails with its reason in the log"
 run_scan 1 0 "loading packages failed: stub reason"
-[ "$STATUS" -eq 1 ] \
+[[ "$STATUS" -eq 1 ]] \
   && print_result 0 "a failed scan keeps its exit code" \
   || print_result 1 "a failed scan should exit 1, exited $STATUS: $OUTPUT"
 grep -q "loading packages failed: stub reason" <<< "$OUTPUT" \
@@ -159,12 +159,12 @@ grep -q "loading packages failed: stub reason" <<< "$OUTPUT" \
 # =============================================================================
 echo "TEST 4: stderr never lands in the report"
 run_scan 0 0 "warning: stub progress line"
-if [ -f "$REPORT" ] && ! grep -q "stub progress line" "$REPORT"; then
+if [[ -f "$REPORT" ]] && ! grep -q "stub progress line" "$REPORT"; then
   print_result 0 "the report holds only the JSON govulncheck wrote on stdout"
 else
   print_result 1 "the report should not contain stderr: $(cat "$REPORT" 2> /dev/null)"
 fi
-[ "$STATUS" -eq 0 ] \
+[[ "$STATUS" -eq 0 ]] \
   && print_result 0 "a scan that warned still reaches its verdict" \
   || print_result 1 "a warning on stderr should not change the verdict, exited $STATUS: $OUTPUT"
 
@@ -173,7 +173,7 @@ fi
 # =============================================================================
 echo "TEST 5: an unreadable report fails rather than passes"
 run_scan 0 1
-[ "$STATUS" -ne 0 ] \
+[[ "$STATUS" -ne 0 ]] \
   && print_result 0 "no verdict is not a pass" \
   || print_result 1 "a report convert cannot read should fail the job: $OUTPUT"
 
@@ -182,7 +182,7 @@ run_scan 0 1
 # =============================================================================
 echo "TEST 6: nothing is left behind outside the checkout, even by a cancelled scan"
 leftovers="$(ls -A "$TEST_DIR/tmp")"
-[ -z "$leftovers" ] \
+[[ -z "$leftovers" ]] \
   && print_result 0 "the scans above left nothing in TMPDIR" \
   || print_result 1 "the scans above should leave nothing in TMPDIR, found: $leftovers"
 
@@ -197,20 +197,20 @@ set -m
 scan_pid=$!
 set +m
 waited=0
-while [ ! -f "$running" ] && [ "$waited" -lt 100 ]; do
+while [[ ! -f "$running" ]] && [[ "$waited" -lt 100 ]]; do
   sleep 0.1
   waited=$((waited + 1))
 done
 kill -KILL -- "-$scan_pid" 2> /dev/null || true
 scan_status=0
 wait "$scan_pid" 2> /dev/null || scan_status=$?
-if [ -f "$running" ] && [ "$scan_status" -eq 137 ]; then
+if [[ -f "$running" ]] && [[ "$scan_status" -eq 137 ]]; then
   leftovers="$(ls -A "$TEST_DIR/tmp")"
-  [ -z "$leftovers" ] \
+  [[ -z "$leftovers" ]] \
     && print_result 0 "a scan killed midway left nothing in TMPDIR" \
     || print_result 1 "a scan killed midway should leave nothing in TMPDIR, found: $leftovers"
 else
-  print_result 1 "the stubbed scan should have been killed midway, but started=$([ -f "$running" ] && echo yes || echo no) exit=$scan_status"
+  print_result 1 "the stubbed scan should have been killed midway, but started=$([[ -f "$running" ]] && echo yes || echo no) exit=$scan_status"
 fi
 
 # =============================================================================
@@ -220,4 +220,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

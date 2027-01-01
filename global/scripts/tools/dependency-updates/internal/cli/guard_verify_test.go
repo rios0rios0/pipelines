@@ -96,7 +96,7 @@ func TestVerifyCommandLine(t *testing.T) {
 			"# asset: https://github.com/example/tool/releases/download/v{version}/tool_{version}_linux_amd64.tar.gz\n" +
 			"TOOL_SHA256_AMD64=\"" + digest + "\"\n"
 	}
-	verifyWorkdir := func(t *testing.T, headDigest string, published string) string {
+	verifyWorkdir := func(t *testing.T, headDigest, published string) string {
 		t.Helper()
 		workdir := t.TempDir()
 		writeFiles(t, filepath.Join(workdir, "base"), map[string]string{

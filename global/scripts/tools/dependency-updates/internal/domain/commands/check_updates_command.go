@@ -163,6 +163,10 @@ func (c *CheckUpdatesCommand) retag(task, pin *entities.Task) {
 }
 
 func (c *CheckUpdatesCommand) resolve(task *entities.Task, manifest []entities.ManifestEntry) {
+	if task.Error != "" {
+		// A lock file that could not be read.
+		return
+	}
 	latest, err := c.releases.Latest(task)
 	if err == nil {
 		latest, err = c.withinBounds(task, latest, manifest)
@@ -274,7 +278,8 @@ func (c *CheckUpdatesCommand) choose(tasks []*entities.Task, today string) error
 	candidates := make(map[*entities.Task][]entities.Candidate)
 	var queries []entities.AdvisoryQuery
 	for _, task := range tasks {
-		if task.Error != "" || task.Group == entities.GroupImage || (!task.Outdated && !task.IsVulnerable()) {
+		if task.Error != "" || task.Group == entities.GroupImage || task.Group == entities.GroupLocked ||
+			(!task.Outdated && !task.IsVulnerable()) {
 			continue
 		}
 		listed, err := c.candidates(task)
@@ -358,6 +363,10 @@ func isRangePin(task *entities.Task) bool {
 // identify sets where a pin's advisories are looked up and which version is
 // asked about.
 func identify(task *entities.Task) {
+	if task.Group == entities.GroupLocked {
+		task.Security = entities.SecurityStatus{Locked: task.Locked, Checked: true, Version: task.Current}
+		return
+	}
 	packages, note, known := advisoryPackages(task)
 	task.Security = entities.SecurityStatus{Packages: packages, Checked: known, Note: note, Version: task.Current}
 	if !known || !isRangePin(task) {
@@ -381,7 +390,7 @@ func advisoryPackages(task *entities.Task) ([]entities.Package, string, bool) {
 		return []entities.Package{{Ecosystem: entities.EcosystemGitHubActions, Name: task.Coord}}, "", true
 	case entities.GroupImage:
 		return nil, "container images are verified by digest; their packages are not resolved here", false
-	case entities.GroupManifest:
+	case entities.GroupManifest, entities.GroupLocked:
 	}
 	if source := task.Entry.Advisories; source != nil {
 		switch {

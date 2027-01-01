@@ -39,10 +39,13 @@ const (
 	suiteRow       = "| `yarn-test-shards` |"
 )
 
+// githubFolder holds the workflows, the tests and their fixtures.
+const githubFolder = ".github"
+
 // fixturePath is the default `tests > test:all` job as it was before test sharding existed, which
 // the default job must stay but for its `if:`.
 func fixturePath() string {
-	return filepath.Join(".github", "tests", "fixtures", "yarn-test-all.yaml")
+	return filepath.Join(githubFolder, "tests", "fixtures", "yarn-test-all.yaml")
 }
 
 // The steps the suite names, and the commands that tell the three test steps apart: each is the
@@ -91,7 +94,7 @@ func setupSteps() []string {
 // reportSteps are the steps that publish what the tests left, which the merge runs as
 // `tests > test:all` does.
 func reportSteps() []string {
-	return []string{"Coverage Report", "Test Results", "Upload Coverage Report"}
+	return []string{"Hand the results over", "Upload Coverage Report"}
 }
 
 // readmeTerms are what the README's section must name for a consumer to keep the contract.
@@ -145,7 +148,7 @@ func check(root string, output io.Writer) error {
 }
 
 func loadWorkflow(root, name string) (*yamldoc.Node, error) {
-	document, err := yamldoc.Load(filepath.Join(root, ".github", "workflows", name), yamldoc.Options{})
+	document, err := yamldoc.Load(filepath.Join(root, githubFolder, "workflows", name), yamldoc.Options{})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
@@ -175,7 +178,7 @@ func (c *checker) declares(where string, spec *yamldoc.Node) {
 // on: one that drops it accepts the value and runs the suite in one job, which looks exactly like
 // the default.
 func (c *checker) checkComposed() error {
-	paths, err := filepath.Glob(filepath.Join(c.root, ".github", "workflows", "yarn-*.yaml"))
+	paths, err := filepath.Glob(filepath.Join(c.root, githubFolder, "workflows", "yarn-*.yaml"))
 	if err != nil {
 		return err
 	}

@@ -26,9 +26,10 @@ TESTS_PASSED=0
 TESTS_FAILED=0
 
 pass() { printf '%b  PASS: %s%b\n' "$GREEN" "$1" "$NC"; TESTS_PASSED=$((TESTS_PASSED + 1)); }
-fail() { printf '%b  FAIL: %s%b\n' "$RED" "$1" "$NC"; [[ -n "${2:-}" ]] && printf '%s\n' "$2" | sed 's/^/        /'; TESTS_FAILED=$((TESTS_FAILED + 1)); }
+fail() { local description="$1" detail="${2:-}"; printf '%b  FAIL: %s%b\n' "$RED" "$description" "$NC"; [[ -n "$detail" ]] && printf '%s\n' "$detail" | sed 's/^/        /'; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1" "expected: $2"$'\n'"actual:   $3"; fi
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then pass "$description"; else fail "$description" "expected: $expected"$'\n'"actual:   $actual"; fi
 }
 
 WORK="$(mktemp -d)" || exit 1

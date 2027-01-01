@@ -52,20 +52,23 @@ fixture_git() {
 
 # goose_sql <path>: writes a SQL migration goose would read.
 goose_sql() {
-  mkdir -p "$(dirname "$1")" || return 1
-  printf -- '-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 1;\n' > "$1"
+  local migration_file="$1"
+  mkdir -p "$(dirname "$migration_file")" || return 1
+  printf -- '-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 1;\n' > "$migration_file"
 }
 
 # goose_go <path>: writes a Go migration, registered the way goose's Go migrations register.
 goose_go() {
-  mkdir -p "$(dirname "$1")" || return 1
-  printf 'package migrations\n\nimport "github.com/pressly/goose/v3"\n\nfunc init() { goose.AddMigrationContext(nil, nil) }\n' > "$1"
+  local migration_file="$1"
+  mkdir -p "$(dirname "$migration_file")" || return 1
+  printf 'package migrations\n\nimport "github.com/pressly/goose/v3"\n\nfunc init() { goose.AddMigrationContext(nil, nil) }\n' > "$migration_file"
 }
 
 # plain_sql <path>: a numbered SQL file goose does not read (no annotation).
 plain_sql() {
-  mkdir -p "$(dirname "$1")" || return 1
-  printf 'SELECT 1;\n' > "$1"
+  local migration_file="$1"
+  mkdir -p "$(dirname "$migration_file")" || return 1
+  printf 'SELECT 1;\n' > "$migration_file"
 }
 
 # write_files <repo> <path>...: writes each path by its kind -- `*.go` a Go migration, a path under
@@ -431,4 +434,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -39,8 +39,8 @@ steps:
         local version="$1"
 
         if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-          echo "Error: version '$version' is not a valid SemVer version."
-          echo "When building from a tag, use tags like '1.2.3' or 'v1.2.3'."
+          echo "Error: version '$version' is not a valid SemVer version." >&2
+          echo "When building from a tag, use tags like '1.2.3' or 'v1.2.3'." >&2
           exit 1
         fi
 
@@ -48,8 +48,8 @@ steps:
         chart_archive=$(echo "$package_output" | awk '/Successfully packaged chart/ {print $NF}' | tail -n1)
 
         if [ -z "$chart_archive" ]; then
-          echo "Error: failed to determine packaged chart archive path from helm output:"
-          echo "$package_output"
+          echo "Error: failed to determine packaged chart archive path from helm output:" >&2
+          echo "$package_output" >&2
           exit 1
         fi
 

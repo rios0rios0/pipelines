@@ -490,7 +490,8 @@ YQ_SHA256_DARWIN_ARM64="62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86
 # release within the major, which is what keeps a vendor's API deprecation from
 # breaking every consumer at once -- but it does mean an unpinned patch. A
 # consumer needing a byte-exact client sets the *_CLI_SPEC variable to an exact
-# version.
+# version. Publishing to Cloudflare does not use this wrangler, but the locked one
+# in `global/scripts/deploy/cloudflare/wrangler/`, unless the caller names one.
 # upstream: npm wrangler
 WRANGLER_CLI_SPEC="${WRANGLER_CLI_SPEC:-wrangler@4}"
 # upstream: npm vercel

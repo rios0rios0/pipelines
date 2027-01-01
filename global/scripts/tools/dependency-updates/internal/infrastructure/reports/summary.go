@@ -17,6 +17,8 @@ func howToFix() map[entities.Group]string {
 			"replace every *_SHA256_* for it from the upstream checksum manifest",
 		entities.GroupAction: "re-pin the action to the new release's commit SHA and update its `# vX.Y.Z` comment",
 		entities.GroupImage:  "re-resolve the tag's digest and update every `@sha256:` for it",
+		entities.GroupLocked: "change the version in the `package.json` beside it and run " +
+			"`npm install --package-lock-only --ignore-scripts` there",
 	}
 }
 
@@ -25,6 +27,7 @@ func reportGroups() [][2]string {
 		{string(entities.GroupManifest), "Pinned binaries and packages"},
 		{string(entities.GroupAction), "GitHub Actions"},
 		{string(entities.GroupImage), "Container images"},
+		{string(entities.GroupLocked), "Lock files, never updated by this job"},
 	}
 }
 
@@ -44,7 +47,7 @@ func Summary(check commands.CheckResult, apply *commands.ApplyResult) string {
 	lines = append(lines, vulnerabilitiesSection(check)...)
 	for _, group := range reportGroups() {
 		lines = append(lines, outdatedSection(InGroup(check.Outdated(), entities.Group(group[0])),
-			entities.Group(group[0]), group[1], apply == nil)...)
+			entities.Group(group[0]), group[1], apply == nil || entities.Group(group[0]) == entities.GroupLocked)...)
 	}
 	lines = append(lines, rejectedSection(check.Tasks)...)
 	lines = append(lines, heldSection(check.Held())...)
@@ -99,6 +102,9 @@ func vulnerabilityStatus(task *entities.Task, advisory entities.Advisory) string
 		if fixed.SameIssue(advisory) {
 			return "fixed by moving to `" + task.Proposed() + "`"
 		}
+	}
+	if task.Group == entities.GroupLocked {
+		return "**in a package of the lock file: needs a person**"
 	}
 	return "**no release fixes it yet: needs a person**"
 }

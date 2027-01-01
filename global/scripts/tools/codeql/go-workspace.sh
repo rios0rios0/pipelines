@@ -41,11 +41,13 @@ codeql_go_workspace() {
   _cgw_workspace="$(cd "$_cgw_root" && GOTOOLCHAIN=local go env GOWORK 2> /dev/null)" || _cgw_workspace=''
   case "$_cgw_workspace" in
     '' | off) return 0 ;;
+    *) ;;
   esac
   _cgw_root_dir="$(cd "$_cgw_root" && pwd -P)" || return 0
   _cgw_workspace_dir="$(cd "$_cgw_root" && cd "$(dirname "$_cgw_workspace")" 2> /dev/null && pwd -P)" || _cgw_workspace_dir=''
   case "$_cgw_workspace_dir/" in
     "$_cgw_root_dir"/*) return 0 ;;
+    *) ;;
   esac
   if [ -f "$_cgw_root/go.work" ]; then
     CODEQL_GOWORK="$_cgw_root/go.work"

@@ -128,10 +128,13 @@ func secretContract() contract {
 			"CLAUDE_CODE_OAUTH_TOKEN":        gitHubActionsOnly,
 			"DEPENDENCY_UPDATES_TOKEN":       gitHubActionsOnly,
 			"DEPENDENCY_UPDATES_SIGNING_KEY": gitHubActionsOnly,
-			"GH_TOKEN":                       "GitHub Actions only; no Azure consumer",
-			"GITHUB_TOKEN":                   "GitHub Actions only; no Azure consumer",
-			"SSH_PRIVATE_KEY":                "documentation example in a GitLab comment, not a consumed variable",
-			"GPG_PRIVATE_KEY":                "GitHub Actions release signing only; no Azure consumer",
+			// Handed over by the action `50-deployment/ecs`. The release to Amazon ECS
+			// signs in with GitHub's own identity, so no Azure template runs its script.
+			"ECS_IMAGE_REGISTRY_PASSWORD": gitHubActionsOnly,
+			"GH_TOKEN":                    "GitHub Actions only; no Azure consumer",
+			"GITHUB_TOKEN":                "GitHub Actions only; no Azure consumer",
+			"SSH_PRIVATE_KEY":             "documentation example in a GitLab comment, not a consumed variable",
+			"GPG_PRIVATE_KEY":             "GitHub Actions release signing only; no Azure consumer",
 			// Passed to Gradle as a `-P` property through a task input. Task inputs
 			// resolve secret variables, so the ambient-environment defect does not
 			// apply to this path.

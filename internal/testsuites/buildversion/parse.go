@@ -38,17 +38,13 @@ func tokenize(source string) ([]token, error) {
 			position++
 		case character == '_' || unicode.IsLetter(character):
 			start := position
-			for position < len(runes) && (runes[position] == '_' || unicode.IsLetter(runes[position]) ||
-				unicode.IsDigit(runes[position])) {
-				position++
-			}
+			position = endOf(runes, position, func(next rune) bool {
+				return next == '_' || unicode.IsLetter(next) || unicode.IsDigit(next)
+			})
 			tokens = append(tokens, token{kind: tokenName, text: string(runes[start:position])})
 		case unicode.IsDigit(character) || (character == '-' && position+1 < len(runes) && unicode.IsDigit(runes[position+1])):
 			start := position
-			position++
-			for position < len(runes) && unicode.IsDigit(runes[position]) {
-				position++
-			}
+			position = endOf(runes, position+1, unicode.IsDigit)
 			tokens = append(tokens, token{kind: tokenNumber, text: string(runes[start:position])})
 		case character == '\'' || character == '"':
 			text, next, err := quoted(runes, position)
@@ -65,6 +61,14 @@ func tokenize(source string) ([]token, error) {
 		}
 	}
 	return append(tokens, token{kind: tokenEnd}), nil
+}
+
+// endOf is the first position from `position` on that holds a character `belongs` refuses.
+func endOf(runes []rune, position int, belongs func(rune) bool) int {
+	for position < len(runes) && belongs(runes[position]) {
+		position++
+	}
+	return position
 }
 
 // quoted reads the quoted text starting at runes[start], where `\\` and an

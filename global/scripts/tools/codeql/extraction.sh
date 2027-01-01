@@ -71,13 +71,14 @@ annotate() {
 # undecided <message>: the check could not tell whether the analysis read code. --strict, that fails
 # it; otherwise it is a warning.
 undecided() {
+  undecided_reason="$1"
   if [ "$STRICT" = true ]; then
-    echo "ERROR: $1" >&2
-    annotate error "$1"
+    echo "ERROR: $undecided_reason" >&2
+    annotate error "$undecided_reason"
     FAILED=true
   else
-    echo "WARNING: $1" >&2
-    annotate warning "$1"
+    echo "WARNING: $undecided_reason" >&2
+    annotate warning "$undecided_reason"
   fi
 }
 
@@ -91,18 +92,19 @@ METRICS='[.runs[]?.properties.metricResults[]? | select((.ruleId // .rule.id // 
 
 # check <report>: reads one report's metric and says what it found.
 check() {
-  label="${LANGUAGE:-$(basename "$1" .sarif)}"
-  if ! jq -e 'type == "object" and (.runs | type == "array")' "$1" > /dev/null 2>&1; then
-    undecided "$1 is not a readable SARIF report, so nothing says whether CodeQL read any code."
+  sarif_report="$1"
+  label="${LANGUAGE:-$(basename "$sarif_report" .sarif)}"
+  if ! jq -e 'type == "object" and (.runs | type == "array")' "$sarif_report" > /dev/null 2>&1; then
+    undecided "$sarif_report is not a readable SARIF report, so nothing says whether CodeQL read any code."
     return
   fi
-  lines="$(jq -r "$METRICS"' | if length == 0 then "none" elif all(.value | type == "number") then [.[].value] | add else "unreadable" end' "$1" 2> /dev/null)" || lines=''
+  lines="$(jq -r "$METRICS"' | if length == 0 then "none" elif all(.value | type == "number") then [.[].value] | add else "unreadable" end' "$sarif_report" 2> /dev/null)" || lines=''
   case "$lines" in
     none)
-      undecided "the CodeQL report carries no lines-of-code metric for '$label', so nothing says the analysis read any code: $1"
+      undecided "the CodeQL report carries no lines-of-code metric for '$label', so nothing says the analysis read any code: $sarif_report"
       ;;
     0)
-      baseline="$(jq -r "$METRICS"' | [.[].baseline | numbers] | if length == 0 then "" else add end' "$1" 2> /dev/null)" || baseline=''
+      baseline="$(jq -r "$METRICS"' | [.[].baseline | numbers] | if length == 0 then "" else add end' "$sarif_report" 2> /dev/null)" || baseline=''
       case "$baseline" in
         '' | *[!0-9]*) counted='' ;;
         0) counted=", and none was counted under the source root either: is '$label' this project's language?" ;;
@@ -111,13 +113,13 @@ check() {
       echo "ERROR: CodeQL extracted no $label code: the database holds 0 lines of it$counted" >&2
       echo "Every query ran over nothing, so this scan cannot pass. What the extractor reported as errors:" >&2
       jq -r '[.runs[]?.invocations[]?.toolExecutionNotifications[]? | select(.level == "error") | .message.text // "" | split("\n")[0] | select(length > 0)] | unique
-        | if length == 0 then "  (nothing)" else (.[:10][] | "  - " + .), (if length > 10 then "  ... and \(length - 10) more" else empty end) end' "$1" >&2
-      echo "Every diagnostic CodeQL recorded is in $1, under runs[].invocations[].toolExecutionNotifications." >&2
+        | if length == 0 then "  (nothing)" else (.[:10][] | "  - " + .), (if length > 10 then "  ... and \(length - 10) more" else empty end) end' "$sarif_report" >&2
+      echo "Every diagnostic CodeQL recorded is in $sarif_report, under runs[].invocations[].toolExecutionNotifications." >&2
       annotate error "CodeQL extracted no $label code, so every query ran over nothing; the job log lists what the extractor reported."
       FAILED=true
       ;;
     '' | *[!0-9]*)
-      undecided "could not read how much code CodeQL extracted from $1."
+      undecided "could not read how much code CodeQL extracted from $sarif_report."
       ;;
     *)
       echo "CodeQL extracted $lines line(s) of $label code."

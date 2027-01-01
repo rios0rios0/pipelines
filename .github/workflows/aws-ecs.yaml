@@ -1,0 +1,385 @@
+# Releases an image that is already delivered to services of Amazon ECS on Fargate.
+#
+# It builds nothing and repeats no check, so one file serves three uses:
+#
+#   1. The normal release, after `go-docker.yaml` or any other workflow that hands on an image.
+#   2. A move between two hosts: beside `go-flyio.yaml`, which deploys the same image in the same run.
+#   3. Going back: an older image and the files of its version, in some minutes, or, right after a release,
+#      its output `before`.
+#
+# It is a job of its own in the caller, not a job inside the toolchain's workflow, for one reason: only
+# it needs `id-token: write`. A called workflow can never hold more than its caller grants, and GitHub
+# refuses the whole run when one of its jobs asks for more, even a job that would be skipped. Inside
+# `go-flyio.yaml` this permission would therefore stop every caller that does not grant it, and a
+# caller that does would hand GitHub's identity to its tests too.
+#
+# What the caller writes, for uses 1 and 2. The `image` output is set only when every check before the
+# delivery passed, and a called workflow that FAILED still hands it on, so a failed deployment to the
+# other host neither stops this one nor hides: the run ends red, and each job says what it did.
+#
+#     jobs:
+#       pipeline:
+#         uses: 'rios0rios0/pipelines/.github/workflows/go-flyio.yaml@<commit>'
+#       ecs:
+#         needs: [ 'pipeline' ]
+#         if: "!cancelled() && needs.pipeline.outputs.image != ''"
+#         permissions: { contents: 'read', checks: 'read', packages: 'read', id-token: 'write' }
+#         uses: 'rios0rios0/pipelines/.github/workflows/aws-ecs.yaml@<commit>'
+#         with:
+#           image: ${{ needs.pipeline.outputs.image }}
+#
+# The run must not be cancelled while the one-time task works. The concurrency group below keeps two
+# releases to one environment apart and cancels none, but it cannot protect a run from the CALLER's own
+# `concurrency:`: set `cancel-in-progress` there for pull requests only.
+#
+# What the files hold, who owns what, and the permissions of the role: the README, "Amazon ECS".
+on:
+  workflow_call:
+    inputs:
+      runs_on:
+        type: 'string'
+        required: false
+        default: '["ubuntu-latest"]'
+        description: |
+          JSON array of runner labels (e.g. '["self-hosted"]'). The runner needs the AWS command
+          line, version 2, and `jq`; GitHub's own have both.
+      image:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Required, unless `before` is given.
+          The delivered image, best by digest: the `image` output of the workflow that pushed it, or,
+          to go back, the older version's tag (`ghcr.io/<owner>/<repository>:<version>`).
+      before:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Goes back instead of releasing: the output `before` of the release that is taken back, for a
+          caller whose own check after the release failed. It names the services; of the other inputs only
+          those of the sign-in, the cluster, the address and the time limits are used.
+      image_platform:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Copy only this platform (`linux/arm64`). Empty copies all, and the definition picks one.'
+      directory:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Required, unless `before` is given. The folder of the files, one for each environment, e.g. `.ci/ecs/staging`.'
+      services:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The services to change, one a line. The first lends its network to the one-time task.'
+      run_once:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          A task that runs once before the change, with the new image (a database migration, a check
+          of the settings). Nothing is changed unless it ends with exit code 0. It runs before the
+          services' definitions are registered: if Amazon refuses one of those, a migration has already
+          run, and the old version goes on running.
+      definitions:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Definitions without a service, one a line: registered only; the output gives the revision.'
+      plain_names:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Settings whose name looks like a secret and that are none (`TOKEN_TTL`), one a line.'
+      desired_count:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          The number of copies to set: one number for all services, or one `<service>=<number>` a
+          line. Empty leaves every number alone, and then a service with zero copies is refused,
+          because nothing would start and nothing would be proven.
+      check_stopped:
+        type: 'boolean'
+        required: false
+        default: false
+        description: 'Start one copy of a service that has none, for the check only, and go back to zero.'
+      show_log:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Show the log of the one-time task in the run. By default the run has only its exit code,
+          Amazon's reason and the command that reads the log, because an error can carry a person's
+          data. Switch it on only for a product without any. Needs `logs:GetLogEvents`.
+      allow_other_version:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Release, on a release tag, an image that was not published under that version. By default the
+          image's registry must have the same digest under the tag `<version>`.
+      aws_region:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The region of the cluster.'
+      aws_region_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Name of a caller VARIABLE that holds the region, read inside the deployment job when
+          `aws_region` is empty. A job that calls a workflow cannot declare an environment, so a
+          value that differs between environments cannot be passed: it is named here. The five
+          `_var` inputs below work the same way.
+      aws_role:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          ARN of the role to sign in to, one for each environment, with GitHub's short-lived
+          identity. There is no key to store.
+      aws_role_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Name of the variable that holds `aws_role`.'
+      aws_role_duration:
+        type: 'number'
+        required: false
+        default: 3600
+        description: 'Seconds the sign-in is good for, no longer than the role allows. All limits together must fit in it, or the release is refused.'
+      ecs_cluster:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The name of the cluster.'
+      ecs_cluster_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Name of the variable that holds `ecs_cluster`.'
+      ecr_repository:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The name of the ECR repository the image is copied to.'
+      ecr_repository_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Name of the variable that holds `ecr_repository`.'
+      address_function:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The Lambda function that moves the public address, for a service without a balancer.'
+      address_function_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Name of the variable that holds `address_function`.'
+      address_service:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'The service with the public address. Empty is the first one.'
+      check_url:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'An https address that must answer 200 once the new copy runs (`https://.../health/ready`).'
+      check_url_var:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'Name of the variable that holds `check_url`.'
+      check_version:
+        type: 'string'
+        required: false
+        default: ''
+        description: 'What the field `version` of that answer must be. Empty checks the status only.'
+      run_once_timeout:
+        type: 'number'
+        required: false
+        default: 900
+        description: 'Seconds the one-time task may take.'
+      service_timeout:
+        type: 'number'
+        required: false
+        default: 1200
+        description: 'Seconds the change of the services may take, bake time included.'
+      address_timeout:
+        type: 'number'
+        required: false
+        default: 240
+        description: 'Seconds for the address to lead to the new copy and to answer. Keep it shorter than the bake time.'
+      deployment_environment:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          GitHub environment the release runs under. The role trusts it by name. Defaults to
+          `production` on a tag and `staging` otherwise.
+      deployment_required_checks:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Newline-separated check names that must have SUCCEEDED on the commit before a TAG is
+          released, as in `go-flyio.yaml`. On a branch this workflow cannot see the caller's other
+          jobs; there the caller's `needs:` and the image they hand on are the proof. Leave it empty on a
+          run that goes back: GitHub deletes the checks of a commit after the repository's retention, and
+          going back would then be refused.
+      allow_rollback:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Release a tag OLDER than the newest release tag: going back, on purpose. Honoured on a
+          `workflow_dispatch` run only. See `go-flyio.yaml`.
+      require_default_branch:
+        type: 'boolean'
+        required: false
+        default: true
+        description: |
+          Release a tag only when its commit is in the repository's default branch. It stops
+          mistakes, not a person who means to get around it. `go-flyio.yaml` has the same input and
+          leaves it off.
+    outputs:
+      image:
+        description: 'The digest that was released.'
+        value: ${{ jobs.deployment-ecs.outputs.image }}
+      definitions:
+        description: 'JSON: each name and the exact revision registered for it (`family:revision`).'
+        value: ${{ jobs.deployment-ecs.outputs.definitions }}
+      before:
+        description: 'JSON: for each service the definitions and image digests that ran before.'
+        value: ${{ jobs.deployment-ecs.outputs.before }}
+      after:
+        description: 'JSON: for each service the definitions and image digests that run now.'
+        value: ${{ jobs.deployment-ecs.outputs.after }}
+
+jobs:
+  # fifth stage
+  #
+  # Whether this run may release: not a tag older than the newest release in the repository, unless
+  # `allow_rollback` asks for it on a dispatch. `50-deployment/release-guard` says why it is a job of
+  # its own. On a branch it runs no step and answers `true`.
+  deployment-release-guard:
+    name: 'deployment > release-guard'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
+    outputs:
+      deploy: "${{ github.ref_type != 'tag' && 'true' || steps.guard.outputs.deploy }}"
+    steps:
+      - id: 'guard'
+        if: "github.ref_type == 'tag'"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
+        with:
+          allow_rollback: "${{ inputs.allow_rollback }}"
+          require_default_branch: "${{ inputs.require_default_branch }}"
+    if: "!cancelled() && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"
+
+  # fifth stage
+  deployment-ecs:
+    name: 'deployment > ecs'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    environment: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+    # One release at a time for each environment, and none is cancelled: a one-time task may be
+    # changing the database.
+    concurrency:
+      group: "deployment-ecs-${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}"
+      cancel-in-progress: false
+    # `id-token: write` lets the job ask GitHub for the identity the role trusts; it writes nothing.
+    permissions:
+      contents: 'read'
+      checks: 'read'
+      packages: 'read'
+      id-token: 'write'
+    outputs:
+      image: ${{ steps.release.outputs.image }}
+      definitions: ${{ steps.release.outputs.definitions }}
+      before: ${{ steps.release.outputs.before }}
+      after: ${{ steps.release.outputs.after }}
+    steps:
+      - if: "inputs.deployment_required_checks != ''"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/require-checks@main'
+        with:
+          required_checks: "${{ inputs.deployment_required_checks }}"
+          needs: "${{ toJSON(needs) }}"
+          allow_rollback: "${{ inputs.allow_rollback }}"
+
+      # Asked again now that it is this run's turn: the gate's answer is old after waiting for another
+      # release, and "Re-run failed jobs" does not ask the gate again.
+      - id: 'still-newest'
+        if: "github.ref_type == 'tag'"
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/release-guard@main'
+        with:
+          allow_rollback: "${{ inputs.allow_rollback }}"
+          require_default_branch: "${{ inputs.require_default_branch }}"
+      - name: 'Refuse a tag that a newer release replaced'
+        if: "github.ref_type == 'tag' && steps.still-newest.outputs.deploy != 'true'"
+        run: echo "::error::$GITHUB_REF_NAME was not released. A newer release exists, or the commit is not in the default branch; the step before says which." && exit 1
+        shell: 'bash'
+
+      # These two may be empty, so the action cannot tell a forgotten variable from a choice. Named and
+      # not set, it would leave the check of the address out in silence.
+      - if: "(inputs.address_function == '' && inputs.address_function_var != '' && !vars[inputs.address_function_var]) || (inputs.check_url == '' && inputs.check_url_var != '' && !vars[inputs.check_url_var])"
+        run: |
+          echo "::error::address_function_var ('$FUNCTION_VAR') or check_url_var ('$URL_VAR') names a variable that is not set for this environment. No service was changed."
+          exit 1
+        shell: 'bash'
+        env:
+          FUNCTION_VAR: "${{ inputs.address_function_var }}"
+          URL_VAR: "${{ inputs.check_url_var }}"
+
+      # A `_var` name is resolved HERE, in the first job with an environment to resolve it against. An
+      # empty result is refused by the action, by name, before the sign-in.
+      - id: 'release'
+        uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/ecs@main'
+        with:
+          aws_region: "${{ inputs.aws_region != '' && inputs.aws_region || vars[inputs.aws_region_var] }}"
+          aws_role: "${{ inputs.aws_role != '' && inputs.aws_role || vars[inputs.aws_role_var] }}"
+          aws_role_duration: "${{ inputs.aws_role_duration }}"
+          ecs_cluster: "${{ inputs.ecs_cluster != '' && inputs.ecs_cluster || vars[inputs.ecs_cluster_var] }}"
+          ecr_repository: "${{ inputs.ecr_repository != '' && inputs.ecr_repository || vars[inputs.ecr_repository_var] }}"
+          image: "${{ inputs.image }}"
+          before: "${{ inputs.before }}"
+          image_platform: "${{ inputs.image_platform }}"
+          directory: "${{ inputs.directory }}"
+          services: "${{ inputs.services }}"
+          run_once: "${{ inputs.run_once }}"
+          definitions: "${{ inputs.definitions }}"
+          plain_names: "${{ inputs.plain_names }}"
+          desired_count: "${{ inputs.desired_count }}"
+          check_stopped: "${{ inputs.check_stopped }}"
+          show_log: "${{ inputs.show_log }}"
+          allow_other_version: "${{ inputs.allow_other_version }}"
+          address_function: "${{ inputs.address_function != '' && inputs.address_function || vars[inputs.address_function_var] }}"
+          address_service: "${{ inputs.address_service }}"
+          check_url: "${{ inputs.check_url != '' && inputs.check_url || vars[inputs.check_url_var] }}"
+          check_version: "${{ inputs.check_version }}"
+          run_once_timeout: "${{ inputs.run_once_timeout }}"
+          service_timeout: "${{ inputs.service_timeout }}"
+          address_timeout: "${{ inputs.address_timeout }}"
+          environment: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+
+      # A cancelled run says what it left behind. It orders nothing but the zero copies of a service that
+      # ran for the check only: Amazon goes on with the change, and its own guard decides how that ends.
+      # A step of the job, not of the action: GitHub promises `cancelled()` for these.
+      - name: 'Say what a cancelled release left behind'
+        if: 'cancelled()'
+        run: |
+          if [ -z "${SCRIPTS_DIR:-}" ] || [ ! -d "$RUNNER_TEMP/ecs-release" ]; then
+            echo 'The release was cancelled before it changed anything.'
+            exit 0
+          fi
+          "$SCRIPTS_DIR/global/scripts/deploy/ecs/run.sh" cancelled
+        shell: 'bash'
+    needs: [ 'deployment-release-guard' ]
+    if: "!cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"

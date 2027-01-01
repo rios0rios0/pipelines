@@ -13,6 +13,8 @@ set -e
 # invoked, and the recorded argv is asserted against. That checks what the tool is actually told,
 # rather than what the script looks like it says.
 
+MAVEN_FILE='pom.xml'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
 RUN_SH="$SCRIPTS_DIR/global/scripts/languages/java/dependency-check/run.sh"
@@ -47,14 +49,14 @@ trap cleanup EXIT
 # Stands up a throwaway project with a stub build tool on PATH that records the argv it was called
 # with, runs the script against it, and leaves the result in $ARGV for assertions.
 run_against_stub() {
-  local buildFile="$1" # 'pom.xml' or 'build.gradle'
-  local stubName="$2"  # 'mvn' or 'gradle'
+  local build_file="$1" # 'pom.xml' or 'build.gradle'
+  local stub_name="$2"  # 'mvn' or 'gradle'
   shift 2
 
-  local projectDir="$WORK_DIR/project"
-  rm -rf "$projectDir"
-  mkdir -p "$projectDir/bin"
-  touch "$projectDir/$buildFile"
+  local project_dir="$WORK_DIR/project"
+  rm -rf "$project_dir"
+  mkdir -p "$project_dir/bin"
+  touch "$project_dir/$build_file"
 
   # Set PREWARM_DB=1 to simulate a restored cache that a previous run finished writing: both the H2
   # file and the completion marker present. run.sh treats that -- and only that -- as warm, which is
@@ -62,14 +64,14 @@ run_against_stub() {
   # second that run finished, stamped "now" unless PREWARM_MARKER says otherwise (an older epoch, or
   # the bare ISO date markers held before they carried one).
   if [[ -n "${PREWARM_DB:-}" ]]; then
-    mkdir -p "$projectDir/.owasp"
-    : > "$projectDir/.owasp/odc.mv.db"
-    printf '%s\n' "${PREWARM_MARKER:-$(date -u '+%s')}" > "$projectDir/.owasp/.odc-complete"
+    mkdir -p "$project_dir/.owasp"
+    : > "$project_dir/.owasp/odc.mv.db"
+    printf '%s\n' "${PREWARM_MARKER:-$(date -u '+%s')}" > "$project_dir/.owasp/.odc-complete"
   fi
   # Set PRESEED_REPORT=1 to leave the report of an EARLIER run where this run writes its own.
   if [[ -n "${PRESEED_REPORT:-}" ]]; then
-    mkdir -p "$projectDir/build/reports/dependency-check"
-    echo '{}' > "$projectDir/build/reports/dependency-check/dependency-check-report.json"
+    mkdir -p "$project_dir/build/reports/dependency-check"
+    echo '{}' > "$project_dir/build/reports/dependency-check/dependency-check-report.json"
   fi
 
   # The stub records its argv and, like the real plugins, writes the JSON report that run.sh takes as
@@ -77,10 +79,10 @@ run_against_stub() {
   # the environment init.gradle reads. STUB_WRITES_REPORT=false, STUB_REPORT_EXCEPTION=true and
   # STUB_EXIT=<n> reproduce the ways a run goes wrong -- no report (an analysis that never ran), a
   # report the engine wrote after a non-fatal failed update, and a failing build.
-  local argvFile="$projectDir/argv.txt"
-  cat > "$projectDir/bin/$stubName" <<EOF
+  local argv_file="$project_dir/argv.txt"
+  cat > "$project_dir/bin/$stub_name" <<EOF
 #!/usr/bin/env sh
-printf '%s\n' "\$@" > '$argvFile'
+printf '%s\n' "\$@" > '$argv_file'
 reportDir="\${DEPENDENCY_CHECK_REPORT_DIR:-}"
 for argument in "\$@"; do
   case "\$argument" in
@@ -98,7 +100,7 @@ if [ "\${STUB_WRITES_REPORT:-true}" = 'true' ] && [ -n "\$reportDir" ]; then
 fi
 exit "\${STUB_EXIT:-0}"
 EOF
-  chmod +x "$projectDir/bin/$stubName"
+  chmod +x "$project_dir/bin/$stub_name"
 
   # A failing run is an outcome under test, not an error in the suite, so its status is recorded
   # rather than allowed to end the script under `set -e`. Read only inside `assert_true` strings, like
@@ -107,12 +109,12 @@ EOF
   EXIT_CODE=0
   # shellcheck disable=SC2034
   (
-    cd "$projectDir" || exit 1
+    cd "$project_dir" || exit 1
     # `env -i` would drop PATH; unset only the variables under test so each case starts clean.
     unset NVD_API_KEY NVD_DATAFEED_URL NVD_VALID_FOR_HOURS NVD_API_MAX_AGE_DAYS DEPENDENCY_CHECK_DATA_DIR
-    export PATH="$projectDir/bin:$PATH"
+    export PATH="$project_dir/bin:$PATH"
     export SCRIPTS_DIR
-    env "$@" "$RUN_SH" > "$projectDir/stdout.txt" 2>&1
+    env "$@" "$RUN_SH" > "$project_dir/stdout.txt" 2>&1
   ) || EXIT_CODE=$?
 
   # Every assertion below reads these through `assert_true`, whose condition is a STRING it
@@ -120,11 +122,11 @@ EOF
   # are the entire output of this helper; the disables are per-assignment so a genuinely dead
   # variable added later is still reported. ARGV is empty when run.sh stopped before the build tool.
   # shellcheck disable=SC2034
-  ARGV="$(cat "$argvFile" 2>/dev/null || true)"
+  ARGV="$(cat "$argv_file" 2>/dev/null || true)"
   # shellcheck disable=SC2034
-  STDOUT="$(cat "$projectDir/stdout.txt")"
+  STDOUT="$(cat "$project_dir/stdout.txt")"
   # shellcheck disable=SC2034
-  MARKER="$(cat "$projectDir/.owasp/.odc-complete" 2>/dev/null || true)"
+  MARKER="$(cat "$project_dir/.owasp/.odc-complete" 2>/dev/null || true)"
 }
 
 # =============================================================================
@@ -133,7 +135,7 @@ EOF
 echo "TEST 1: Maven passes the NVD API key by variable name, never by value"
 # given a project with an NVD API key in the environment
 # when dependency-check runs
-run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='super-secret-key-value'
+run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='super-secret-key-value'
 # then the plugin is told which variable to read the key from...
 assert_true "passes -DnvdApiKeyEnvironmentVariable so the plugin reads NVD_API_KEY itself" \
   "grep -qx -- '-DnvdApiKeyEnvironmentVariable=NVD_API_KEY' <<< \"\$ARGV\""
@@ -155,7 +157,7 @@ assert_true "explains why the datafeed is used despite the key being set" \
 
 # ...and once a complete database is restored, the API delta is the fast path and the datafeed is
 # dropped. This is the only state in which the API is used at all.
-PREWARM_DB=1 run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k'
+PREWARM_DB=1 run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k'
 unset PREWARM_DB
 assert_true "uses the authenticated API for the delta when a complete database is cached" \
   "! grep -q -- '-DnvdDatafeedUrl' <<< \"\$ARGV\""
@@ -168,7 +170,7 @@ assert_true "still passes the key by variable name on the warm path" \
 echo "TEST 2: Maven pins the CVE database into the directory the pipelines cache"
 # given no explicit data directory
 # when dependency-check runs
-run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k'
+run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k'
 # then the database goes to ./.owasp -- the path every platform caches -- as an absolute path,
 # because both plugins reject a relative one. Left to itself Maven would default it into
 # ~/.m2/repository/org/owasp/dependency-check-data/, which the pipelines never cached.
@@ -186,7 +188,7 @@ assert_true "honours DEPENDENCY_CHECK_DATA_DIR when set" \
 echo "TEST 3: a keyless run uses the NVD datafeed instead of the rate-limited API"
 # given no API key at all
 # when dependency-check runs
-run_against_stub 'pom.xml' 'mvn'
+run_against_stub "$MAVEN_FILE" 'mvn'
 # then it downloads NIST's gzipped feeds rather than paginating ~174 API pages at 5 requests/30s
 assert_true "falls back to the NVD datafeed" \
   "grep -q -- '-DnvdDatafeedUrl=https://nvd.nist.gov/feeds/json/cve/2.0/' <<< \"\$ARGV\""
@@ -205,7 +207,7 @@ assert_true "honours a self-hosted NVD_DATAFEED_URL mirror" \
 echo "TEST 4: an unexpanded Azure DevOps macro is not mistaken for an API key"
 # given Azure DevOps passed `$(NVD_API_KEY)` verbatim because the variable is not defined
 # when dependency-check runs
-run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='$(NVD_API_KEY)'
+run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='$(NVD_API_KEY)'
 # then it is treated as no key. Handing that string to the NVD earns a 403 on every request, which is
 # worse than no key at all: the datafeed fallback would never engage.
 assert_true "treats the literal macro as an absent key" \
@@ -328,7 +330,7 @@ assert_true "Azure DevOps calls the shared runner" \
 echo "TEST 10: the CVE database is marked complete only when the analysis wrote its report"
 # given a build that analyses the project and writes its report
 # when dependency-check runs
-run_against_stub 'pom.xml' 'mvn'
+run_against_stub "$MAVEN_FILE" 'mvn'
 # then the run passes and the marker records, first, the epoch second it finished
 assert_true "a completed analysis exits 0" "[ \"\$EXIT_CODE\" -eq 0 ]"
 assert_true "a completed analysis marks the database complete" "[ -n \"\$MARKER\" ]"
@@ -339,7 +341,7 @@ assert_true "the marker's first line is the epoch second the run finished" \
 # fails -- the plugin logs "Unable to continue dependency-check analysis" and the build "succeeds"
 # having scanned nothing. On 2026-10-22 that passed rest-arch's job and cached its near-empty
 # database as complete; every later run then pulled the whole NVD through the API and was cancelled.
-run_against_stub 'pom.xml' 'mvn' STUB_WRITES_REPORT='false'
+run_against_stub "$MAVEN_FILE" 'mvn' STUB_WRITES_REPORT='false'
 assert_true "fails a build that exits 0 without writing a report" "[ \"\$EXIT_CODE\" -ne 0 ]"
 assert_true "leaves that database unmarked, so it is never cached" "[ -z \"\$MARKER\" ]"
 assert_true "names failOnError=false as the likely cause" "grep -q 'failOnError=false' <<< \"\$STDOUT\""
@@ -348,7 +350,7 @@ assert_true "does the same on the Gradle path" "[ \"\$EXIT_CODE\" -ne 0 ] && [ -
 
 # given a build that fails only because failBuildOnCVSS found a vulnerability: the report records no
 # exception and covers a whole database. Discarding it made every such repository rebuild it each run.
-run_against_stub 'pom.xml' 'mvn' STUB_EXIT='1'
+run_against_stub "$MAVEN_FILE" 'mvn' STUB_EXIT='1'
 assert_true "still fails the job on the findings" "[ \"\$EXIT_CODE\" -eq 1 ]"
 assert_true "keeps the database, so the next run tops it up instead of downloading it again" \
   "[ -n \"\$MARKER\" ]"
@@ -357,27 +359,27 @@ assert_true "keeps the database, so the next run tops it up instead of downloadi
 # database already holds -- part of an interrupted bootstrap, or the snapshot a failed delta targeted
 # -- writes the report anyway, and lists the failure under scanInfo.analysisExceptions. Marking that
 # database complete would cache a partial one as whole, and restamp a stale one as fresh.
-run_against_stub 'pom.xml' 'mvn' STUB_EXIT='1' STUB_REPORT_EXCEPTION='true'
+run_against_stub "$MAVEN_FILE" 'mvn' STUB_EXIT='1' STUB_REPORT_EXCEPTION='true'
 assert_true "fails a run whose report records an exception" "[ \"\$EXIT_CODE\" -eq 1 ]"
 assert_true "leaves that database unmarked, so a partial one is never cached as whole" \
   "[ -z \"\$MARKER\" ]"
 assert_true "names the recorded exceptions as the cause" \
   "grep -q 'analysisExceptions' <<< \"\$STDOUT\""
-run_against_stub 'pom.xml' 'mvn' STUB_REPORT_EXCEPTION='true'
+run_against_stub "$MAVEN_FILE" 'mvn' STUB_REPORT_EXCEPTION='true'
 assert_true "fails it even when failOnError=false let the build exit 0" \
   "[ \"\$EXIT_CODE\" -ne 0 ] && [ -z \"\$MARKER\" ]"
-PREWARM_DB=1 PREWARM_MARKER="$(( $(date -u '+%s') - 3 * 86400 ))" run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k' STUB_EXIT='1' STUB_REPORT_EXCEPTION='true'
+PREWARM_DB=1 PREWARM_MARKER="$(( $(date -u '+%s') - 3 * 86400 ))" run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k' STUB_EXIT='1' STUB_REPORT_EXCEPTION='true'
 unset PREWARM_DB PREWARM_MARKER
 assert_true "does not restamp a restored database whose delta failed, so its age keeps counting" \
   "[ -z \"\$MARKER\" ]"
 
 # given a build that fails with no report (a fatal error under the default failOnError=true)
-run_against_stub 'pom.xml' 'mvn' STUB_EXIT='3' STUB_WRITES_REPORT='false'
+run_against_stub "$MAVEN_FILE" 'mvn' STUB_EXIT='3' STUB_WRITES_REPORT='false'
 assert_true "propagates the build tool's own exit status" "[ \"\$EXIT_CODE\" -eq 3 ]"
 assert_true "and leaves the database unmarked" "[ -z \"\$MARKER\" ]"
 
 # given a report an EARLIER run left behind, and a build that writes none this time
-PRESEED_REPORT=1 run_against_stub 'pom.xml' 'mvn' STUB_WRITES_REPORT='false'
+PRESEED_REPORT=1 run_against_stub "$MAVEN_FILE" 'mvn' STUB_WRITES_REPORT='false'
 unset PRESEED_REPORT
 assert_true "does not take an earlier run's report for this run's" \
   "[ \"\$EXIT_CODE\" -ne 0 ] && [ -z \"\$MARKER\" ]"
@@ -390,7 +392,7 @@ echo "TEST 11: the API only tops up a recent database; an older one is refreshed
 # cold build, so past NVD_API_MAX_AGE_DAYS (default 7) the datafeed refreshes it in ~3 minutes.
 eightDaysAgo=$(( $(date -u '+%s') - 8 * 86400 ))
 # given a complete database finished eight days ago
-PREWARM_DB=1 PREWARM_MARKER="$eightDaysAgo" run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k'
+PREWARM_DB=1 PREWARM_MARKER="$eightDaysAgo" run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k'
 unset PREWARM_DB PREWARM_MARKER
 assert_true "refreshes a database older than seven days from the datafeed" \
   "grep -q -- '-DnvdDatafeedUrl=' <<< \"\$ARGV\""
@@ -400,23 +402,23 @@ assert_true "explains the refresh by the database's age" \
   "grep -q 'completed 8 days ago' <<< \"\$STDOUT\""
 
 # given a marker written before markers carried an epoch: its age is unknown
-PREWARM_DB=1 PREWARM_MARKER='2026-07-20T00:00:00Z' run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k'
+PREWARM_DB=1 PREWARM_MARKER='2026-07-20T00:00:00Z' run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k'
 unset PREWARM_DB PREWARM_MARKER
 assert_true "treats a marker with no completion time as too old for the API" \
   "grep -q -- '-DnvdDatafeedUrl=' <<< \"\$ARGV\""
 
 # given a wider window
-PREWARM_DB=1 PREWARM_MARKER="$eightDaysAgo" run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='30'
+PREWARM_DB=1 PREWARM_MARKER="$eightDaysAgo" run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='30'
 unset PREWARM_DB PREWARM_MARKER
 assert_true "honours NVD_API_MAX_AGE_DAYS" "! grep -q -- '-DnvdDatafeedUrl' <<< \"\$ARGV\""
 
 # given a value that is not a number of days
-run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='a week'
+run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='a week'
 assert_true "rejects a non-numeric NVD_API_MAX_AGE_DAYS before running anything" \
   "[ \"\$EXIT_CODE\" -ne 0 ] && [ -z \"\$ARGV\" ]"
 
 # given Azure DevOps passed an undefined `$(NVD_API_MAX_AGE_DAYS)` verbatim
-PREWARM_DB=1 run_against_stub 'pom.xml' 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='$(NVD_API_MAX_AGE_DAYS)'
+PREWARM_DB=1 run_against_stub "$MAVEN_FILE" 'mvn' NVD_API_KEY='k' NVD_API_MAX_AGE_DAYS='$(NVD_API_MAX_AGE_DAYS)'
 unset PREWARM_DB
 assert_true "treats an unexpanded Azure DevOps macro as the default" \
   "[ \"\$EXIT_CODE\" -eq 0 ] && ! grep -q -- '-DnvdDatafeedUrl' <<< \"\$ARGV\""
@@ -425,7 +427,7 @@ assert_true "treats an unexpanded Azure DevOps macro as the default" \
 echo
 echo "================================"
 echo -e "Tests passed: ${GREEN}$TESTS_PASSED${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}$TESTS_FAILED${NC}"
   echo "================================"
   exit 1

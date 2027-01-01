@@ -4,7 +4,7 @@ set -euo pipefail
 BINARY_NAME="${1:?Binary name is required as the first argument}"
 BINARY_PATH="${2:-.}" # Optional, defaults to "."
 
-if [ -z "${SCRIPTS_DIR:-}" ]; then
+if [[ -z "${SCRIPTS_DIR:-}" ]]; then
   SCRIPTS_DIR="$(echo "$(dirname "$(realpath "$0")")" | sed 's|\(.*\)/global/scripts/.*|\1|')"
 fi
 
@@ -19,11 +19,11 @@ to_package_path() {
   local path="${1%/}"
   path="${path#./}"
 
-  if [ "$path" != "${path#/}" ]; then
+  if [[ "$path" != "${path#/}" ]]; then
     path="$(realpath --relative-to="$PROJECT_ROOT" "$path" 2>/dev/null || printf '%s' "$path")"
   fi
 
-  if [ -z "$path" ] || [ "$path" = "." ]; then
+  if [[ -z "$path" ]] || [[ "$path" = "." ]]; then
     printf '.'
   else
     printf './%s' "$path"
@@ -49,9 +49,10 @@ list_main_dirs_with_go() {
 list_main_dirs_with_grep() {
   local file
   while IFS= read -r file; do
-    [ -n "$file" ] || continue
+    [[ -n "$file" ]] || continue
     case "$file" in
       *_test.go) continue ;;
+      *) ;;
     esac
     if grep -qE '^package[[:space:]]+main([[:space:]]|//|/\*|$)' "$file"; then
       dirname "$file"
@@ -67,35 +68,35 @@ pick_main_dir() {
   local dir=""
 
   while IFS= read -r dir; do
-    [ -n "$dir" ] || continue
-    if [ "$(basename "$dir")" = "$BINARY_NAME" ]; then
+    [[ -n "$dir" ]] || continue
+    if [[ "$(basename "$dir")" = "$BINARY_NAME" ]]; then
       printf '%s' "$dir"
       return 0
     fi
-    [ -n "$preferred" ] || preferred="$dir"
+    [[ -n "$preferred" ]] || preferred="$dir"
   done <<< "$candidates"
 
   printf '%s' "$preferred"
 }
 
 # Step 1: Check if project already has a goreleaser config
-if [ -f ".goreleaser.yaml" ] || [ -f ".goreleaser.yml" ]; then
+if [[ -f ".goreleaser.yaml" ]] || [[ -f ".goreleaser.yml" ]]; then
   echo "Project has its own .goreleaser config, using it as-is."
   exit 0
 fi
 
 # Step 2: Auto-detect the main package unless the caller pinned one
-if [ "$BINARY_PATH" = "." ]; then
+if [[ "$BINARY_PATH" = "." ]]; then
   CANDIDATES=""
-  if command -v go > /dev/null 2>&1 && [ -f "go.mod" ]; then
+  if command -v go > /dev/null 2>&1 && [[ -f "go.mod" ]]; then
     CANDIDATES="$(list_main_dirs_with_go)"
   fi
-  if [ -z "$CANDIDATES" ]; then
+  if [[ -z "$CANDIDATES" ]]; then
     CANDIDATES="$(list_main_dirs_with_grep)"
   fi
 
   MAIN_DIR="$(pick_main_dir "$CANDIDATES")"
-  if [ -n "$MAIN_DIR" ]; then
+  if [[ -n "$MAIN_DIR" ]]; then
     BINARY_PATH="$(to_package_path "$MAIN_DIR")"
     echo "Auto-detected main package at: $BINARY_PATH"
   else

@@ -24,7 +24,7 @@ PASSED=0
 
 echo "[test-go-integration-scope] testing phase 2 package narrowing..." >&2
 
-if [ ! -f "$RUN_SH" ]; then
+if [[ ! -f "$RUN_SH" ]]; then
     echo "[test-go-integration-scope] FAIL: runner not found at $RUN_SH" >&2
     exit 1
 fi
@@ -43,7 +43,7 @@ fail() { EXIT_CODE=1; echo "[test-go-integration-scope] FAIL: $1" >&2; }
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -56,11 +56,12 @@ check() {
 # header below and then one two-space-indented import path per selected package,
 # so the block ends at the first line that is not indented that way.
 selected_packages() {
+    local log_file="$1"
     awk '
         /^Testing integration code in the following packages:$/ { grab = 1; next }
         grab && /^  [^ ]/ { sub(/^  /, ""); print; next }
         grab { exit }
-    ' "$1"
+    ' "$log_file"
 }
 
 # Writes a module whose five packages cover every branch of the selection.
@@ -234,7 +235,7 @@ MIXED_LOG="$SANDBOX/mixed.log"
 (cd "$MIXED" && "$RUN_SH") > "$MIXED_LOG" 2>&1
 MIXED_RC=$?
 
-if [ "$MIXED_RC" -ne 0 ]; then
+if [[ "$MIXED_RC" -ne 0 ]]; then
     fail "the runner completed on the mixed module (rc=$MIXED_RC)"
     tail -40 "$MIXED_LOG" >&2
 else
@@ -284,7 +285,7 @@ NONE_LOG="$SANDBOX/none.log"
 (cd "$NONE" && "$RUN_SH") > "$NONE_LOG" 2>&1
 NONE_RC=$?
 
-if [ "$NONE_RC" -ne 0 ]; then
+if [[ "$NONE_RC" -ne 0 ]]; then
     fail "the runner completed on a module with no integration tests (rc=$NONE_RC)"
     tail -40 "$NONE_LOG" >&2
 else
@@ -303,7 +304,7 @@ check "no package list is logged for phase 2" \
 
 # The skip writes a lone mode line so the merge step has a file to read. If that
 # were missing or malformed, gocovmerge would drop the unit profile on the floor.
-if [ -s "$NONE/coverage.txt" ] && [ "$(head -n 1 "$NONE/coverage.txt")" = "mode: count" ]; then
+if [[ -s "$NONE/coverage.txt" ]] && [[ "$(head -n 1 "$NONE/coverage.txt")" = "mode: count" ]]; then
     pass "a well-formed coverage profile is still produced"
 else
     fail "a well-formed coverage profile is still produced"
@@ -331,7 +332,7 @@ NONE_TOTAL="$( (cd "$NONE" && go tool cover -func coverage.txt) 2>/dev/null \
     | awk '$1 == "total:" { print $NF }')"
 check "the coverage total is unchanged by the skipped phase" "$NONE_TOTAL" "100.0%"
 
-if [ -s "$NONE/cobertura.xml" ] && [ -s "$NONE/junit.xml" ]; then
+if [[ -s "$NONE/cobertura.xml" ]] && [[ -s "$NONE/junit.xml" ]]; then
     pass "the cobertura and junit reports are still generated"
 else
     fail "the cobertura and junit reports are still generated"
@@ -417,9 +418,10 @@ EOF
 # Each case writes to its own file: the path is read with os.Getenv, so it also
 # keys `go test`'s result cache, and a cached pass would never write the file.
 deadline_minutes() { # deadline_minutes <case> [GO_TEST_INTEGRATION_TIMEOUT]
-    local out="$SANDBOX/deadline-$1.txt" log="$SANDBOX/deadline-$1.log"
-    if [ $# -ge 2 ]; then
-        (cd "$DEADLINE" && DEADLINE_FILE="$out" GO_TEST_INTEGRATION_TIMEOUT="$2" "$RUN_SH") > "$log" 2>&1
+    local case_name="$1" timeout="${2:-}"
+    local out="$SANDBOX/deadline-$case_name.txt" log="$SANDBOX/deadline-$case_name.log"
+    if [[ $# -ge 2 ]]; then
+        (cd "$DEADLINE" && DEADLINE_FILE="$out" GO_TEST_INTEGRATION_TIMEOUT="$timeout" "$RUN_SH") > "$log" 2>&1
     else
         (cd "$DEADLINE" && env -u GO_TEST_INTEGRATION_TIMEOUT DEADLINE_FILE="$out" "$RUN_SH") > "$log" 2>&1
     fi || { echo "    runner failed (rc=$?), tail of $log:" >&2; tail -20 "$log" >&2; }
@@ -533,17 +535,18 @@ EOF
 # Each case writes to its own files, for the result-cache reason given above.
 # Runs the runner with GO_TEST_INTEGRATION_ENV set to $2, or unset without $2.
 run_env_case() { # run_env_case <case> [GO_TEST_INTEGRATION_ENV]
-    local out="$SANDBOX/env-$1.txt" unit_out="$SANDBOX/env-$1-unit.txt" log="$SANDBOX/env-$1.log"
-    if [ $# -ge 2 ]; then
-        (cd "$ENVFIX" && ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" GO_TEST_INTEGRATION_ENV="$2" \
+    local case_name="$1" extra_env="${2:-}"
+    local out="$SANDBOX/env-$case_name.txt" unit_out="$SANDBOX/env-$case_name-unit.txt" log="$SANDBOX/env-$case_name.log"
+    if [[ $# -ge 2 ]]; then
+        (cd "$ENVFIX" && ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" GO_TEST_INTEGRATION_ENV="$extra_env" \
             env -u GOGC -u GOMEMLIMIT -u ODD_VALUE "$RUN_SH") > "$log" 2>&1
     else
         (cd "$ENVFIX" && env -u GO_TEST_INTEGRATION_ENV -u GOGC -u GOMEMLIMIT -u ODD_VALUE \
             ENV_FILE="$out" UNIT_ENV_FILE="$unit_out" "$RUN_SH") > "$log" 2>&1
     fi
 }
-seen_env() { cat "$SANDBOX/env-$1.txt" 2>/dev/null || echo "not-run"; }
-seen_unit_env() { cat "$SANDBOX/env-$1-unit.txt" 2>/dev/null || echo "not-run"; }
+seen_env() { local case_name="$1"; cat "$SANDBOX/env-$case_name.txt" 2>/dev/null || echo "not-run"; }
+seen_unit_env() { local case_name="$1"; cat "$SANDBOX/env-$case_name-unit.txt" 2>/dev/null || echo "not-run"; }
 
 run_env_case unset || fail "the runner fails without GO_TEST_INTEGRATION_ENV (see $SANDBOX/env-unset.log)"
 check "without GO_TEST_INTEGRATION_ENV phase 2 sees none of its variables" \
@@ -612,7 +615,7 @@ for workflow in go go-docker go-flyio go-render; do
 done
 
 echo "" >&2
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-integration-scope] all $PASSED checks passed" >&2
 else
     echo "[test-go-integration-scope] failures detected ($PASSED checks passed)" >&2

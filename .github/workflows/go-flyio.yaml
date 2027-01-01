@@ -60,6 +60,13 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the `delivery > docker` job alone; empty runs it on `runs_on`. See go-docker.yaml.'
+      deployment_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Runner labels for `deployment > flyio` alone, the job that holds the Fly token; empty runs
+          it on `runs_on`. A GitHub-hosted runner has all that the job needs.
       extra_test_command:
         type: 'string'
         required: false
@@ -409,6 +416,18 @@ on:
           declares — and the failure is silent: the credential arrives empty and surfaces as a
           rejected token rather than as a scoping problem. Declared `required: false` so the
           runtime check below can name that cause instead of failing workflow validation.
+    # What a second host needs to release the same image in the same run (`aws-ecs.yaml`). A called
+    # workflow hands its outputs on even when one of its jobs failed, so a failed deployment here does
+    # not keep the image from the other host.
+    outputs:
+      tag_name:
+        description: 'The release version `delivery > release` cut in this run, empty when it cut none.'
+        value: ${{ jobs.go-docker.outputs.tag_name }}
+      image:
+        description: |
+          The image `delivery > docker` pushed in this run, by digest. Empty when it pushed none,
+          which includes every run whose checks failed.
+        value: ${{ jobs.go-docker.outputs.image }}
 
 jobs:
   go-docker:
@@ -469,7 +488,7 @@ jobs:
   # fifth stage
   deployment-flyio:
     name: 'deployment > flyio'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    runs-on: ${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}
     # The ref picks the environment, which is what keeps two environments' credentials apart: a run
     # not entitled to `production` cannot read its secrets, and `production` can refuse every ref
     # that is not a tag.

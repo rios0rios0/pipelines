@@ -53,13 +53,15 @@ ci_repo() {
 
 # Whether $1 is a word of the list $2.
 is_listed() {
-  case " $2 " in *" $1 "*) return 0 ;; esac
+  local word="$1" words="$2"
+  case " $words " in *" $word "*) return 0 ;; *) ;; esac
   return 1
 }
 
 # The fragments a run of the generator on $1 reports it wrote, comma-separated.
 fragments_of() {
-  gi "$1" | sed -n 's/.*fragments: //p; s/^Already up to date: \.gitignore (\(.*\))$/\1/p'
+  local project_directory="$1"
+  gi "$project_directory" | sed -n 's/.*fragments: //p; s/^Already up to date: \.gitignore (\(.*\))$/\1/p'
 }
 
 # Build a consumer repo at $1 including the language fragment named in $2.
@@ -69,7 +71,7 @@ make_repo() {
   {
     echo 'SCRIPTS_DIR ?= $(HOME)/Development/github.com/rios0rios0/pipelines'
     echo '-include $(SCRIPTS_DIR)/makefiles/common.mk'
-    [ -n "$lang" ] && echo "-include \$(SCRIPTS_DIR)/makefiles/$lang.mk"
+    [[ -n "$lang" ]] && echo "-include \$(SCRIPTS_DIR)/makefiles/$lang.mk"
   } > "$repo/Makefile"
   git -C "$repo" init -q .
 }
@@ -158,7 +160,7 @@ echo "Every consumable .mk is a recorded decision"
 WRITES_ONLY_REPORTS='dotnet java javascript php ruby static'
 for mk in "$SCRIPTS_DIR"/makefiles/*.mk; do
   lang="$(basename "$mk" .mk)"
-  case " $WRITES_ONLY_REPORTS " in *" $lang "*) continue ;; esac
+  case " $WRITES_ONLY_REPORTS " in *" $lang "*) continue ;; *) ;; esac
   assert_true "$lang ships a fragment, or belongs on the writes-only-reports list" \
     "[ -f '$SCRIPTS_DIR/global/gitignore/$lang' ]"
 done
@@ -273,9 +275,10 @@ done
 # generator's TOOLCHAIN_LANGUAGES, which a new workflow can be missing from. Each one must
 # name a language there, or be on this list of the reusable workflows that are not a
 # language pipeline: the language-neutral checks, the release, the dependency-update and
-# major-version-tag maintenance, and the Claude reviews, whose `reusable-` is a marker
+# major-version-tag maintenance, `aws-ecs.yaml`, which releases an image that another workflow
+# built, and the Claude reviews, whose `reusable-` is a marker
 # rather than a toolchain (`STANDALONE` in `test-workflow-composition.sh`).
-NOT_A_TOOLCHAIN='checks dependency release reusable update'
+NOT_A_TOOLCHAIN='aws checks dependency release reusable update'
 TOOLCHAINS="$(sed -n "s/^TOOLCHAIN_LANGUAGES='\(.*\)'\$/\1/p" "$RUN_SH")"
 assert_true "the generator's toolchain list can be read" "[ -n '$TOOLCHAINS' ]"
 for workflow in "$SCRIPTS_DIR"/.github/workflows/*.yaml; do
@@ -285,11 +288,11 @@ for workflow in "$SCRIPTS_DIR"/.github/workflows/*.yaml; do
   is_listed "$toolchain" "$NOT_A_TOOLCHAIN" && continue
   lang=''
   for pair in $TOOLCHAINS; do
-    [ "${pair%%:*}" = "$toolchain" ] && lang="${pair#*:}"
+    [[ "${pair%%:*}" = "$toolchain" ]] && lang="${pair#*:}"
   done
   assert_true "$name.yaml names a language through its toolchain ($toolchain), or belongs on the not-a-toolchain list" \
     "[ -n '$lang' ]"
-  [ -f "$SCRIPTS_DIR/global/gitignore/$lang" ] || continue
+  [[ -f "$SCRIPTS_DIR/global/gitignore/$lang" ]] || continue
   CALLER="$TEST_DIR/calls-$name"
   ci_repo "$CALLER" .github/workflows/ci.yaml "jobs:
   default:
@@ -539,7 +542,7 @@ assert_true "the action's relative path really reaches this repository's root" \
 echo ""
 echo "======================================"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
   exit 1
 fi

@@ -45,7 +45,8 @@ available_kb() {
 # freed_since <available KiB before>: how much more is available now, as `N MiB` under a GiB and
 # `X.Y GiB` from there.
 freed_since() {
-  awk -v before="$1" -v after="$(available_kb)" 'BEGIN {
+  before_kb="$1"
+  awk -v before="$before_kb" -v after="$(available_kb)" 'BEGIN {
     freed = (before == "" || after == "") ? 0 : after - before
     if (freed < 0) freed = 0
     if (freed < 1048576) printf "%d MiB", freed / 1024

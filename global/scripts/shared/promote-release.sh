@@ -48,6 +48,7 @@ case "$GITHUB_REF" in
     echo "$GITHUB_REF is a tag ref: this run is the promotion, nothing to dispatch."
     exit 0
     ;;
+  *) ;;
 esac
 
 if [ -z "$GITHUB_WORKFLOW_REF" ] || [ -z "$GITHUB_REPOSITORY" ]; then

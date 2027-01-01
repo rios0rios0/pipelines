@@ -102,13 +102,14 @@ SHA='0123456789abcdef0123456789abcdef01234567'
 # stdout in RESOLVED and the status in RC.
 resolve() {
   local assignments=()
-  local explicit=''
+  local argument explicit=''
   while [[ $# -gt 0 ]]; do
-    if [[ "$1" == '--' ]]; then
+    argument="$1"
+    if [[ "$argument" == '--' ]]; then
       explicit="${2:-}"
       break
     fi
-    assignments+=("$1")
+    assignments+=("$argument")
     shift
   done
 
@@ -192,7 +193,8 @@ echo ""
 echo "2. The helper: build argument names and declarations"
 # ---------------------------------------------------------------------------
 name_is_valid() {
-  sh -c '. "$1" && build_arg_name_is_valid "$2"' _ "$HELPER" "$1"
+  local argument_name="$1"
+  HELPER="$HELPER" ARGUMENT_NAME="$argument_name" sh -c '. "$HELPER" && build_arg_name_is_valid "$ARGUMENT_NAME"'
 }
 for name in VERSION APP_VERSION _VERSION V1; do
   assert_true "'$name' is a valid build argument name" "name_is_valid '$name'"
@@ -203,8 +205,9 @@ done
 
 DOCKERFILE_FIXTURE="$WORK_DIR/Dockerfile.fixture"
 is_declared() {
-  printf '%b\n' "$1" > "$DOCKERFILE_FIXTURE"
-  sh -c '. "$1" && build_arg_is_declared "$2" VERSION' _ "$HELPER" "$DOCKERFILE_FIXTURE"
+  local dockerfile_text="$1"
+  printf '%b\n' "$dockerfile_text" > "$DOCKERFILE_FIXTURE"
+  HELPER="$HELPER" DOCKERFILE_FIXTURE="$DOCKERFILE_FIXTURE" sh -c '. "$HELPER" && build_arg_is_declared "$DOCKERFILE_FIXTURE" VERSION'
 }
 assert_true "'ARG VERSION' declares it" "is_declared 'FROM scratch\nARG VERSION'"
 assert_true "'ARG VERSION=dev' declares it" "is_declared 'FROM scratch\nARG VERSION=dev'"
@@ -248,7 +251,8 @@ if ! CGO_ENABLED=0 GOFLAGS=-mod=readonly GOWORK=off \
   exit 1
 fi
 yaml_query() {
-  "$YAML_QUERY" query "$1" "$2"
+  local query_kind="$1" document="$2"
+  "$YAML_QUERY" query "$query_kind" "$document"
 }
 
 assert_equals "the action declares version_build_arg" \

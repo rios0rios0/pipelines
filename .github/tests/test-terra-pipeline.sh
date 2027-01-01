@@ -73,12 +73,12 @@ shopt -s globstar
 found_template=0
 for template in "$SCRIPTS_DIR"/gitlab/terra/**/*.yaml "$SCRIPTS_DIR"/gitlab/terraform/**/*.yaml \
                 "$SCRIPTS_DIR"/azure-devops/terra/**/*.yaml "$SCRIPTS_DIR"/azure-devops/terraform/**/*.yaml; do
-  [ -f "$template" ] || continue
+  [[ -f "$template" ]] || continue
   found_template=1
   assert_true "$(echo "$template" | sed "s|$SCRIPTS_DIR/||"): no CodeQL job is wired for Terraform" \
     "! grep -E '^[^#]*codeql' '$template'"
 done
-[ "$found_template" -eq 1 ] || skip "no GitLab/Azure DevOps Terraform template found to inspect"
+[[ "$found_template" -eq 1 ]] || skip "no GitLab/Azure DevOps Terraform template found to inspect"
 
 echo ""
 echo "--- 2. Both Makefile includes skip CodeQL for the same reason ---"
@@ -171,39 +171,43 @@ POOL_LINE='      pool: ${{ parameters.POOL }}'
 # declares_pool FILE: whether FILE declares `POOL` as an object parameter defaulting to `{}`.
 # shellcheck disable=SC2329 # called from the condition string assert_true evaluates
 declares_pool() {
-  grep -A3 -F -e "- name: 'POOL'" "$1" | grep -qF "type: 'object'" &&
-    grep -A3 -F -e "- name: 'POOL'" "$1" | grep -qF 'default: {}'
+  local template_file="$1"
+  grep -A3 -F -e "- name: 'POOL'" "$template_file" | grep -qF "type: 'object'" &&
+    grep -A3 -F -e "- name: 'POOL'" "$template_file" | grep -qF 'default: {}'
 }
 
 # unforwarded_stages FILE: prints every stage template FILE includes without passing `POOL` on.
 unforwarded_stages() {
+  local template_file="$1"
   local line current='' forwarded=1
   while IFS= read -r line; do
     case "$line" in
       '  - template: '*)
-        [ "$forwarded" -eq 1 ] || echo "$current"
+        [[ "$forwarded" -eq 1 ]] || echo "$current"
         current="${line#  - template: }"
         forwarded=0
         ;;
       "$POOL_FORWARD") forwarded=1 ;;
+      *) ;;
     esac
-  done < "$1"
-  [ "$forwarded" -eq 1 ] || echo "$current"
+  done < "$template_file"
+  [[ "$forwarded" -eq 1 ]] || echo "$current"
 }
 
 # stage_pool_gaps FILE: prints every stage of FILE that does not take its pool from `POOL` behind
 # the guard, and every pool FILE sets any other way.
 stage_pool_gaps() {
+  local template_file="$1"
   local line previous='' stage='' pooled=1
   while IFS= read -r line; do
     case "$line" in
       '  - stage: '*)
-        [ "$pooled" -eq 1 ] || echo "stage $stage takes no pool from POOL"
+        [[ "$pooled" -eq 1 ]] || echo "stage $stage takes no pool from POOL"
         stage="${line#  - stage: }"
         pooled=0
         ;;
       "$POOL_LINE")
-        if [ "$previous" = "$POOL_GUARD" ]; then
+        if [[ "$previous" = "$POOL_GUARD" ]]; then
           pooled=1
         else
           echo "stage $stage sets its pool from POOL without the guard, so the empty default renders one"
@@ -212,38 +216,41 @@ stage_pool_gaps() {
       *)
         case "${line%%#*}" in
           *pool:*) echo "a pool set some other way: $line" ;;
+          *) ;;
         esac
         ;;
     esac
     previous="$line"
-  done < "$1"
-  [ "$pooled" -eq 1 ] || echo "stage $stage takes no pool from POOL"
+  done < "$template_file"
+  [[ "$pooled" -eq 1 ]] || echo "stage $stage takes no pool from POOL"
 }
 
 # included_job_pools FILE: prints every pool declared by a shared job template FILE includes,
 # naming the template by its path in this repository.
 included_job_pools() {
+  local template_file="$1"
   local dir template target
-  dir="$(dirname "$1")"
+  dir="$(dirname "$template_file")"
   while IFS= read -r template; do
     template="${template#"template: '"}"
     template="${template%"'"}"
-    if [ ! -f "$dir/$template" ]; then
+    if [[ ! -f "$dir/$template" ]]; then
       echo "$template is included but does not exist"
       continue
     fi
     target="$(cd "$(dirname "$dir/$template")" && pwd)/$(basename "$template")"
     (cd "$SCRIPTS_DIR" && grep -HnE '^[^#]*pool:' "${target#"$SCRIPTS_DIR"/}") || true
-  done < <(grep -oE "template: '[^']*global/stages/[^']+'" "$1" || true)
+  done < <(grep -oE "template: '[^']*global/stages/[^']+'" "$template_file" || true)
 }
 
 # show_findings TEXT: prints what a failed assertion found, one finding per line.
 show_findings() {
+  local findings="$1"
   local finding
-  [ -n "$1" ] || return 0
+  [[ -n "$findings" ]] || return 0
   while IFS= read -r finding; do
     echo "         $finding"
-  done <<< "$1"
+  done <<< "$findings"
 }
 
 assert_true "terra.yaml: declares POOL as an object parameter defaulting to {}" \

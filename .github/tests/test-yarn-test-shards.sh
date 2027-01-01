@@ -50,25 +50,29 @@ pass() {
 }
 
 fail() {
-  echo -e "${RED}  FAIL: $1${NC}"
-  if [[ -n "${2:-}" ]]; then
+  local description="$1" detail="${2:-}"
+  echo -e "${RED}  FAIL: $description${NC}"
+  if [[ -n "$detail" ]]; then
     while IFS= read -r line; do
       [[ -n "$line" ]] && echo -e "${RED}        $line${NC}"
-    done <<< "$2"
+    done <<< "$detail"
   fi
   TESTS_FAILED=$((TESTS_FAILED + 1))
 }
 
 assert_empty() { # assert_empty <description> <findings>
-  if [[ -z "$2" ]]; then pass "$1"; else fail "$1" "$2"; fi
+  local description="$1" findings="$2"
+  if [[ -z "$findings" ]]; then pass "$description"; else fail "$description" "$findings"; fi
 }
 
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1" "expected $(printf '%q' "$2"), got $(printf '%q' "$3")"; fi
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then pass "$description"; else fail "$description" "expected $(printf '%q' "$expected"), got $(printf '%q' "$actual")"; fi
 }
 
 assert_contains() { # assert_contains <description> <needle> <haystack>
-  if [[ "$3" == *"$2"* ]]; then pass "$1"; else fail "$1" "$(printf 'no %q in:\n%s' "$2" "$3")"; fi
+  local description="$1" needle="$2" haystack="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then pass "$description"; else fail "$description" "$(printf 'no %q in:\n%s' "$needle" "$haystack")"; fi
 }
 
 echo "================================"
@@ -100,7 +104,8 @@ LIMIT="$("$CHECKER" limit "$SCRIPTS_DIR")" || { echo -e "${RED}yarn.yaml's shard
 
 # `awk` rather than `grep -P`: the group separator is a TAB, which a portable BRE cannot name.
 group() {
-  awk -F '\t' -v group="$1" '$1 == group { sub(/^[^\t]*\t/, ""); print }' "$FINDINGS"
+  local group_name="$1"
+  awk -F '\t' -v group="$group_name" '$1 == group { sub(/^[^\t]*\t/, ""); print }' "$FINDINGS"
 }
 
 # run_step <script> <directory> [NAME=value ...]: runs a step cut out of yarn.yaml as the runner runs
@@ -271,7 +276,7 @@ echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
 echo "================================"
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi
 

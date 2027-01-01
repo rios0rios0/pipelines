@@ -7,6 +7,12 @@ import (
 	"github.com/rios0rios0/pipelines/global/scripts/tools/test-pyramid/internal/domain/entities"
 )
 
+// What this file asks git for more than once.
+const (
+	revParse = "rev-parse"
+	quiet    = "--quiet"
+)
+
 // GitRevisionsRepository resolves a pull request's commits in a git working copy whose `origin` is
 // the repository the pull request targets.
 type GitRevisionsRepository struct {
@@ -24,17 +30,17 @@ func NewGitRevisionsRepository(directory string) (*GitRevisionsRepository, error
 
 // FindHead is the commit checked out.
 func (r *GitRevisionsRepository) FindHead() (string, error) {
-	return r.git.output("rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	return r.git.output(revParse, "--verify", quiet, "HEAD^{commit}")
 }
 
 // FindCommit is the commit a revision names.
 func (r *GitRevisionsRepository) FindCommit(revision string) (string, error) {
-	return r.git.output("rev-parse", "--verify", "--quiet", "--end-of-options", revision+"^{commit}")
+	return r.git.output(revParse, "--verify", quiet, "--end-of-options", revision+"^{commit}")
 }
 
 // FindDefaultBranch is the branch `origin/HEAD` names, or "" when the working copy records none.
 func (r *GitRevisionsRepository) FindDefaultBranch() string {
-	branch, err := r.git.output("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	branch, err := r.git.output("symbolic-ref", quiet, "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return ""
 	}
@@ -52,7 +58,7 @@ func (r *GitRevisionsRepository) FindMergeBase(target string) (entities.Base, er
 	ref := "refs/remotes/origin/" + target
 	base := entities.Base{Description: fmt.Sprintf("the merge base with %q", target)}
 	refspec := "+refs/heads/" + target + ":" + ref
-	if _, err := r.git.output("fetch", "--quiet", "--no-tags", "origin", refspec); err != nil {
+	if _, err := r.git.output("fetch", quiet, "--no-tags", "origin", refspec); err != nil {
 		if _, missing := r.FindCommit(ref); missing != nil {
 			return entities.Base{}, fmt.Errorf(
 				"cannot fetch %q from origin, and there is no earlier copy to compare with: %w", target, err)
@@ -63,7 +69,7 @@ func (r *GitRevisionsRepository) FindMergeBase(target string) (entities.Base, er
 	if err != nil && r.shallow() {
 		if _, deepened := r.git.output(
 			"fetch",
-			"--quiet",
+			quiet,
 			"--no-tags",
 			"--unshallow",
 			"origin",
@@ -88,6 +94,6 @@ func (r *GitRevisionsRepository) FindMergeBase(target string) (entities.Base, er
 }
 
 func (r *GitRevisionsRepository) shallow() bool {
-	shallow, err := r.git.output("rev-parse", "--is-shallow-repository")
+	shallow, err := r.git.output(revParse, "--is-shallow-repository")
 	return err == nil && shallow == "true"
 }

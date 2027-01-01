@@ -31,7 +31,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -92,6 +92,7 @@ RUN=0
 # Runs the real script in a fresh project directory against a `phpmd` of that version. Sets
 # OUTPUT and STATUS, CALL to the analysis call phpmd received, and REPORT to the report it wrote.
 run_phpmd() {
+  local phpmd_version="$1" exit_status="$2" error_output="${3:-}"
   RUN=$((RUN + 1))
   local project="$TEST_DIR/project-$RUN"
   local calls="$TEST_DIR/calls-$RUN"
@@ -99,8 +100,8 @@ run_phpmd() {
   : > "$calls"
   STATUS=0
   OUTPUT="$(cd "$project" && env -i PATH="$TEST_DIR/shim:$PATH" HOME="$TEST_DIR/home" \
-    SCRIPTS_DIR="$REPO_ROOT" FAKE_PHPMD_CALLS="$calls" FAKE_PHPMD_VERSION="$1" \
-    FAKE_PHPMD_EXIT="$2" FAKE_PHPMD_STDERR="${3:-}" \
+    SCRIPTS_DIR="$REPO_ROOT" FAKE_PHPMD_CALLS="$calls" FAKE_PHPMD_VERSION="$phpmd_version" \
+    FAKE_PHPMD_EXIT="$exit_status" FAKE_PHPMD_STDERR="$error_output" \
     sh "$PHPMD_SCRIPT" 2>&1)" || STATUS=$?
   CALL="$(cat "$calls")"
   REPORT="$project/build/reports/phpmd/phpmd.json"
@@ -111,10 +112,10 @@ run_phpmd() {
 # =============================================================================
 echo "TEST 1: PHPMD 3 is called through its analyze command"
 run_phpmd 3.0.0 0
-[ "$CALL" = "analyze --format json --ruleset unusedcode --no-progress ." ] \
+[[ "$CALL" = "analyze --format json --ruleset unusedcode --no-progress ." ]] \
   && print_result 0 "the format and the rule set are passed as options" \
   || print_result 1 "PHPMD 3 should be called through analyze, was called with: $CALL"
-[ "$STATUS" -eq 0 ] \
+[[ "$STATUS" -eq 0 ]] \
   && print_result 0 "a clean PHPMD 3 run exits 0" \
   || print_result 1 "a clean PHPMD 3 run should exit 0, exited $STATUS: $OUTPUT"
 
@@ -124,10 +125,10 @@ run_phpmd 3.0.0 0
 echo "TEST 2: PHPMD 2 keeps the positional form"
 # The build string the 2.15.0 phar really reports, so the version probe is tested on it.
 run_phpmd 2.15.0snapshot202312110823 0
-[ "$CALL" = ". json unusedcode" ] \
+[[ "$CALL" = ". json unusedcode" ]] \
   && print_result 0 "a persistent agent on PHPMD 2 still gets the positional form" \
   || print_result 1 "PHPMD 2 should get the positional form, was called with: $CALL"
-[ "$STATUS" -eq 0 ] \
+[[ "$STATUS" -eq 0 ]] \
   && print_result 0 "a clean PHPMD 2 run exits 0" \
   || print_result 1 "a clean PHPMD 2 run should exit 0, exited $STATUS: $OUTPUT"
 
@@ -139,7 +140,7 @@ echo "TEST 3: the verdict is PHPMD's own exit code, on either major"
 for version in 3.0.0 2.15.0; do
   for verdict in 2 3; do
     run_phpmd "$version" "$verdict"
-    [ "$STATUS" -eq "$verdict" ] \
+    [[ "$STATUS" -eq "$verdict" ]] \
       && print_result 0 "PHPMD $version exiting $verdict fails the job with $verdict" \
       || print_result 1 "PHPMD $version exiting $verdict should exit $verdict, exited $STATUS: $OUTPUT"
   done
@@ -150,13 +151,13 @@ done
 # =============================================================================
 echo "TEST 4: a run that stopped says why in the log, never in the report"
 run_phpmd 3.0.0 1 "stub: the rule set could not be loaded"
-[ "$STATUS" -eq 1 ] \
+[[ "$STATUS" -eq 1 ]] \
   && print_result 0 "an error keeps its exit code" \
   || print_result 1 "an error should exit 1, exited $STATUS: $OUTPUT"
 grep -q "stub: the rule set could not be loaded" <<< "$OUTPUT" \
   && print_result 0 "PHPMD's own error reaches the log" \
   || print_result 1 "PHPMD's error should be in the log: $OUTPUT"
-if [ -f "$REPORT" ] && ! grep -q "stub: the rule set" "$REPORT"; then
+if [[ -f "$REPORT" ]] && ! grep -q "stub: the rule set" "$REPORT"; then
   print_result 0 "the report holds only what PHPMD wrote on stdout"
 else
   print_result 1 "the report should not contain stderr: $(cat "$REPORT" 2> /dev/null)"
@@ -173,4 +174,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

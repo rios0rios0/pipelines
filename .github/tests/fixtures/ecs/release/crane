@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Stands in for crane in test-ecs-release.sh: a source registry with one image for two platforms, and a
+# store that holds what was copied to it.
+set -u
+printf '%s\n' "crane $*" >> "$FAKE/argv"
+INDEX="sha256:$(printf 'a%.0s' {1..64})"
+ARM="sha256:$(printf 'b%.0s' {1..64})"
+case "$1" in
+  auth) cat >> "$FAKE/stdin" ;;
+  digest)
+    for reference in "$@"; do :; done
+    version="$(sed -n 's/^[^@]*:\([^:/@]*\)$/\1/p' <<< "$reference")"
+    if [[ "$reference" == *.amazonaws.com/* ]]; then
+      grep -qxF "${reference##*@}" "$FAKE/store" 2> /dev/null || exit 1
+      echo "${reference##*@}"
+    elif [[ -f "$FAKE/source.gone" ]]; then
+      exit 1
+    elif [[ "$*" == *--platform* ]]; then
+      echo "$ARM"
+    elif [[ -n "$version" && "$version" != '1.0.0' ]]; then
+      exit 1 # the registry has one version, 1.0.0
+    else
+      echo "$INDEX"
+    fi ;;
+  copy)
+    [[ ! -f "$FAKE/copy.fails" ]] || exit 1
+    echo "${2##*@}" >> "$FAKE/store" ;;
+esac

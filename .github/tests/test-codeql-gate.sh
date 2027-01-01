@@ -27,12 +27,15 @@
 #     analysis and the gate, `extraction.sh` fails an analysis that read no code, never `--strict`
 #     (`make test ONLY=codeql-extraction` holds what both decide)
 #   * a gate step runs this script on the analysis output, unconditionally fatal
-#   * the SARIF upload is its own step, after the gate, `if: always()` and `continue-on-error`
+#   * the hand-over to the job that uploads is its own step, after the gate, `if: always()` and `continue-on-error`
 #   * GitLab CI and Azure DevOps still reach the same script through `run.sh`
 # and, for this repository's own scan:
 #   * its root `codeql-config.yml` drops `actions/unpinned-tag` and nothing else, its root
 #     `.codeql-false-positives` holds only bare fingerprints under dated rationales, and the
 #     consumers' default beside the gate script lists nothing
+
+EXIT_GREEN="exit=0"
+EXIT_RED="exit=1"
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 GATE="$SCRIPTS_DIR/global/scripts/tools/codeql/gate.sh"
@@ -49,7 +52,7 @@ TESTS_FAILED=0
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -94,7 +97,7 @@ assert_no_match() {
 
 assert_empty() {
   local description="$1" findings="$2"
-  if [ -z "$findings" ]; then
+  if [[ -z "$findings" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -124,7 +127,7 @@ fi
 # One SARIF result, shaped as CodeQL writes it.
 result() {
   local column=''
-  [ -n "${5:-}" ] && column=",\"primaryLocationStartColumnFingerprint\":\"$5\""
+  [[ -n "${5:-}" ]] && column=",\"primaryLocationStartColumnFingerprint\":\"$5\""
   printf '{"ruleId":"%s","message":{"text":"fixture finding"},"partialFingerprints":{"primaryLocationLineHash":"%s"%s},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"%s"},"region":{"startLine":%s}}}]}' \
     "$1" "$4" "$column" "$2" "$3"
 }
@@ -156,7 +159,7 @@ gate() {
   )
 }
 
-status_of() { printf '%s\n' "$1" | tail -n 1; }
+status_of() { local scan_output="$1"; printf '%s\n' "$scan_output" | tail -n 1; }
 
 echo "=== CodeQL findings gate ==="
 echo ""
@@ -166,7 +169,7 @@ P="$(project all-suppressed)" || exit 1
 sarif "$P/report.sarif" "$(result go/fixture-a main.go 3 suppressed-a:1)" "$(result go/fixture-b main.go 9 suppressed-b:1)"
 printf '# triaged\nsuppressed-a:1\n\nsuppressed-b:1\n' > "$P/.codeql-false-positives"
 OUT="$(gate "$P" report.sarif)"
-assert_equals "the gate exits 0" "exit=0" "$(status_of "$OUT")"
+assert_equals "the gate exits 0" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_line "it says how many fingerprints it loaded" \
   "Loaded 2 false positive fingerprint(s) from .codeql-false-positives" "$OUT"
 assert_line "it reports the counts in the line run.sh always printed" \
@@ -178,7 +181,7 @@ P="$(project one-remaining)" || exit 1
 sarif "$P/report.sarif" "$(result go/fixture-a main.go 3 suppressed-a:1)" "$(result js/fixture-left src/app.js 7 remaining-left:1)"
 printf 'suppressed-a:1\n' > "$P/.codeql-false-positives"
 OUT="$(gate "$P" report.sarif)"
-assert_equals "the gate exits 1" "exit=1" "$(status_of "$OUT")"
+assert_equals "the gate exits 1" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "the counts name the one left" \
   "CodeQL found 2 issue(s) total, 1 suppressed as false positive(s), 1 remaining." "$OUT"
 assert_line "the finding is listed as run.sh listed it" "  - js/fixture-left: fixture finding (src/app.js:7)" "$OUT"
@@ -191,19 +194,19 @@ P="$(project any-value)" || exit 1
 sarif "$P/report.sarif" "$(result go/fixture-a main.go 3 line-hash-a:1 17)"
 printf '17\n' > "$P/.codeql-false-positives"
 assert_equals "a listed column fingerprint suppresses the finding, as it always did" \
-  "exit=0" "$(status_of "$(gate "$P" report.sarif)")"
+  "$EXIT_GREEN" "$(status_of "$(gate "$P" report.sarif)")"
 P="$(project trailing-comment)" || exit 1
 sarif "$P/report.sarif" "$(result go/fixture-a main.go 3 line-hash-a:1)"
 printf 'line-hash-a:1  # triaged on a whim\n' > "$P/.codeql-false-positives"
 assert_equals "a line carrying a trailing comment silences nothing" \
-  "exit=1" "$(status_of "$(gate "$P" report.sarif)")"
+  "$EXIT_RED" "$(status_of "$(gate "$P" report.sarif)")"
 echo ""
 
 echo "Test 4: without a project file the default applies, and nothing is written"
 P="$(project no-file)" || exit 1
 sarif "$P/report.sarif" "$(result go/fixture-a main.go 3 line-hash-a:1)"
 OUT="$(gate "$P" report.sarif)"
-assert_equals "the finding fails the gate" "exit=1" "$(status_of "$OUT")"
+assert_equals "the finding fails the gate" "$EXIT_RED" "$(status_of "$OUT")"
 assert_no_match "the default lists no fingerprint" "Loaded" "$OUT"
 assert_true "no .codeql-false-positives is left in the project" "[ ! -e '$P/.codeql-false-positives' ]"
 assert_true "the project holds nothing but its report" "[ \"\$(ls -A '$P')\" = 'report.sarif' ]"
@@ -217,17 +220,17 @@ sarif "$P/results dir/python.sarif" "$(result py/fixture-b app.py 4 dir-b:1)"
 printf 'not a report\n' > "$P/results dir/notes.txt"
 printf 'dir-a:1\ndir-b:1\n' > "$P/.codeql-false-positives"
 OUT="$(gate "$P" "results dir")"
-assert_equals "two suppressed reports pass" "exit=0" "$(status_of "$OUT")"
+assert_equals "two suppressed reports pass" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_line "their counts add up" \
   "CodeQL found 2 issue(s) total, 2 suppressed as false positive(s), 0 remaining." "$OUT"
 printf 'dir-a:1\n' > "$P/.codeql-false-positives"
 OUT="$(gate "$P" "results dir")"
-assert_equals "a finding in either report fails" "exit=1" "$(status_of "$OUT")"
+assert_equals "a finding in either report fails" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "...and is listed" "  - py/fixture-b: fixture finding (app.py:4)" "$OUT"
 P="$(project run-without-results)" || exit 1
 printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"CodeQL"}}}]}\n' > "$P/report.sarif"
 OUT="$(gate "$P" report.sarif)"
-assert_equals "a run that carries no results passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a run that carries no results passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_line "...as zero findings" "CodeQL found 0 issue(s) total, 0 suppressed as false positive(s), 0 remaining." "$OUT"
 echo ""
 
@@ -237,17 +240,17 @@ mkdir -p "$P/empty" || exit 1
 printf 'not json\n' > "$P/broken.sarif"
 printf '{"version":"2.1.0"}\n' > "$P/no-runs.sarif"
 OUT="$(gate "$P")"
-assert_equals "no argument is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "no argument is an error" "$EXIT_RED" "$(status_of "$OUT")"
 OUT="$(gate "$P" missing.sarif)"
-assert_equals "a missing report is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "a missing report is an error" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "...that names it" "ERROR: SARIF report not found: missing.sarif" "$OUT"
 OUT="$(gate "$P" empty)"
-assert_equals "a directory with no report is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "a directory with no report is an error" "$EXIT_RED" "$(status_of "$OUT")"
 OUT="$(gate "$P" broken.sarif)"
-assert_equals "a report that is not JSON is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "a report that is not JSON is an error" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "...that says so" "ERROR: broken.sarif is not a readable SARIF report." "$OUT"
 OUT="$(gate "$P" no-runs.sarif)"
-assert_equals "JSON that is not a SARIF report is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "JSON that is not a SARIF report is an error" "$EXIT_RED" "$(status_of "$OUT")"
 # A PATH holding every tool the gate calls except jq. `env` is reached by absolute path in the
 # shebang, so it needs no entry here.
 NO_JQ_BIN="$TEST_DIR/no-jq-bin"
@@ -257,7 +260,7 @@ for tool in sh dirname grep; do
 done
 sarif "$P/report.sarif"
 OUT="$(cd "$P" || exit 99; PATH="$NO_JQ_BIN" "$GATE" report.sarif 2>&1; echo "exit=$?")"
-assert_equals "no jq to read the report is an error" "exit=1" "$(status_of "$OUT")"
+assert_equals "no jq to read the report is an error" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "...that names jq" "ERROR: the CodeQL gate needs 'jq' to read the SARIF report, and it is not installed." "$OUT"
 echo ""
 
@@ -292,10 +295,11 @@ chmod +x "$STUB_BIN/codeql" || exit 1
 
 # scan <project> <fingerprint> -- runs `run.sh python` there and prints its output and `exit=<n>`.
 scan() {
+  local project="$1" fingerprint="$2"
   (
-    cd "$1" || exit 99
+    cd "$project" || exit 99
     HOME="$TEST_DIR/home" PATH="$STUB_BIN:$PATH" SCRIPTS_DIR="$SCRIPTS_DIR" CODEQL_SOURCE_SCOPE=tree \
-      CODEQL_STUB_FINGERPRINT="$2" "$RUN_SH" python 2>&1
+      CODEQL_STUB_FINGERPRINT="$fingerprint" "$RUN_SH" python 2>&1
     echo "exit=$?"
   )
 }
@@ -304,19 +308,19 @@ P="$(project scan)" || exit 1
 printf 'print(1)\n' > "$P/app.py"
 printf 'scan-triaged:1\n' > "$P/.codeql-false-positives"
 OUT="$(scan "$P" scan-triaged:1)"
-assert_equals "a scan whose only finding is triaged passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a scan whose only finding is triaged passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_line "...counted by the gate" "CodeQL found 1 issue(s) total, 1 suppressed as false positive(s), 0 remaining." "$OUT"
 OUT="$(scan "$P" scan-new:1)"
-assert_equals "a scan with a new finding fails" "exit=1" "$(status_of "$OUT")"
+assert_equals "a scan with a new finding fails" "$EXIT_RED" "$(status_of "$OUT")"
 assert_line "...listing it with its fingerprint" "    fingerprint: scan-new:1" "$OUT"
 assert_true "run.sh calls the gate and exits with its status" \
   "grep -A1 -F 'global/scripts/tools/codeql/gate.sh\" \"\$fileName\"' '$RUN_SH' | grep -qx 'exit \$?'"
 assert_true "run.sh keeps no fingerprint filter of its own" "! grep -q 'partialFingerprints' '$RUN_SH'"
 echo ""
 
-echo "Test 8: the GitHub composite analyses, checks it read code, gates, then uploads at best"
+echo "Test 8: the GitHub composite analyses, checks it read code, gates, then hands the results over at best"
 FINDINGS="$("$CODEQL_CHECKS" composite "$ACTION" "$SCRIPTS_DIR")"
-assert_empty "Go builds in its own workspace, the analysis never uploads, an analysis of nothing fails, the gate is fatal, the upload is best-effort and last" "$FINDINGS"
+assert_empty "Go builds in its own workspace, the analysis never uploads, an analysis of nothing fails, the gate is fatal, the hand-over is best-effort and last" "$FINDINGS"
 echo ""
 
 echo "Test 9: GitLab CI and Azure DevOps reach the same gate through run.sh"
@@ -335,4 +339,4 @@ assert_empty "the config drops actions/unpinned-tag alone, every suppression is 
 echo ""
 
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

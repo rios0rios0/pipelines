@@ -18,6 +18,8 @@ if [ -z "$SCRIPTS_DIR" ]; then
   export SCRIPTS_DIR
 fi
 TOOL_NAME="deploy-cloudflare" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
+# Asked before the next file gives the variable its default.
+CALLERS_WRANGLER="${WRANGLER_CLI_SPEC:-}"
 . "$SCRIPTS_DIR/global/scripts/deploy/common.sh"
 
 deploy_require_env "CLOUDFLARE_API_TOKEN" \
@@ -113,7 +115,42 @@ cloudflare_ensure_project() {
   fi
 }
 
-deploy_npm_cli "wrangler" "$WRANGLER_CLI_SPEC"
+# install_wrangler: it runs with the token, so it is never one that the runner already has: on a runner
+# that is kept, any earlier job can have left it there. It is installed in a folder of its own, which
+# comes first on PATH: the one of `wrangler/package-lock.json`, where every package below it has its
+# checksum, or the version the caller names.
+install_wrangler() {
+  if deploy_is_dry_run; then
+    echo "DRY RUN: skipping installation of 'wrangler'."
+    return 0
+  fi
+  if ! command -v npm > /dev/null 2>&1; then
+    echo "ERROR: npm is needed to install wrangler. Add a Node.js setup step to the job." >&2
+    exit 1
+  fi
+  WRANGLER_HOME="$(mktemp -d)" || exit 1
+  trap 'rm -rf "$WRANGLER_HOME"' EXIT
+  trap 'exit 130' INT TERM HUP
+  if [ -n "$CALLERS_WRANGLER" ]; then
+    printf '{"private": true}\n' > "$WRANGLER_HOME/package.json"
+    (cd "$WRANGLER_HOME" && npm install --ignore-scripts --no-audit --no-fund "$CALLERS_WRANGLER")
+  else
+    cp "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/wrangler/package.json" \
+      "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/wrangler/package-lock.json" "$WRANGLER_HOME/" \
+      && (cd "$WRANGLER_HOME" && npm ci --ignore-scripts --no-audit --no-fund)
+  fi || {
+    echo "ERROR: wrangler could not be installed; nothing was published." >&2
+    exit 1
+  }
+  if [ ! -x "$WRANGLER_HOME/node_modules/.bin/wrangler" ]; then
+    echo "ERROR: the installation left no wrangler; nothing was published." >&2
+    exit 1
+  fi
+  PATH="$WRANGLER_HOME/node_modules/.bin:$PATH"
+  export PATH
+}
+
+install_wrangler
 
 case "$CLOUDFLARE_TARGET" in
   pages)

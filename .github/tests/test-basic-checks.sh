@@ -21,6 +21,11 @@
 # what makes that divergence loud instead of invisible.
 set -euo pipefail
 
+GO_UPDATE_SUBJECT="chore(deps): update Go module dependencies"
+SOME_CHANGE="some change"
+NO_FRAGMENT_MESSAGE="No changelog fragment was added"
+BASIC_CHECKS_ACTION='github/global/stages/10-code-check/basic-checks/action.yaml'
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 NC='\033[0m'
@@ -50,12 +55,13 @@ resolve_yq "$TEST_TMPDIR/yqbin" || { echo "could not resolve mikefarah/yq, so no
 
 # extract_step <platform> <template> <yq selector of the script>
 extract_step() {
-  "$YQ" eval "$3" "$REPO_ROOT/$2" | sed -n '/=== Changelog Check ===/,$p;/^echo "Checking changelog modifications/,$p' \
-    > "$TEST_TMPDIR/$1.sh"
-  grep -q 'AUTOUPDATE_PREFIX=' "$TEST_TMPDIR/$1.sh" \
-    || { echo "could not extract the changelog check from $2" >&2; exit 1; }
+  local name="$1" template="$2" query="$3"
+  "$YQ" eval "$query" "$REPO_ROOT/$template" | sed -n '/=== Changelog Check ===/,$p;/^echo "Checking changelog modifications/,$p' \
+    > "$TEST_TMPDIR/$name.sh"
+  grep -q 'AUTOUPDATE_PREFIX=' "$TEST_TMPDIR/$name.sh" \
+    || { echo "could not extract the changelog check from $template" >&2; exit 1; }
 }
-extract_step github 'github/global/stages/10-code-check/basic-checks/action.yaml' \
+extract_step github "$BASIC_CHECKS_ACTION" \
   '.runs.steps[] | select(.name == "Check changelog entries") | .run'
 extract_step azure-devops 'azure-devops/global/stages/10-code-check/basic-checks.yaml' \
   '.jobs[] | select(.job == "quality_basic_checks") | .steps[] | select(.displayName == "Run basic checks") | .script'
@@ -65,12 +71,14 @@ extract_step gitlab 'gitlab/global/stages/10-code-check/basic-checks.yaml' \
 # run_template <platform>: runs that platform's changelog check in the current fixture, in the shell
 # its runner uses.
 run_template() {
+  local name="$1"
   local shell=(bash --noprofile --norc)
-  case "$1" in
+  case "$name" in
     github) shell+=(-eo pipefail) ;;
     gitlab) shell=(sh -e) ;;
+    *) ;;
   esac
-  SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$1.sh"
+  SOURCE_BRANCH="$(git rev-parse --abbrev-ref HEAD)" TARGET_BRANCH=main "${shell[@]}" "$TEST_TMPDIR/$name.sh"
 }
 
 # Helper: create a bare "origin" repo and a working clone with a main branch
@@ -127,8 +135,8 @@ CHANGELOG
 }
 
 # assert_pass / assert_fail <description>: the verdict of all three templates.
-assert_pass() { assert_templates pass "$1"; }
-assert_fail() { assert_templates fail "$1"; }
+assert_pass() { local description="$1"; assert_templates pass "$description"; }
+assert_fail() { local description="$1"; assert_templates fail "$description"; }
 assert_templates() {
   local expected="$1" platform verdict
   for platform in github azure-devops gitlab; do
@@ -235,11 +243,11 @@ WORK_DIR="$(setup_repo "chlog-fail")"
 cd "${WORK_DIR:?setup_repo returned no fixture path}" || exit 1
 git checkout -b feat/test >/dev/null 2>&1
 touch .chlog.yaml
-echo "some change" > src.txt
+echo "$SOME_CHANGE" > src.txt
 git add .chlog.yaml src.txt
 git commit -m "change without fragment" >/dev/null 2>&1
 assert_fail "chlog repo without fragment"
-assert_script_fail "chlog repo without fragment" "No changelog fragment was added"
+assert_script_fail "chlog repo without fragment" "$NO_FRAGMENT_MESSAGE"
 
 echo ""
 echo "Test 3: chlog repo with only pre-existing fragment (not newly added) → should fail"
@@ -257,7 +265,7 @@ echo "kind: Changed" > .changes/unreleased/old-fragment.yaml
 git add .changes/unreleased/old-fragment.yaml
 git commit -m "modify existing fragment" >/dev/null 2>&1
 assert_fail "chlog repo with only modified (not new) fragment"
-assert_script_fail "chlog repo with only modified (not new) fragment" "No changelog fragment was added"
+assert_script_fail "chlog repo with only modified (not new) fragment" "$NO_FRAGMENT_MESSAGE"
 
 echo ""
 echo "Test 4: chlog repo on bump branch with CHANGELOG.md updated (no fragment) → should pass"
@@ -287,7 +295,7 @@ git add .chlog.yaml
 git commit -m "add chlog config" >/dev/null 2>&1
 git push origin main >/dev/null 2>&1
 git checkout -b chore/bump-1.2.0 >/dev/null 2>&1
-echo "some change" > src.txt
+echo "$SOME_CHANGE" > src.txt
 git add src.txt
 git commit -m "chore(bump): bump without changelog" >/dev/null 2>&1
 assert_fail "chlog repo on bump branch without CHANGELOG.md update"
@@ -332,7 +340,7 @@ echo "Test 8: legacy repo without CHANGELOG.md modification → should fail"
 WORK_DIR="$(setup_repo "legacy-fail")"
 cd "${WORK_DIR:?setup_repo returned no fixture path}" || exit 1
 git checkout -b feat/test >/dev/null 2>&1
-echo "some change" > src.txt
+echo "$SOME_CHANGE" > src.txt
 git add src.txt
 git commit -m "change without changelog" >/dev/null 2>&1
 assert_fail "legacy repo without CHANGELOG.md modification"
@@ -409,7 +417,7 @@ git push origin main >/dev/null 2>&1
 git checkout -b chore/autoupdate-2026-08-26 >/dev/null 2>&1
 echo "require example.com/x v1.2.3" > go.mod
 git add go.mod
-git commit -m "chore(deps): update Go module dependencies" >/dev/null 2>&1
+git commit -m "$GO_UPDATE_SUBJECT" >/dev/null 2>&1
 assert_pass "chlog repo, automation branch, entry already pending on target"
 assert_script_pass "chlog repo, automation branch, entry already pending on target"
 
@@ -427,7 +435,7 @@ git push origin main >/dev/null 2>&1
 git checkout -b chore/autoupdate-2026-08-26 >/dev/null 2>&1
 echo "require example.com/x v1.2.3" > go.mod
 git add go.mod
-git commit -m "chore(deps): update Go module dependencies" >/dev/null 2>&1
+git commit -m "$GO_UPDATE_SUBJECT" >/dev/null 2>&1
 assert_fail "chlog repo, automation branch, nothing added and nothing pending"
 assert_script_fail "chlog repo, automation branch, nothing added and nothing pending" \
   "No changelog fragment was added, and none is pending"
@@ -444,7 +452,7 @@ git checkout -b chore/autoupdate-2026-08-26 >/dev/null 2>&1
 mkdir -p .changes/unreleased
 echo "kind: 'Changed'" > .changes/unreleased/new.yaml
 git add .changes/unreleased/new.yaml
-git commit -m "chore(deps): update Go module dependencies" >/dev/null 2>&1
+git commit -m "$GO_UPDATE_SUBJECT" >/dev/null 2>&1
 assert_pass "chlog repo, automation branch, fragment added"
 assert_script_pass "chlog repo, automation branch, fragment added"
 
@@ -459,12 +467,12 @@ git add .chlog.yaml .changes/unreleased/pending.yaml
 git commit -m "add chlog config and a pending fragment" >/dev/null 2>&1
 git push origin main >/dev/null 2>&1
 git checkout -b feat/test >/dev/null 2>&1
-echo "some change" > src.txt
+echo "$SOME_CHANGE" > src.txt
 git add src.txt
 git commit -m "change without fragment" >/dev/null 2>&1
 assert_fail "chlog repo, human branch, pending fragment is not a defence"
 assert_script_fail "chlog repo, human branch, pending fragment is not a defence" \
-  "No changelog fragment was added"
+  "$NO_FRAGMENT_MESSAGE"
 
 echo ""
 echo "Test 15: legacy repo, automation branch, no edit, [Unreleased] has entries -> should pass"
@@ -477,7 +485,7 @@ git push origin main >/dev/null 2>&1
 git checkout -b chore/autoupdate-2026-08-26 >/dev/null 2>&1
 echo "require example.com/x v1.2.3" > go.mod
 git add go.mod
-git commit -m "chore(deps): update Go module dependencies" >/dev/null 2>&1
+git commit -m "$GO_UPDATE_SUBJECT" >/dev/null 2>&1
 assert_pass "legacy repo, automation branch, entry already under [Unreleased]"
 assert_script_pass "legacy repo, automation branch, entry already under [Unreleased]"
 
@@ -488,7 +496,7 @@ cd "${WORK_DIR:?setup_repo returned no fixture path}" || exit 1
 git checkout -b chore/autoupdate-2026-08-26 >/dev/null 2>&1
 echo "require example.com/x v1.2.3" > go.mod
 git add go.mod
-git commit -m "chore(deps): update Go module dependencies" >/dev/null 2>&1
+git commit -m "$GO_UPDATE_SUBJECT" >/dev/null 2>&1
 assert_fail "legacy repo, automation branch, nothing recorded anywhere"
 assert_script_fail "legacy repo, automation branch, nothing recorded anywhere" \
   "CHANGELOG.md was NOT modified"
@@ -502,7 +510,7 @@ git add CHANGELOG.md
 git commit -m "record a pending entry" >/dev/null 2>&1
 git push origin main >/dev/null 2>&1
 git checkout -b feat/test >/dev/null 2>&1
-echo "some change" > src.txt
+echo "$SOME_CHANGE" > src.txt
 git add src.txt
 git commit -m "change without changelog" >/dev/null 2>&1
 assert_fail "legacy repo, human branch, pending entry is not a defence"
@@ -580,7 +588,7 @@ git add .github/workflows/build.yaml
 git commit -m "chore(deps): bump actions/checkout by hand" >/dev/null 2>&1
 assert_fail "chlog repo, human branch bumping a dependency, no fragment"
 assert_script_fail "chlog repo, human branch bumping a dependency, no fragment" \
-  "No changelog fragment was added"
+  "$NO_FRAGMENT_MESSAGE"
 
 # ── the documentation refresh ─────────────────────────────────────────────────
 #
@@ -681,7 +689,7 @@ assert_refresh() {
 }
 
 for layout in chlog legacy; do
-  missing='No changelog fragment was added'
+  missing="$NO_FRAGMENT_MESSAGE"
   [[ "$layout" == 'legacy' ]] && missing='CHANGELOG.md was NOT modified'
 
   echo ""
@@ -705,7 +713,7 @@ for layout in chlog legacy; do
     assert_refresh fail "$missing" "$layout repo, '$branch', documentation only"
   done
 done
-missing='No changelog fragment was added'
+missing="$NO_FRAGMENT_MESSAGE"
 
 echo ""
 echo "Test 24: refresh branch, documentation and every file the refresh may not commit -> should fail, naming those"
@@ -766,7 +774,7 @@ assert_contains() {
 
 for impl in \
   'global/scripts/shared/changelog-check.sh' \
-  'github/global/stages/10-code-check/basic-checks/action.yaml' \
+  "$BASIC_CHECKS_ACTION" \
   'gitlab/global/stages/10-code-check/basic-checks.yaml' \
   'azure-devops/global/stages/10-code-check/basic-checks.yaml'; do
   assert_contains "$impl" '.chlog.yaml'
@@ -788,7 +796,7 @@ done
 # The documentation refresh is one block, the same text in all four, so that its list of
 # paths cannot mean one thing on one platform and another elsewhere. The scripts extracted
 # from the templates have already lost the YAML's indentation.
-refresh_block() { sed -n '/^# The weekly documentation refresh/,/^fi$/p' "$1"; }
+refresh_block() { local file="$1"; sed -n '/^# The weekly documentation refresh/,/^fi$/p' "$file"; }
 for platform in github azure-devops gitlab; do
   if [[ -n "$(refresh_block "$REAL_SCRIPT")" ]] \
     && diff <(refresh_block "$REAL_SCRIPT") <(refresh_block "$TEST_TMPDIR/$platform.sh"); then
@@ -807,15 +815,15 @@ echo "── all three rebase checks take the same REBASE_CHECK modes ──"
 # others judge the branch alone, so they default to enforce. The executed cases are
 # in test-azure-devops-rebase-check.sh and test-gitlab-rebase-check.sh.
 for impl in \
-  'github/global/stages/10-code-check/basic-checks/action.yaml' \
+  "$BASIC_CHECKS_ACTION" \
   'gitlab/global/stages/10-code-check/basic-checks.yaml' \
   'azure-devops/global/stages/10-code-check/basic-checks.yaml'; do
   assert_contains "$impl" 'warn | enforce | off)'
 done
 assert_contains 'azure-devops/global/stages/10-code-check/basic-checks.yaml' 'REBASE_CHECK_MODE="${REBASE_CHECK:-warn}"'
 assert_contains 'gitlab/global/stages/10-code-check/basic-checks.yaml' 'REBASE_CHECK_MODE="${REBASE_CHECK:-enforce}"'
-assert_contains 'github/global/stages/10-code-check/basic-checks/action.yaml' 'REBASE_CHECK: "${{ inputs.rebase_check }}"'
-assert_contains 'github/global/stages/10-code-check/basic-checks/action.yaml' "default: 'enforce'"
+assert_contains "$BASIC_CHECKS_ACTION" 'REBASE_CHECK: "${{ inputs.rebase_check }}"'
+assert_contains "$BASIC_CHECKS_ACTION" "default: 'enforce'"
 
 # ── summary ───────────────────────────────────────────────────────────────────
 

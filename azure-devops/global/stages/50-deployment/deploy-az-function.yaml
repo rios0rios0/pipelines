@@ -22,7 +22,7 @@ steps:
         if [ -f "$(AZURE_DEPLOY_CACHE)/outputs.json" ]; then
           echo "$(date "+%Y-%m-%d %H:%M:%S") - File 'outputs.json' created with success!"
         else
-          echo "$(date "+%Y-%m-%d %H:%M:%S") - Error: File 'outputs.json' file not found."
+          echo "$(date "+%Y-%m-%d %H:%M:%S") - Error: File 'outputs.json' file not found." >&2
           exit 1
         fi
     displayName: 'Save Deployment Outputs to File'

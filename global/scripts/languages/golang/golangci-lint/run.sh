@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
 
+repoConfigFile=".golangci.yml"
+
 # Parse command line arguments
 FIX_FLAG=""
 for arg in "$@"; do
@@ -41,7 +43,7 @@ YQ=""
 mergedYamlFile="merged.yml"
 defaultYamlFile="$SCRIPTS_DIR/global/scripts/languages/golang/golangci-lint/.golangci.yml"
 
-if [ -f ".golangci.yml" ]; then
+if [ -f "$repoConfigFile" ]; then
   # Start with the default config
   cp "$defaultYamlFile" "$mergedYamlFile"
 
@@ -52,18 +54,17 @@ if [ -f ".golangci.yml" ]; then
   resolve_yq || die "could not obtain mikefarah/yq ${YQ_VERSION}"
 
   # Collect enabled linters from repo config and add new ones in a single operation
-  repo_enabled=$("$YQ" eval '.linters.enable[]?' ".golangci.yml") \
+  repo_enabled=$("$YQ" eval '.linters.enable[]?' "$repoConfigFile") \
     || die 'could not read .linters.enable from .golangci.yml'
   if [ -n "$repo_enabled" ]; then
     to_enable=""
     for linter in $repo_enabled; do
-      if [ -n "$linter" ]; then
-        if ! "$YQ" eval ".linters.enable | contains([\"$linter\"])" "$mergedYamlFile" | grep -q true; then
-          if [ -n "$to_enable" ]; then
-            to_enable="$to_enable, \"$linter\""
-          else
-            to_enable="\"$linter\""
-          fi
+      if [ -n "$linter" ] \
+        && ! "$YQ" eval ".linters.enable | contains([\"$linter\"])" "$mergedYamlFile" | grep -q true; then
+        if [ -n "$to_enable" ]; then
+          to_enable="$to_enable, \"$linter\""
+        else
+          to_enable="\"$linter\""
         fi
       fi
     done
@@ -74,7 +75,7 @@ if [ -f ".golangci.yml" ]; then
   fi
 
   # Collect disabled linters and remove them all in a single operation
-  repo_disabled=$("$YQ" eval '.linters.disable[]?' ".golangci.yml") \
+  repo_disabled=$("$YQ" eval '.linters.disable[]?' "$repoConfigFile") \
     || die 'could not read .linters.disable from .golangci.yml'
   if [ -n "$repo_disabled" ]; then
     filter=".linters.enable = (.linters.enable | map(select("
@@ -104,10 +105,10 @@ if [ -f ".golangci.yml" ]; then
   # and merges into the v2 key "linters.settings" (required by golangci-lint v2).
   # Uses a two-step approach: extract settings to a temp file, then merge with *= to
   # avoid clobbering other keys under "linters" (e.g., "enable").
-  repo_settings=$("$YQ" eval '."linters-settings" // ""' ".golangci.yml") \
+  repo_settings=$("$YQ" eval '."linters-settings" // ""' "$repoConfigFile") \
     || die 'could not read linters-settings from .golangci.yml'
   if [ -n "$repo_settings" ] && [ "$repo_settings" != "" ] && [ "$repo_settings" != "null" ]; then
-    "$YQ" eval '."linters-settings"' ".golangci.yml" > "$mergedYamlFile.settings.tmp" \
+    "$YQ" eval '."linters-settings"' "$repoConfigFile" > "$mergedYamlFile.settings.tmp" \
       || die 'could not extract linters-settings from .golangci.yml'
     "$YQ" eval '.linters.settings *= load("'"$mergedYamlFile"'.settings.tmp")' -i "$mergedYamlFile" \
       || die 'could not merge linters-settings into linters.settings'
@@ -135,13 +136,16 @@ if [ -f ".golangci.yml" ]; then
   # `issues.exclude-rules`...), which v2 does not read, so only the three merges above apply to
   # it; `golangci-lint migrate` turns it into v2. Either way the merged file is checked with
   # `golangci-lint config verify` before the lint runs.
-  repo_version=$("$YQ" eval '.version // ""' ".golangci.yml") || die 'could not read .version from .golangci.yml'
+  repo_version=$("$YQ" eval '.version // ""' "$repoConfigFile") || die 'could not read .version from .golangci.yml'
   if [ "$repo_version" = '2' ]; then
     repo_has() {
-      [ "$("$YQ" eval "($1) != null" ".golangci.yml")" = 'true' ]
+      repo_query="$1"
+      [ "$("$YQ" eval "($repo_query) != null" "$repoConfigFile")" = 'true' ]
     }
     merge_into() {
-      "$YQ" eval "$1" -i "$mergedYamlFile" || die "could not merge $2 from .golangci.yml"
+      merge_expression="$1"
+      merge_section="$2"
+      "$YQ" eval "$merge_expression" -i "$mergedYamlFile" || die "could not merge $merge_section from .golangci.yml"
     }
     if repo_has '.linters.default'; then
       merge_into '.linters.default = load(".golangci.yml").linters.default' 'linters.default'
@@ -172,7 +176,7 @@ if [ -f ".golangci.yml" ]; then
         merge_into "$exclusions.presets |= unique" "${exclusions#.}.presets"
       fi
     done
-  elif [ -n "$repo_version" ] || "$YQ" eval 'has("run") or has("issues") or has("output") or has("formatters")' ".golangci.yml" | grep -q true; then
+  elif [ -n "$repo_version" ] || "$YQ" eval 'has("run") or has("issues") or has("output") or has("formatters")' "$repoConfigFile" | grep -q true; then
     echo "NOTE: .golangci.yml is not a version \"2\" configuration, so only linters.enable, linters.disable and"
     echo "      linters-settings are merged from it; \`golangci-lint migrate\` converts it to version 2."
   fi
@@ -206,7 +210,8 @@ trap 'exit 143' TERM
 
 # golangci_lint_version <binary>: the release a golangci-lint binary reports, e.g. `2.14.0`.
 golangci_lint_version() {
-  "$1" version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
+  version_binary="$1"
+  "$version_binary" version 2> /dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
 }
 
 # go_minor_is_newer <toolchain> <built-with>: 0 when the first Go version (`1.28.1`) is on a
@@ -222,6 +227,7 @@ go_minor_is_newer() {
   for _gm_part in "$_gm_t_major" "$_gm_t_minor" "$_gm_b_major" "$_gm_b_minor"; do
     case "$_gm_part" in
       '' | *[!0-9]*) return 1 ;;
+      *) ;;
     esac
   done
   [ "$_gm_t_major" -gt "$_gm_b_major" ] && return 0
@@ -333,15 +339,16 @@ fi
 # or a vendored copy under the directory is neither read nor reported; elsewhere it is every Go
 # file below the directory. A tracked file deleted from disk has no line: `cksum` fails on it alone.
 go_sources_fingerprint() {
+  fingerprint_file="$1"
   if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
     git ls-files -z --cached --others --exclude-standard -- '*.go' 2> /dev/null
   else
     find . -name .git -prune -o -type f -name '*.go' -print0
   fi > "$GOLANGCI_TMP/sources"
   if [ -s "$GOLANGCI_TMP/sources" ]; then
-    xargs -0 cksum -- < "$GOLANGCI_TMP/sources" 2> /dev/null | LC_ALL=C sort > "$1"
+    xargs -0 cksum -- < "$GOLANGCI_TMP/sources" 2> /dev/null | LC_ALL=C sort > "$fingerprint_file"
   else
-    : > "$1"
+    : > "$fingerprint_file"
   fi
   return 0
 }
@@ -396,6 +403,7 @@ fi
 EXIT_CODE="$(cat "$GOLANGCI_TMP/status" 2> /dev/null)"
 case "$EXIT_CODE" in
   '' | *[!0-9]*) EXIT_CODE=1 ;;
+  *) ;;
 esac
 
 # A binary whose export-data reader is older than the toolchain fails every package with

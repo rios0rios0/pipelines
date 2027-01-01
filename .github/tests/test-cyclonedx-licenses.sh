@@ -18,6 +18,8 @@
 
 set -euo pipefail
 
+GO_MAIN_LINE='package main'
+
 echo "=== Testing the Go CycloneDX generator's license ids ==="
 echo ""
 
@@ -35,7 +37,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -175,7 +177,7 @@ assert_rewritten() {
 echo "TEST 1: 'app' mode hands its BOM to the license helper"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 if run_generator "$workdir" "$FIXTURE"; then
   print_result 0 "the generator exits 0"
 else
@@ -204,14 +206,14 @@ echo "TEST 2: both 'mod' modes hand their BOM to the license helper"
 workdir="$(new_module)"
 mkdir -p "$workdir/pkg" "$workdir/cmd"
 echo 'package example' > "$workdir/pkg/example.go"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir" "$FIXTURE" || true
 assert_rewritten "$workdir" "mod (pkg/ directory)"
 
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd/worker"
-echo 'package main' > "$workdir/cmd/main.go"
-echo 'package main' > "$workdir/cmd/worker/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/worker/main.go"
 run_generator "$workdir" "$FIXTURE" || true
 assert_rewritten "$workdir" "mod (two main packages)"
 
@@ -221,7 +223,7 @@ assert_rewritten "$workdir" "mod (two main packages)"
 echo "TEST 3: a BOM whose ids are all listed is left as the generator wrote it"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir" "$EXPECTED" || true
 if cmp -s "$EXPECTED" "$workdir/build/reports/bom.json"; then
   print_result 0 "the BOM is byte-identical to the generator's"
@@ -243,7 +245,7 @@ broken="$TEST_DIR/bom.broken.json"
 printf '{"components": [' > "$broken"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 if run_generator "$workdir" "$broken"; then
   print_result 1 "expected a non-zero exit for a BOM that is not JSON"
 else
@@ -269,4 +271,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

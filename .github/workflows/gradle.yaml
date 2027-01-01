@@ -30,6 +30,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -39,6 +41,8 @@ jobs:
   code_check-style_checkstyle:
     name: 'code-check > style:checkstyle'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -59,6 +63,8 @@ jobs:
   code_check-quality_proguard:
     name: 'code-check > quality:proguard'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/java/stages/10-code-check/proguard@main'
     continue-on-error: true
@@ -69,6 +75,8 @@ jobs:
   security-sast_codeql:
     name: 'security > sast:codeql'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/codeql@main'
         with:
@@ -80,6 +88,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -90,6 +100,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_checkstyle', 'code_check-quality_proguard' ]
@@ -98,6 +110,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_checkstyle', 'code_check-quality_proguard' ]
@@ -107,6 +121,8 @@ jobs:
   security-sca_dependency_check:
     name: 'security > sca:dependency-check'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/java/stages/20-security/dependency-check@main'
         with:
@@ -128,6 +144,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -142,13 +160,11 @@ jobs:
       - run: ./gradlew test
         shell: 'bash'
 
-      - name: 'Test Results'
-        if: "always() && hashFiles('build/test-results/test/*.xml') != ''"
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          name: 'Test Results'
-          path: 'build/test-results/test/*.xml'
-          reporter: 'java-junit'
+          test_results: 'build/test-results/test/*.xml'
 
       - name: 'Upload Coverage Report'
         if: "always() && hashFiles('build/reports/jacoco/test/jacocoTestReport.xml') != ''"
@@ -171,6 +187,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -183,6 +201,8 @@ jobs:
   management-report_sonarqube:
     name: 'management > report:sonarqube'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     container:
       image: 'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84'
     needs: [ 'tests-test_all', 'tests-test_pyramid' ]
@@ -213,6 +233,20 @@ jobs:
           SONAR_TOKEN: ${{ secrets.sonar_token }}
 
 
+  # Writes the checks, the comments and the alerts of the jobs above, which can only read. It runs no
+  # code of the project. It names no rights of its own: GitHub refuses the whole run of a caller that
+  # grants less than a job names, so it takes what the caller gives and publishes what that allows.
+  # Nothing waits for its verdict, and a part that is refused turns yellow.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    needs: [ 'security-sast_codeql', 'tests-test_all', 'tests-test_pyramid' ]
+    if: "!cancelled() && ((inputs.codeql_upload != 'never' && needs.security-sast_codeql.result != 'skipped') || needs.tests-test_all.result != 'skipped') && !startsWith(github.ref, 'refs/tags/')"
+    continue-on-error: true
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/35-management/publish-results@main'
+
   # The pipeline's one required check. It needs every other job of this file, so it concludes last,
   # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
   # off a pull request, an opt-in check, every job on a tag) passes. `always()`, never
@@ -224,7 +258,7 @@ jobs:
     name: 'gate'
     runs-on: 'ubuntu-latest'
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_checkstyle', 'code_check-quality_proguard', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_dependency_check', 'tests-test_all', 'tests-test_pyramid', 'management-report_sonarqube' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_checkstyle', 'code_check-quality_proguard', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_dependency_check', 'tests-test_all', 'tests-test_pyramid', 'management-report_sonarqube', 'management-report_results' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -274,6 +308,6 @@ jobs:
 #     workflow_dispatch:
 #
 #   permissions:
-#     security-events: 'write' # security-sast_codeql
+#     security-events: 'write' # management-report_results (code scanning)
 #     actions: 'read' # security-sast_codeql (required only on a private repository)
-#     checks: 'write' # tests-test_all (test results annotations)
+#     checks: 'write' # management-report_results (test results annotations)

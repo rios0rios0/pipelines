@@ -34,6 +34,8 @@
 #      the whole run at startup), and only `go-binary.yaml` asks the release step for a draft.
 set -euo pipefail
 
+PUBLIC_REPOSITORY='public'
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE="$REPO_ROOT/global/scripts/shared/release-state.sh"
 PUBLISH="$REPO_ROOT/global/scripts/shared/release-publish.sh"
@@ -145,8 +147,9 @@ answers() {
 
 # body <name> <json> -- a response body file, by name.
 body() {
-  printf '%s\n' "$2" > "$WORK/bodies/$1"
-  printf '%s' "$WORK/bodies/$1"
+  local body_name="$1" content="$2"
+  printf '%s\n' "$content" > "$WORK/bodies/$body_name"
+  printf '%s' "$WORK/bodies/$body_name"
 }
 
 # run_script <script> [NAME=value ...] -- runs a script under the stub in a scrubbed environment
@@ -176,8 +179,8 @@ run_script() {
 
 calls() { wc -l < "$STUB_LOG.calls" | tr -d ' '; }
 call() { sed -n "${1}p" "$STUB_LOG.calls"; }
-said() { grep -q -- "$1" "$STUB_LOG.out"; }
-wrote() { grep -qx -- "$1" "$WORK/github-output"; }
+said() { local text="$1"; grep -q -- "$text" "$STUB_LOG.out"; }
+wrote() { local line_text="$1"; grep -qx -- "$line_text" "$WORK/github-output"; }
 
 mkdir -p "$WORK/runner-temp"
 
@@ -509,7 +512,7 @@ run_script "$GATE" REPOSITORY_VISIBILITY='internal' ACTIONS_ID_TOKEN_REQUEST_URL
 assert_true "an internal repository does not attest" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=false'"
 
 answers
-run_script "$GATE" REPOSITORY_VISIBILITY='public'
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY"
 assert_equals "a job without an OIDC token does not attest, and does not fail" '0' "$RUN_EXIT"
 assert_true "...decided as attest=false" "wrote 'attest=false'"
 assert_true "...in a notice naming both grants a caller adds" \
@@ -517,7 +520,7 @@ assert_true "...in a notice naming both grants a caller adds" \
 assert_equals "...without a request" '0' "$(calls)"
 
 answers "403 $PROBE_FORBIDDEN"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_equals "an OIDC token without leave to store attestations does not attest, and does not fail" '0' "$RUN_EXIT"
 assert_true "...decided as attest=false" "wrote 'attest=false'"
 assert_true "...in a notice naming the HTTP 403" "said '::notice::' && said 'HTTP 403'"
@@ -526,15 +529,15 @@ assert_equals "...asked with an empty body the API cannot store" \
 assert_true "...the token kept off argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
 
 answers "422 $PROBE_INVALID"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a public repository whose job holds both grants attests" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true'"
 
 answers "400 -"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a 400 to the probe is leave too: the body was refused, not the token" "wrote 'attest=true'"
 
 answers "500 -" "500 -" "500 -"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a probe that says neither yes nor no attests, so a failure is the attestation step's" \
   "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true' && said 'neither yes nor no'"
 
@@ -625,9 +628,10 @@ if resolve_yq "$WORK/yq-bin" > /dev/null 2>&1; then
   # developer's global core.hooksPath (a secret scanner, say) is not part of the fixture.
   mkdir -p "$WORK/no-hooks"
   new_project() {
-    local dir="$WORK/projects/$1"
-    mkdir -p "$dir/$(dirname "$2")"
-    printf '%s\n' "$3" > "$dir/$2"
+    local project_name="$1" config_file="$2" config_text="$3"
+    local dir="$WORK/projects/$project_name"
+    mkdir -p "$dir/$(dirname "$config_file")"
+    printf '%s\n' "$config_text" > "$dir/$config_file"
     git -C "$dir" init --quiet
     git -C "$dir" add -A
     git -C "$dir" -c user.name='fixture' -c user.email='fixture@example.test' -c commit.gpgSign=false \
@@ -652,13 +656,14 @@ if resolve_yq "$WORK/yq-bin" > /dev/null 2>&1; then
   }
 
   OUT="$WORK/runner-temp/goreleaser-draft.yaml"
-  release_key() { "$YQ" eval ".release.$1" "$OUT"; }
+  release_key() { local wanted_key="$1"; "$YQ" eval ".release.$wanted_key" "$OUT"; }
   # The configuration with the five keys this flow sets removed: equal on both sides means
   # nothing else was touched.
   without_draft_keys() {
+    local config_file="$1"
     "$YQ" eval -o=json 'del(.release.draft) | del(.release.use_existing_draft) | del(.release.name_template)
       | del(.release.replace_existing_artifacts) | del(.release.replace_existing_draft)
-      | (select(.release == {}) | del(.release)) // .' "$1"
+      | (select(.release == {}) | del(.release)) // .' "$config_file"
   }
 
   project="$(new_project template .goreleaser.yaml "$(sed -e 's|__BINARY_NAME__|tool|g' -e 's|__BINARY_PATH__|./cmd/tool|g' "$TEMPLATE")")"
@@ -720,8 +725,8 @@ echo ""
 echo "=== The actions run the steps in the one order that works ==="
 
 # line <file> <text> -- the line number of the first line holding <text>, or 0.
-line() { grep -n -F -- "$2" "$1" | head -n 1 | cut -d: -f1 || true; }
-before() { [[ -n "$(line "$1" "$2")" && -n "$(line "$1" "$3")" && "$(line "$1" "$2")" -lt "$(line "$1" "$3")" ]]; }
+line() { local document="$1" text="$2"; grep -n -F -- "$text" "$document" | head -n 1 | cut -d: -f1 || true; }
+before() { local document="$1" first_text="$2" second_text="$3"; [[ -n "$(line "$document" "$first_text")" && -n "$(line "$document" "$second_text")" && "$(line "$document" "$first_text")" -lt "$(line "$document" "$second_text")" ]]; }
 
 for script in "$STATE" "$PUBLISH" "$ASSET" "$GATE" "$DRAFT_CONFIG" "$SUBJECTS"; do
   assert_true "${script#"$REPO_ROOT"/} is executable" "[[ -x '$script' ]]"
@@ -763,12 +768,13 @@ assert_equals "the release is published only when it was not published already" 
   "$(grep -c "if: \"steps.release.outputs.state == 'none'\"" "$BINARY_ACTION")"
 
 section_of() {
-  awk -v ind="$2" -v key="$3" '
+  local document="$1" indent="$2" wanted_key="$3"
+  awk -v ind="$indent" -v key="$wanted_key" '
     { match($0, /^ */); depth = RLENGTH }
     !p && depth == ind && $0 == sprintf("%" ind "s", "") key ":" { p = 1; print; next }
     p && depth <= ind && $0 ~ /^ *[A-Za-z_-]+:$/ { exit }
     p { print }
-  ' "$1"
+  ' "$document"
 }
 section_of "$RELEASE_ACTION" 2 draft > "$WORK/draft-input"
 assert_true "the release action declares a 'draft' input" "[[ -s '$WORK/draft-input' ]]"

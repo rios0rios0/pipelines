@@ -201,18 +201,23 @@ func (e *expander) collect(node *yamldoc.Node, base string) {
 			continue
 		}
 		for _, declared := range flatten(pair.Value) {
-			switch {
-			case declared.Has("job"):
-				e.jobs = append(e.jobs, e.expandJob(declared, base))
-			case declared.Has("template"):
-				path, local := resolve(declared.Get("template"), base)
-				if !local {
-					continue
-				}
-				if document := e.load(path, base); document != nil {
-					e.collect(document, path)
-				}
-			}
+			e.collectJob(declared, base)
+		}
+	}
+}
+
+// collectJob records one entry of a `jobs:` list: a job, or the jobs of the template it names.
+func (e *expander) collectJob(declared *yamldoc.Node, base string) {
+	switch {
+	case declared.Has("job"):
+		e.jobs = append(e.jobs, e.expandJob(declared, base))
+	case declared.Has("template"):
+		path, local := resolve(declared.Get("template"), base)
+		if !local {
+			return
+		}
+		if document := e.load(path, base); document != nil {
+			e.collect(document, path)
 		}
 	}
 }

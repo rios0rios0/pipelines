@@ -29,6 +29,11 @@ set -e
 # resolved pipeline: a violation must fail here, before it is merged, rather
 # than in whichever consumer happens to run the affected stage first.
 
+CHANGE_NOTES_GLOB='./.changes/*'
+GIT_GLOB='./.git/*'
+TESTS_GLOB='./.github/tests/*'
+YAML_GLOB='*.yaml'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$SCRIPTS_DIR" || exit 1
 
@@ -134,9 +139,9 @@ drop_allowed_first_party_refs() {
 # below were silently vacuous this way until a deliberate violation was used to
 # prove each assertion actually fires.
 yaml_files() {
-  find . -type f \( -name '*.yaml' -o -name '*.yml' \) \
-    -not -path './.git/*' \
-    -not -path './.changes/*' \
+  find . -type f \( -name "$YAML_GLOB" -o -name '*.yml' \) \
+    -not -path "$GIT_GLOB" \
+    -not -path "$CHANGE_NOTES_GLOB" \
     -not -path './.docs/examples/*' "$@"
 }
 
@@ -260,7 +265,7 @@ UNPINNED_IMAGE_NAMES="$(
 assert_empty "every 'image:' given as a mapping names a digest-pinned image" "$UNPINNED_IMAGE_NAMES"
 
 UNPINNED_FROM="$(
-  find . -type f -name 'Dockerfile*' -not -path './.git/*' -print0 2>/dev/null \
+  find . -type f -name 'Dockerfile*' -not -path "$GIT_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -Hn '^FROM' 2>/dev/null \
     | grep -v '@sha256:' \
     || true
@@ -277,8 +282,8 @@ echo "3. No remote script is piped into a shell"
 # matching so the prose documenting the rejected pattern (which is extensive,
 # and deliberately so) does not fail the check that forbids it.
 PIPE_TO_SHELL="$(
-  find . -type f \( -name '*.sh' -o -name '*.yaml' -o -name '*.yml' -o -name '*.mk' -o -name 'Makefile' \) \
-    -not -path './.git/*' -not -path './.changes/*' -not -path './.github/tests/*' -print0 2>/dev/null \
+  find . -type f \( -name '*.sh' -o -name "$YAML_GLOB" -o -name '*.yml' -o -name '*.mk' -o -name 'Makefile' \) \
+    -not -path "$GIT_GLOB" -not -path "$CHANGE_NOTES_GLOB" -not -path "$TESTS_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -HnE '(curl|wget)[^|#]*\|[[:space:]]*(sudo[[:space:]]+)?(ba)?sh' 2>/dev/null \
     | drop_comments \
     || true
@@ -433,8 +438,8 @@ echo "5. Package installs name a version"
 # now", which for a linter or scanner means the verdict on unchanged code can
 # change overnight.
 GO_LATEST="$(
-  find . -type f \( -name '*.sh' -o -name '*.yaml' -o -name '*.yml' \) \
-    -not -path './.git/*' -not -path './.changes/*' -not -path './.github/tests/*' -print0 2>/dev/null \
+  find . -type f \( -name '*.sh' -o -name "$YAML_GLOB" -o -name '*.yml' \) \
+    -not -path "$GIT_GLOB" -not -path "$CHANGE_NOTES_GLOB" -not -path "$TESTS_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -Hn 'go install' 2>/dev/null \
     | grep '@latest' \
     | drop_comments \
@@ -443,8 +448,8 @@ GO_LATEST="$(
 assert_empty "no 'go install ...@latest'" "$GO_LATEST"
 
 NPX_UNPINNED="$(
-  find . -type f \( -name '*.sh' -o -name '*.yaml' -o -name '*.yml' \) \
-    -not -path './.git/*' -not -path './.changes/*' -not -path './.github/tests/*' -print0 2>/dev/null \
+  find . -type f \( -name '*.sh' -o -name "$YAML_GLOB" -o -name '*.yml' \) \
+    -not -path "$GIT_GLOB" -not -path "$CHANGE_NOTES_GLOB" -not -path "$TESTS_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -HnE 'npx --yes [a-z@]' 2>/dev/null \
     | drop_comments \
     | grep -vE 'npx --yes "?\$?\{?[A-Z_]+' \
@@ -454,8 +459,8 @@ NPX_UNPINNED="$(
 assert_empty "every 'npx --yes <pkg>' names a version" "$NPX_UNPINNED"
 
 PIP_UNPINNED="$(
-  find . -type f \( -name '*.sh' -o -name '*.yaml' -o -name '*.yml' \) \
-    -not -path './.git/*' -not -path './.changes/*' -not -path './.github/tests/*' -print0 2>/dev/null \
+  find . -type f \( -name '*.sh' -o -name "$YAML_GLOB" -o -name '*.yml' \) \
+    -not -path "$GIT_GLOB" -not -path "$CHANGE_NOTES_GLOB" -not -path "$TESTS_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -HnE 'pip install ' 2>/dev/null \
     | drop_comments \
     | grep -vE '(==|\$[A-Z_{])' \
@@ -465,8 +470,8 @@ PIP_UNPINNED="$(
 assert_empty "every 'pip install' names a version" "$PIP_UNPINNED"
 
 GEM_UNPINNED="$(
-  find . -type f \( -name '*.sh' -o -name '*.yaml' -o -name '*.yml' \) \
-    -not -path './.git/*' -not -path './.changes/*' -not -path './.github/tests/*' -print0 2>/dev/null \
+  find . -type f \( -name '*.sh' -o -name "$YAML_GLOB" -o -name '*.yml' \) \
+    -not -path "$GIT_GLOB" -not -path "$CHANGE_NOTES_GLOB" -not -path "$TESTS_GLOB" -print0 2>/dev/null \
     | xargs -0 grep -Hn 'gem install' 2>/dev/null \
     | drop_comments \
     | grep -vE '(\-v |\$[A-Z_{])' \
@@ -511,7 +516,7 @@ echo "7. The documented consumer path pins too"
 # change exists to remove -- and no assertion above covers them, because they
 # are deliberately excluded from `yaml_files`.
 EXAMPLES_ON_MAIN="$(
-  find .docs/examples -type f \( -name '*.yaml' -o -name '*.yml' \) -print0 2>/dev/null \
+  find .docs/examples -type f \( -name "$YAML_GLOB" -o -name '*.yml' \) -print0 2>/dev/null \
     | xargs -0 grep -Hn "rios0rios0/pipelines" 2>/dev/null \
     | grep '@main' \
     || true
@@ -524,7 +529,7 @@ echo -e "Passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Failed: ${RED}${TESTS_FAILED}${NC}"
 echo "=========================================="
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi
 

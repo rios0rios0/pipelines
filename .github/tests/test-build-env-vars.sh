@@ -31,10 +31,11 @@ TESTS_FAILED=0
 pass() { echo -e "${GREEN}  PASS: $1${NC}"; TESTS_PASSED=$((TESTS_PASSED + 1)); }
 fail() { echo -e "${RED}  FAIL: $1${NC}"; [[ -n "${2:-}" ]] && echo "        $2"; TESTS_FAILED=$((TESTS_FAILED + 1)); }
 assert_eq() { # assert_eq <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    pass "$1"
+  local description="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    pass "$description"
   else
-    fail "$1" "expected $(printf '%q' "$2"), got $(printf '%q' "$3")"
+    fail "$description" "expected $(printf '%q' "$expected"), got $(printf '%q' "$actual")"
   fi
 }
 
@@ -53,7 +54,7 @@ YQ="$(
 [[ -n "$YQ" ]] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
 
 # The step is the one gated on the input; every other step of these workflows has another `if:`.
-STEP_SELECTOR='.jobs[].steps[] | select(.if == "inputs.build_env_vars != '"''"'")'
+STEP_SELECTOR='.jobs["deployment-cloudflare"].steps[] | select(.if == "inputs.build_env_vars != '"''"'")'
 
 echo "=========================================="
 echo "build_env_vars resolution validation"
@@ -83,6 +84,9 @@ for workflow in yarn-cloudflare dart-cloudflare; do
     fail "$workflow.yaml runs exactly the step npm-cloudflare.yaml runs" \
       "$(diff "$WORK/npm-cloudflare.sh" "$WORK/$workflow.sh" | head -n 5)"
   fi
+  assert_eq "...and $workflow.yaml's build job sets the same variables as the job that publishes" \
+    "$("$YQ" -o json "[.jobs[\"deployment-cloudflare\"].steps[] | select((.if // \"\") | test(\"build_env|BUILD_ENV\"))]" "$SCRIPTS_DIR/.github/workflows/$workflow.yaml")" \
+    "$("$YQ" -o json "[.jobs[\"delivery-build\"].steps[] | select((.if // \"\") | test(\"build_env|BUILD_ENV\"))]" "$SCRIPTS_DIR/.github/workflows/$workflow.yaml")"
 done
 
 echo ""
@@ -96,9 +100,10 @@ VARS='{"API_URL":"https://api.example.com/v1?a=b=c","EMPTY":"","SPACED":"  padde
 # pipefail`); leaves its output in OUT, its status in RC and what it appended to GITHUB_ENV in ENV
 # (`<none>` when it never opened the file).
 resolve() {
+  local build_env_vars="$1" search_path="${2:-}"
   rm -f "$WORK/github-env"
   RC=0
-  OUT="$(env -i PATH="${2:-$PATH}" HOME="$WORK" ALL_VARS="$VARS" BUILD_ENV_VARS="$1" \
+  OUT="$(env -i PATH="${search_path:-$PATH}" HOME="$WORK" ALL_VARS="$VARS" BUILD_ENV_VARS="$build_env_vars" \
     GITHUB_ENV="$WORK/github-env" "$BASH" -eo pipefail "$WORK/npm-cloudflare.sh" 2>&1)" || RC=$?
   ENV='<none>'
   [[ -f "$WORK/github-env" ]] && ENV="$(cat "$WORK/github-env"; printf '.')" && ENV="${ENV%.}"

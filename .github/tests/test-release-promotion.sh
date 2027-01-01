@@ -63,12 +63,13 @@ assert_equals() {
 # spaces), up to the next key at that depth or shallower. Written out rather than as an awk range
 # because a range whose end pattern also matches its start line is one line long.
 section() {
-  awk -v ind="$2" -v key="$3" '
+  local document="$1" indent="$2" wanted_key="$3"
+  awk -v ind="$indent" -v key="$wanted_key" '
     { match($0, /^ */); depth = RLENGTH }
     !p && depth == ind && $0 == sprintf("%" ind "s", "") key ":" { p = 1; print; next }
     p && depth <= ind && $0 ~ /^ *[A-Za-z_-]+:$/ { exit }
     p { print }
-  ' "$1"
+  ' "$document"
 }
 
 WORK="$(mktemp -d)" || exit 1
@@ -143,7 +144,7 @@ run_promotion() {
 }
 
 calls() { wc -l < "$STUB_LOG.calls" | tr -d ' '; }
-said() { grep -q -- "$1" "$STUB_LOG.out"; }
+said() { local text="$1"; grep -q -- "$text" "$STUB_LOG.out"; }
 
 echo "=== Release promotion: dispatching the tag run ==="
 
@@ -288,11 +289,12 @@ STUB
 chmod +x "$WORK/gitstub/git"
 
 run_create_tag() {
+  local push_exit="$1" remote_sha="$2" lsremote_exit="${3:-}"
   # run_create_tag <push-exit> <remote-sha> [ls-remote-exit] -- runs the step script against
   # the stub; its output lands in $WORK/tag.out and its exit code in TAG_EXIT.
   : > "$WORK/git.log"
   set +e
-  PATH="$WORK/gitstub:$PATH" GIT_STUB_LOG="$WORK/git.log" GIT_STUB_PUSH_EXIT="$1" GIT_STUB_REMOTE_SHA="$2" GIT_STUB_LSREMOTE_EXIT="${3:-0}" \
+  PATH="$WORK/gitstub:$PATH" GIT_STUB_LOG="$WORK/git.log" GIT_STUB_PUSH_EXIT="$push_exit" GIT_STUB_REMOTE_SHA="$remote_sha" GIT_STUB_LSREMOTE_EXIT="${lsremote_exit:-0}" \
     RELEASE_TAG='v1.2.3' GITHUB_SHA='deadbeefcafe' GITHUB_REPOSITORY='owner/repo' \
     bash "$WORK/create-tag.sh" > "$WORK/tag.out" 2>&1
   TAG_EXIT=$?

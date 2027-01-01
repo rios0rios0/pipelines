@@ -67,7 +67,7 @@ YQ="$(
   . "$SCRIPTS_DIR/global/scripts/shared/resolve-yq.sh"
   resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
 )"
-[ -n "$YQ" ] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
+[[ -n "$YQ" ]] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
 PATH="$(dirname "$YQ"):$PATH"
 
 # shellcheck source=/dev/null
@@ -168,10 +168,11 @@ chmod +x "$VENV/bin/python" "$VENV/bin/pip" "$VENV/bin/checkov" "$STUB_HOME/.loc
 # Reports in Checkov's own shapes, as 3.3.x writes them.
 REPORTS="$WORK/reports"
 check() { # check <id> <resource> <comment|-> -- one check entry
+  local id="$1" resource="$2" suppression="$3"
   local comment=''
-  [ "$3" != '-' ] && comment=", \"suppress_comment\": \"$3\""
+  [[ "$suppression" != '-' ]] && comment=", \"suppress_comment\": \"$suppression\""
   printf '{"check_id": "%s", "resource": "%s", "file_path": "/main.tf", "file_line_range": [1, 9], "check_result": {"result": "FAILED"%s}}' \
-    "$1" "$2" "$comment"
+    "$id" "$resource" "$comment"
 }
 document() { # document <failed> <skipped> <parsing errors> -- one framework's report
   printf '{"check_type": "terraform", "results": {"passed_checks": [], "failed_checks": [%s], "skipped_checks": [%s], "parsing_errors": [%s]}, "summary": {"checkov_version": "%s"}}' \
@@ -253,13 +254,14 @@ assert_true "the runner downloads exactly the file the asset template names" \
 # A "wheel" whose digest is not the committed one: the download is refused and pip never runs.
 # The virtualenv reports an old version, so the runner takes its install path.
 run_scan_tampered() { # run_scan_tampered <CHECKOV_BLOCKING> <CHECKOV_SHA256_OVERRIDE>
+  local blocking="$1" sha256_override="$2"
   rm -f "$WORK/pip-argv" "$WORK/argv" "$WORK/python-calls"
   installed 0.0.0
   STATUS=0
   OUTPUT="$(
     cd "$PROJECT" || exit 97
     env HOME="$STUB_HOME" SCRIPTS_DIR="$SCRIPTS_DIR" REPORT_PATH='' GITHUB_ACTIONS='' \
-      CHECKOV_DIRECTORIES='' CHECKOV_SHA256_OVERRIDE="$2" CHECKOV_BLOCKING="$1" \
+      CHECKOV_DIRECTORIES='' CHECKOV_SHA256_OVERRIDE="$sha256_override" CHECKOV_BLOCKING="$blocking" \
       CHECKOV_STUB_SCENARIO=clean CHECKOV_STUB_REPORTS="$REPORTS" \
       CHECKOV_STUB_ARGV="$WORK/argv" CHECKOV_STUB_ENV="$WORK/env" \
       CHECKOV_STUB_PYTHON_CALLS="$WORK/python-calls" CHECKOV_STUB_PIP_ARGV="$WORK/pip-argv" \
@@ -463,7 +465,8 @@ echo "--- 5. Wired in on every platform ---"
 # or cannot be parsed holds nothing, so it reads as broken wiring rather than as a pass. yq's `|`
 # binds tighter than its `and`, which is why each test is parenthesised after its pipe.
 yq_true() {
-  [ "$("$YQ" eval "$1" "$SCRIPTS_DIR/$2" 2> /dev/null)" = "true" ]
+  local query="$1" checked_file="$2"
+  [[ "$("$YQ" eval "$query" "$SCRIPTS_DIR/$checked_file" 2> /dev/null)" = "true" ]]
 }
 
 wiring_problems() {

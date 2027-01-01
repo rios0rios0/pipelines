@@ -214,12 +214,12 @@ complete CLOUDFLARE_WORKER_VARS='API_URL' API_URL=''
 refused 'a variable that is empty, naming it' 'worker_vars names API_URL, which is empty'
 complete CLOUDFLARE_WORKER_VARS='API-URL'
 refused 'a name that is no variable' "holds 'API-URL'"
-for taken in "route = 'example.com/*'" "name = 'other'" "vars = { A = 'b' }"; do
+for taken in "route = 'example.com/*'" "name = 'other'" "vars = { A = 'b' }" "build.command = 'make'"; do
   printf '%s\n%s\n' "$taken" "$OWN_CONFIG" > "$WORK/site/wrangler.toml"
   guard complete
   refused "a configuration that sets this itself: $taken" 'sets what this pipeline writes itself'
 done
-for taken in '[vars]' '[env.staging]' '[[routes]]'; do
+for taken in '[vars]' '[env.staging]' '[[routes]]' '[build]'; do
   printf '%s\n%s\n' "$OWN_CONFIG" "$taken" > "$WORK/site/wrangler.toml"
   guard complete
   refused "a configuration with the table $taken" 'sets what this pipeline writes itself'
@@ -227,6 +227,32 @@ done
 rm -f "$WORK/site/wrangler.toml"
 guard complete
 refused 'a project without a configuration' 'has no wrangler.toml'
+
+# The files another job built. The folder of the project must take nothing else from that job.
+git -C "$WORK/site" init -q
+built() { # built <output_directory>: completes the project with a file the other job built
+  rm -rf "$WORK/built" "$WORK/site/dist"; mkdir -p "$WORK/built/.well-known" "$WORK/site/dist" "$WORK/site/code"
+  echo new > "$WORK/built/index.html"; echo new > "$WORK/built/.well-known/a"; echo old > "$WORK/site/dist/old.js"
+  echo commit > "$WORK/site/code/worker.js"; git -C "$WORK/site" add code
+  [ -z "${LINK:-}" ] || ln -s "$LINK" "$WORK/built/a.txt"
+  complete CLOUDFLARE_BUILT_SITE="$WORK/built" STATIC_SITE_DIRECTORY="$1"
+}
+built dist
+holds "publishes the files another job built, and nothing that was there before" \
+  "[ $CODE -eq 0 ] && [ \"\$(cd '$WORK/site/dist' && find . -type f | LC_ALL=C sort | tr '\n' ' ')\" = './.well-known/a ./index.html ' ] && [ '$(toml .name)' = '\"example\"' ]"
+for folder in code . ''; do
+  built "$folder"
+  refused "a build that would replace the code of the commit ('$folder')" 'output_directory'
+  holds "and leaves that code as it was" "[ \"\$(cat '$WORK/site/code/worker.js')\" = 'commit' ]"
+done
+built ../outside
+refused 'a folder outside the project' 'is not a folder of the project'
+LINK=/proc/self/environ built dist
+refused 'a link, behind which wrangler could read the key' 'handed over a link'
+rm -rf "$WORK/site/dist" "$WORK/site/code" "$WORK/site/.git" "$WORK/site/wrangler.toml"
+complete CLOUDFLARE_BUILT_SITE="$WORK/missing"
+refused 'to publish without the files of the build' 'are not here'
+rm -f "$WORK/site/wrangler.toml"
 
 wait_for() {
   guard wait SITE_COMMIT='new' STATIC_VERSION_FILE='assets/version.json' SITE_WAIT_SECONDS='0' SITE_WAIT_ATTEMPTS='9' \
@@ -638,19 +664,59 @@ for workflow in yarn dart; do
     fail "$workflow: gives the project's check no key for a workers.dev address"
   fi
 
-  # The end of the build command, as the job runs it, with and without the two Workers.
-  steps "$workflow" 'step("publish").with.build_command | split("${{ inputs.build_command }}")[1]' > "$WORK/tail.sh"
-  mkdir -p "$WORK/app/dist"; printf '%s\n' "$OWN_CONFIG" > "$WORK/app/wrangler.toml"; cp "$WORK/app/wrangler.toml" "$WORK/app.before"
-  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
-  holds "$workflow: leaves the build of a caller without them alone" \
-    "cmp -s '$WORK/app/wrangler.toml' '$WORK/app.before' && [ -z \"\$(ls '$WORK/app/dist')\" ]"
-  (cd "$WORK/app" && env SCRIPTS_DIR="$SCRIPTS_DIR" GITHUB_WORKSPACE="$WORK/app" CLOUDFLARE_STAGING_WORKER='example-staging' \
-    CLOUDFLARE_PRODUCTION_WORKER='example' SITE_ENVIRONMENT='production' SITE_URL='https://example.com' SITE_COMMIT='abc' \
-    SITE_VERSION='1.2.3' STATIC_SITE_DIRECTORY='dist' STATIC_VERSION_FILE='assets/version.json' \
-    bash -e -o pipefail "$WORK/tail.sh") > /dev/null 2>&1
-  holds "$workflow: writes the version and the name of the Worker for one with them" \
-    "grep -qx 'name = \"example\"' '$WORK/app/wrangler.toml' && [ \"\$(jq -r .commit '$WORK/app/dist/assets/version.json')\" = 'abc' ]"
-  rm -rf "$WORK/app"
+  # The build has a job without a key, and the job with the key builds nothing.
+  BUILD="$("$YQ" -o json '.jobs["delivery-build"]' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  holds "$workflow: the build job reads no secret but the build's own" \
+    "[ \"\$(grep -oE '(secrets|github)\.(token|[a-z_]*(secret|token|key|header|account)[a-z_]*)|toJSON\((secrets|github)\)' <<< \"\$BUILD\" | sort -u)\" = 'secrets.build_env_secrets' ]"
+  holds "$workflow: and leaves no token of GitHub for it" \
+    "jq -e '.permissions == {contents: \"read\"} and ([.steps[] | select((.uses // \"\") | startswith(\"actions/checkout@\")) | .with[\"persist-credentials\"]] == [false])' <<< \"\$BUILD\" > /dev/null"
+  holds "$workflow: it records no deployment of its own, and waits for nobody's" \
+    "jq -e '.environment.deployment == false and (has(\"concurrency\") | not)' <<< \"\$BUILD\" > /dev/null"
+  TWO="inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')"
+  JOB_IF="$("$YQ" '.jobs["deployment-cloudflare"].if' "$WORKFLOWS/$workflow-cloudflare.yaml")"
+  if [ "$(jq -r .if <<< "$BUILD")" = "$TWO && ${JOB_IF#*) && }" ] \
+    && [ "$JOB_IF" = "(needs.delivery-build.result == 'success' || !($TWO)) && ${JOB_IF#*) && }" ] \
+    && "$YQ" -o json '.jobs["deployment-cloudflare"].needs' "$WORKFLOWS/$workflow-cloudflare.yaml" | grep -q '"delivery-build"'; then
+    pass "$workflow: it runs for the two Workers alone, and they are published only after it succeeded"
+  else
+    fail "$workflow: it runs for the two Workers alone, and they are published only after it succeeded"
+  fi
+  UPLOADED="$(jq -r '.steps[] | select((.uses // "") | startswith("actions/upload-artifact@")) | .with.name' <<< "$BUILD")"
+  DOWNLOADED="$(steps "$workflow" 'step("Get the files of the build").with.name')"
+  WORKER_NAME="$(steps "$workflow" 'step("worker").env.CLOUDFLARE_WORKER_NAME')"
+  if [ "$UPLOADED" = "site-of-$WORKER_NAME" ] && [ "$DOWNLOADED" = 'site-of-${{ env.CLOUDFLARE_WORKER_NAME }}' ] \
+    && [ "$(steps "$workflow" 'step("Get the files of the build").if')" = "steps.worker.outputs.environment != ''" ]; then
+    pass "$workflow: the files go from one job to the other under the name of the Worker"
+  else
+    fail "$workflow: the files go from one job to the other under the name of the Worker"
+  fi
+
+  # The build command as both jobs run it. The stand-ins of the toolchain do nothing.
+  steps "$workflow" 'step("publish").with.build_command' | sed 's/^\${{ inputs.build_command }}$/mkdir -p dist \&\& echo built > dist\/index.html/' > "$WORK/publish.sh"
+  jq -r '.steps[] | select(.name == "Build") | .env.PIPELINES_HOOK' <<< "$BUILD" \
+    | sed 's/^\${{ inputs.build_command }}$/mkdir -p dist \&\& echo built > dist\/index.html/' > "$WORK/build.sh"
+  mkdir -p "$WORK/app" "$WORK/scripts/global/scripts/languages/dart" "$WORK/toolchain"
+  ln -sfn "$SCRIPTS_DIR/global/scripts/deploy" "$WORK/scripts/global/scripts/deploy"
+  echo 'dart_ensure_sdk() { :; }' > "$WORK/scripts/global/scripts/languages/dart/common.sh"
+  for tool in corepack yarn npm; do printf '#!/bin/sh\n' > "$WORK/toolchain/$tool"; chmod +x "$WORK/toolchain/$tool"; done
+  run_build() { # run_build <script> [NAME=value]...
+    local script="$1"; shift
+    (cd "$WORK/app" && env PATH="$WORK/toolchain:$PATH" RUNNER_TEMP="$WORK" SCRIPTS_DIR="$WORK/scripts" "$@" \
+      bash -e -o pipefail -c 'eval "$(cat "$0")"' "$WORK/$script.sh") > "$WORK/build.out" 2>&1
+  }
+  printf '%s\n' "$OWN_CONFIG" > "$WORK/app/wrangler.toml"; cp "$WORK/app/wrangler.toml" "$WORK/app.before"
+  git -C "$WORK/app" init -q
+  for script in publish build; do
+    rm -rf "$WORK/app/dist"; run_build "$script"
+    holds "$workflow: builds where no Worker is named ($script)" \
+      "cmp -s '$WORK/app/wrangler.toml' '$WORK/app.before' && grep -qx built '$WORK/app/dist/index.html'"
+  done
+  rm -rf "$WORK/app/dist" "$WORK/built"; mkdir "$WORK/built"; echo 'from the other job' > "$WORK/built/index.html"
+  run_build publish CLOUDFLARE_STAGING_WORKER='example-staging' CLOUDFLARE_PRODUCTION_WORKER='example' \
+    SITE_ENVIRONMENT='production' SITE_URL='https://example.com' STATIC_SITE_DIRECTORY='dist' CLOUDFLARE_BUILT_SITE="$WORK/built"
+  holds "$workflow: and builds nothing beside the key: it takes the files of the other job" \
+    "grep -qx 'name = \"example\"' '$WORK/app/wrangler.toml' && grep -qx 'from the other job' '$WORK/app/dist/index.html'"
+  rm -rf "$WORK/app" "$WORK/scripts" "$WORK/toolchain"
 done
 
 echo ""

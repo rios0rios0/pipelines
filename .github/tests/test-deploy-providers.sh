@@ -1975,8 +1975,17 @@ assert_true "require-checks: the wiring discovery found at least one deployment 
   "grep -q '\.yaml' <<< \"\$RC_WIRING\""
 while IFS=$'\t' read -r wiring_file wiring_needs; do
   [[ "$wiring_file" == *.yaml ]] || continue
+  # These two name their needs one by one: `delivery-build` is skipped for a caller that publishes to
+  # Pages, and the gate refuses a skipped job.
+  wiring_expected="\${{ toJSON(needs) }}"
+  case "$wiring_file" in
+    yarn-cloudflare.yaml | dart-cloudflare.yaml)
+      base="${wiring_file%%-*}"
+      wiring_expected="\${{ format('{{\"$base\":{0},\"deployment-release-guard\":{1}}}', toJSON(needs.$base), toJSON(needs.deployment-release-guard)) }}"
+      ;;
+  esac
   assert_equals "require-checks: $wiring_file hands the gate its job's needs" \
-    "\${{ toJSON(needs) }}" "$wiring_needs"
+    "$wiring_expected" "$wiring_needs"
 done <<< "$RC_WIRING"
 echo ""
 

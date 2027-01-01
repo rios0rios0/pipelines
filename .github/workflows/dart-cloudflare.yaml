@@ -522,7 +522,9 @@ jobs:
         uses: 'rios0rios0/pipelines/github/global/stages/50-deployment/require-checks@main'
         with:
           required_checks: "${{ inputs.deployment_required_checks }}"
-          needs: "${{ toJSON(needs) }}"
+          # `delivery-build` is left out: it is skipped for a caller without the two Workers, and the gate
+          # refuses a skipped job. The `if` of this job asks for it instead.
+          needs: "${{ format('{{\"dart\":{0},\"deployment-release-guard\":{1}}}', toJSON(needs.dart), toJSON(needs.deployment-release-guard)) }}"
           allow_rollback: "${{ inputs.allow_rollback }}"
 
       # Asked again now that it is this run's turn: the gate's answer is old after waiting for another
@@ -547,7 +549,8 @@ jobs:
       # there, because those jobs prove the bundle compiles and never publish it. The real,
       # environment-scoped origin then comes from `build_env_vars` and overrides it here, where the
       # bundle that ships is built.
-      - if: "inputs.build_env != ''"
+      - &build_env
+        if: "inputs.build_env != ''"
         run: printf '%s\n' "$BUILD_ENV" >> "$GITHUB_ENV"
         shell: 'bash'
         env:
@@ -582,7 +585,8 @@ jobs:
       # value goes on printing while the step reports success: the same silent shape as the leak
       # this whole change closes. `%` is escaped FIRST, or the escapes introduced by the other two
       # would themselves be escaped.
-      - if: "env.BUILD_ENV_SECRETS != ''"
+      - &build_env_secrets
+        if: "env.BUILD_ENV_SECRETS != ''"
         run: |
           while IFS= read -r line; do
             value="${line#*=}"
@@ -608,7 +612,8 @@ jobs:
       # variable that is unset or empty is not exported as an empty string: every missing name is
       # reported at once and the job fails, because a build that silently bakes in `API_URL=` is
       # worse than one that does not build.
-      - if: "inputs.build_env_vars != ''"
+      - &build_env_vars
+        if: "inputs.build_env_vars != ''"
         run: |
           if ! command -v jq > /dev/null 2>&1; then
             echo '::error::resolving build_env_vars needs jq on the runner'
@@ -683,7 +688,7 @@ jobs:
           CLOUDFLARE_WORKER_VARS="$(tr -s '[:space:]' ' ' <<< "$CLOUDFLARE_WORKER_VARS")"
           for name in CLOUDFLARE_STAGING_WORKER CLOUDFLARE_PRODUCTION_WORKER CLOUDFLARE_WORKER_NAME \
             CLOUDFLARE_WORKER_VARS CLOUDFLARE_DEPLOY_MESSAGE SITE_ENVIRONMENT SITE_URL SITE_COMMIT \
-            SITE_VERSION SITE_USER_AGENT STATIC_SITE_DIRECTORY STATIC_VERSION_FILE; do
+            SITE_VERSION SITE_USER_AGENT STATIC_SITE_DIRECTORY STATIC_VERSION_FILE CLOUDFLARE_BUILT_SITE; do
             printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
           done
           echo "environment=$SITE_ENVIRONMENT" >> "$GITHUB_OUTPUT"
@@ -705,6 +710,15 @@ jobs:
           SITE_ROLLBACK: "${{ inputs.allow_rollback }}"
           STATIC_SITE_DIRECTORY: "${{ inputs.output_directory }}"
           STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+          # A name of this run's own: a runner that is kept may still hold another run's folder.
+          CLOUDFLARE_BUILT_SITE: "${{ runner.temp }}/built-site-${{ github.run_id }}-${{ github.run_attempt }}"
+
+      - name: 'Get the files of the build'
+        if: "steps.worker.outputs.environment != ''"
+        uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333' # v8.0.2
+        with:
+          name: "site-of-${{ env.CLOUDFLARE_WORKER_NAME }}"
+          path: "${{ env.CLOUDFLARE_BUILT_SITE }}"
 
       # Refused here rather than left to the deploy action, which reaches the same conclusion only
       # after checking the repository out, installing the toolchain and running the whole build --
@@ -741,17 +755,17 @@ jobs:
           #
           # Sourcing the family's own `common.sh` rather than a third-party action is what keeps ONE
           # answer to "which SDK": the same resolution the format, analyze and test jobs used.
-          build_command: |
+          build_command: &build |
+            # The files of the two Workers come from `delivery > build`. Nothing is built beside the key.
+            if [ -n "${CLOUDFLARE_PRODUCTION_WORKER:-}" ]; then
+              $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh complete
+              exit 0
+            fi
             . "$SCRIPTS_DIR/global/scripts/languages/dart/common.sh"
             dart_ensure_sdk
             ${{ inputs.build_command }}
-            if [ -n "${CLOUDFLARE_PRODUCTION_WORKER:-}" ]; then
-              cd "$GITHUB_WORKSPACE"
-              $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
-              $SCRIPTS_DIR/global/scripts/deploy/cloudflare/worker/run.sh complete
-            fi
 
-      # In this job and not in one of its own: the build variables and the project's files are here, and
+      # In this job and not in one of its own: the variables and the project's files are here, and
       # "Re-run failed jobs" then publishes again instead of checking the old version.
       - name: 'Wait for the new version'
         if: "steps.worker.outputs.environment != ''"
@@ -781,11 +795,70 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: "${{ secrets.cloudflare_account_id }}"
           CLOUDFLARE_VERSION_ID: "${{ steps.worker.outputs.version_id }}"
           SITE_HEADERS: "${{ secrets.smoke_headers }}"
-    needs: [ 'dart', 'deployment-release-guard' ]
+    needs: [ 'dart', 'deployment-release-guard', 'delivery-build' ]
     # `!failure()` rather than `success()` so a skipped upstream job does not take the deploy with
     # it -- on a tag every job inside `dart.yaml` skips, and a bare `needs:` would stop production
     # shipping altogether. A genuine CI failure on a branch still blocks. `!cancelled()` beside it
     # because a cancelled job is not a failed one: without it a run superseded by
     # `cancel-in-progress` still deploys a commit whose checks never finished. A pull request
     # never deploys, and neither does a tag older than the newest release (`release-guard`).
-    if: "!cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"
+    if: "(needs.delivery-build.result == 'success' || !(inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != ''))) && !cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"
+
+  # fourth stage, and the last in the file because it repeats steps of the job above.
+  # The build of the two Workers, in a job without their key: it runs the packages of other people, and
+  # whoever controls one could take a key from the machine. The next job gets the built files and nothing
+  # else; the code of the Worker and `wrangler.toml` come from the commit.
+  delivery-build:
+    name: 'delivery > build'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 60
+    # For its variables. The deployment is the next job's.
+    environment:
+      name: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+      deployment: false
+    permissions:
+      contents: 'read'
+    env:
+      BUILD_ENV_SECRETS: "${{ secrets.build_env_secrets }}"
+    steps:
+      - uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: '$/github/global/abstracts/scripts-repo'
+
+      - *build_env
+      - *build_env_secrets
+      - *build_env_vars
+
+      - uses: 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce' # v7.2.0
+        with:
+          node-version: "${{ inputs.node_version }}"
+
+      - name: 'Build'
+        run: eval "$PIPELINES_HOOK"
+        shell: 'bash'
+        env:
+          PIPELINES_HOOK: *build
+
+      - name: 'Add the version file'
+        run: $SCRIPTS_DIR/global/scripts/languages/static/prepare/run.sh
+        shell: 'bash'
+        env:
+          SITE_COMMIT: "${{ github.sha }}"
+          SITE_VERSION: "${{ github.ref_type == 'tag' && github.ref_name || format('0.0.0-{0}', github.sha) }}"
+          STATIC_SITE_DIRECTORY: "${{ inputs.output_directory }}"
+          STATIC_VERSION_FILE: "${{ inputs.version_file }}"
+
+      - name: 'Hand the files over'
+        uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+        with:
+          name: "site-of-${{ github.ref_type == 'tag' && inputs.production_worker || inputs.staging_worker }}"
+          path: "${{ inputs.output_directory }}"
+          include-hidden-files: true
+          if-no-files-found: 'error'
+          overwrite: true
+          # Long enough for an approval and for "Re-run failed jobs", which publishes these files again.
+          retention-days: "${{ github.retention_days < 5 && github.retention_days || 5 }}"
+    needs: [ 'dart', 'deployment-release-guard' ]
+    if: "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '') && !cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"

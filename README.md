@@ -767,21 +767,40 @@ jobs:
 ```
 
 A caller that names no Worker keeps publishing to Pages, and nothing changes for it. With the two
-Workers, `deployment > cloudflare` does this:
+Workers, `delivery > build` builds first, in a job without the API token and without `smoke_headers`,
+adds `version_file` to the output, with the version and the commit, and hands over the files of
+`output_directory`. Then `deployment > cloudflare` does this:
 
-1. It checks the settings before it builds. It refuses an empty setting, a Worker that does not
-   exist, and a token that reaches more than the two Workers.
-2. It builds, and adds `version_file` to the output, with the version and the commit.
+1. It checks the settings. It refuses an empty setting, a Worker that does not exist, and a token that
+   reaches more than the two Workers.
+2. It takes the built files. It refuses a link, and an `output_directory` that holds files of the
+   commit.
 3. It completes the project's own `wrangler.toml`: the name of the Worker, its `workers.dev` address
    (off, unless that is the address you gave) and the variables `worker_vars` names. They come from
    the build, so the code and the bundle get the same value. The project's file must not set any of
-   these, nor a route: connect the domain to the Worker once, by hand. Everything else in the file is
+   these, nor a route: connect the domain to the Worker once, by hand. Nor a `[build]` command, which
+   would run beside the key. Everything else in the file is
    the same for both Workers, bindings included: with a database or a KV namespace in it, staging reads
    and writes the same data as production.
 4. It publishes, and waits until the address answers the new version five times in a row.
 5. It runs `verify_command`. When a production release fails or is cancelled after it began to publish,
    `rollback_on_failure` makes the version before it live again, unless another run published
    meanwhile. The run stays red.
+
+**What the separate build protects, and what not.** The build runs the packages of other people, and of
+those only `wrangler` itself runs in the job that holds the token. So:
+
+- The code of the Worker (`main` in `wrangler.toml`) comes from the commit, and the job that publishes
+  installs no packages of the project. That code can import its own files, and no package.
+- `verify_command` runs there too, after publishing, and gets `smoke_headers`. Keep it to files of the
+  commit.
+- The build can read `build_env_secrets`. Put nothing there that the build does not need.
+- A runner that is kept between jobs is one machine for both. A build that leaves a process behind on it
+  could still see the next job. Only a runner that is thrown away after each job closes that.
+
+The build reads the variables of the environment without recording a deployment. An environment with
+required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.
+The files are kept as an artifact for five days at most; without storage for artifacts nothing is published.
 
 One Worker gets one deployment at a time; of those that wait, GitHub keeps the newest and cancels the
 others. When its turn comes, or when somebody uses "Re-run failed jobs", a tag that a newer release

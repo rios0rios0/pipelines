@@ -24,6 +24,9 @@ func deliverables() map[string]bool {
 		// coverage without it: refused, it fails the shard where it happened.
 		".github/workflows/yarn.yaml :: job tests-test_all_shards": true,
 		".github/workflows/dart.yaml :: job tests-test_all_shards": true,
+		// The built files that `deployment > cloudflare` publishes.
+		".github/workflows/yarn-cloudflare.yaml :: job delivery-build": true,
+		".github/workflows/dart-cloudflare.yaml :: job delivery-build": true,
 	}
 }
 

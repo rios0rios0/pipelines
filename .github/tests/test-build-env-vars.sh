@@ -53,7 +53,7 @@ YQ="$(
 [[ -n "$YQ" ]] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
 
 # The step is the one gated on the input; every other step of these workflows has another `if:`.
-STEP_SELECTOR='.jobs[].steps[] | select(.if == "inputs.build_env_vars != '"''"'")'
+STEP_SELECTOR='.jobs["deployment-cloudflare"].steps[] | select(.if == "inputs.build_env_vars != '"''"'")'
 
 echo "=========================================="
 echo "build_env_vars resolution validation"
@@ -83,6 +83,9 @@ for workflow in yarn-cloudflare dart-cloudflare; do
     fail "$workflow.yaml runs exactly the step npm-cloudflare.yaml runs" \
       "$(diff "$WORK/npm-cloudflare.sh" "$WORK/$workflow.sh" | head -n 5)"
   fi
+  assert_eq "...and $workflow.yaml's build job sets the same variables as the job that publishes" \
+    "$("$YQ" -o json "[.jobs[\"deployment-cloudflare\"].steps[] | select((.if // \"\") | test(\"build_env|BUILD_ENV\"))]" "$SCRIPTS_DIR/.github/workflows/$workflow.yaml")" \
+    "$("$YQ" -o json "[.jobs[\"delivery-build\"].steps[] | select((.if // \"\") | test(\"build_env|BUILD_ENV\"))]" "$SCRIPTS_DIR/.github/workflows/$workflow.yaml")"
 done
 
 echo ""

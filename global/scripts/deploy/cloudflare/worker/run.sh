@@ -14,6 +14,8 @@
 #   run.sh complete    the same for a project with code of its own: write into the project's own
 #                      `wrangler.toml` what differs between staging and production, which is the name of
 #                      the Worker, its second addresses and the variables CLOUDFLARE_WORKER_VARS names.
+#                      Before that it puts the files of CLOUDFLARE_BUILT_SITE, when it is set, in
+#                      STATIC_SITE_DIRECTORY.
 #   run.sh wait        after publishing: return when SITE_URL answers the version file of SITE_COMMIT,
 #                      five times in a row, because Cloudflare mixes old and new answers for a while.
 #   run.sh rollback    make the version CLOUDFLARE_VERSION_ID of the Worker live again, when the live
@@ -25,7 +27,7 @@
 # CLOUDFLARE_PRODUCTION_WORKER; SITE_URL, the address of that environment; for `check` and `rollback`
 # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SITE_VERSION (the message of the deployment) and,
 # optionally, SITE_HEADERS (`Name: value` lines) and SITE_USER_AGENT; for `check` SITE_ROLLBACK, `true` on a
-# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_WORKER_VARS, names of variables of this shell,
+# rollback somebody asked for; for `configure` STATIC_SITE_DIRECTORY; for `complete` CLOUDFLARE_BUILT_SITE, a folder another job filled, and CLOUDFLARE_WORKER_VARS, names of variables of this shell,
 # separated by spaces or lines; for `wait` SITE_COMMIT, STATIC_VERSION_FILE and, optionally,
 # SITE_HEADERS and SITE_USER_AGENT.
 
@@ -189,17 +191,35 @@ configure() {
 
 # complete_config: the values are written as JSON strings, which TOML reads the same way. Top-level keys go
 # first and tables last, because TOML gives a key to the table above it.
+# take_built_site: put the files another job built where the project's `wrangler.toml` looks for them. That
+# job ran other people's packages, so it may add nothing to what the commit holds, and no link: wrangler
+# would publish the file behind it, and on this machine that can be the key.
+take_built_site() {
+  [ -d "$CLOUDFLARE_BUILT_SITE" ] || fail 'the files of the build are not here'
+  [ -n "${STATIC_SITE_DIRECTORY:-}" ] || fail 'output_directory is empty'
+  kept="$(git ls-files -- "$STATIC_SITE_DIRECTORY")" || fail "output_directory '$STATIC_SITE_DIRECTORY' is not a folder of the project"
+  [ -z "$kept" ] || fail "output_directory '$STATIC_SITE_DIRECTORY' holds files of the commit, and the build must not replace them"
+  links="$(find "$CLOUDFLARE_BUILT_SITE" ! -type f ! -type d)"
+  [ -z "$links" ] || fail 'the build handed over a link, and only files are published'
+  rm -rf "$STATIC_SITE_DIRECTORY"
+  mkdir -p "$(dirname "$STATIC_SITE_DIRECTORY")"
+  mv "$CLOUDFLARE_BUILT_SITE" "$STATIC_SITE_DIRECTORY"
+}
+
 complete_config() {
+  if [ -n "${CLOUDFLARE_BUILT_SITE:-}" ]; then
+    take_built_site
+  fi
   for own in wrangler.json wrangler.jsonc; do
     [ ! -e "$own" ] || fail "the project has a $own, and this pipeline completes a wrangler.toml"
   done
   [ -f wrangler.toml ] || fail 'the project has no wrangler.toml, which must name its code (main) and its files ([assets])'
   taken="$(awk '
     /^[ \t]*\[/ { table = 1 }
-    /^[ \t]*\[+[ \t]*(vars|env|routes)[ \t]*[.\]]/ { print; next }
-    !table && /^[ \t]*(name|route|routes|workers_dev|preview_urls|vars|env)[ \t]*[.=]/ { print }
+    /^[ \t]*\[+[ \t]*(vars|env|routes|build)[ \t]*[.\]]/ { print; next }
+    !table && /^[ \t]*(name|route|routes|workers_dev|preview_urls|vars|env|build)[ \t]*[.=]/ { print }
   ' wrangler.toml | paste -sd ' ' -)"
-  [ -z "$taken" ] || fail "wrangler.toml sets what this pipeline writes itself, or a route: $taken"
+  [ -z "$taken" ] || fail "wrangler.toml sets what this pipeline writes itself, a route, or a build command, which would run beside the key: $taken"
   require SITE_URL "${SITE_ENVIRONMENT:-}_url"
   workers_dev='false'
   if is_workers_dev; then

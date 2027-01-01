@@ -317,6 +317,60 @@ run_provider cloudflare CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINE
 assert_true "cloudflare: Workers never consult the Pages project check" \
   "! grep -q 'existence check' <<< \"\$OUT\""
 
+# wrangler runs with the token, so one that an earlier job left on the runner is never called. The stand-in
+# for npm records how it was called and gives the folder a wrangler that says which one it is; another
+# wrangler waits first on PATH and in `~/.local/bin`.
+LOCKED="$SCRIPTS_DIR/global/scripts/deploy/cloudflare/wrangler"
+assert_true "cloudflare: every locked package has a checksum and comes from npm" \
+  "jq -e '[.packages | to_entries[] | select(.key != \"\") | .value | select(((.integrity // \"\") | startswith(\"sha512-\") | not) or ((.resolved // \"\") | startswith(\"https://registry.npmjs.org/\") | not))] == []' '$LOCKED/package-lock.json' > /dev/null"
+assert_true "cloudflare: the lock file holds the version package.json names, an exact one" \
+  "jq -e -s '.[0].dependencies.wrangler as \$v | (\$v | test(\"^[0-9]+[.][0-9]+[.][0-9]+\$\")) and .[1].packages[\"node_modules/wrangler\"].version == \$v' '$LOCKED/package.json' '$LOCKED/package-lock.json' > /dev/null"
+STANDINS="$(mktemp -d)"
+mkdir -p "$STANDINS/bin" "$STANDINS/home" "$STANDINS/project"
+cat > "$STANDINS/bin/npm" <<'NPM'
+#!/bin/sh
+echo "npm $*" >> "$CALLS"
+[ "${NPM_FAILS:-}" != 'true' ] || exit 1
+[ "${NPM_EMPTY:-}" != 'true' ] || exit 0
+case "$1" in
+  ci) [ -f package-lock.json ] || exit 1 ;;
+esac
+bin="$PWD/node_modules/.bin"
+mkdir -p "$bin"
+printf '#!/bin/sh\necho "installed by npm %s: $*" >> "$CALLS"\n' "$1" > "$bin/wrangler"
+chmod +x "$bin/wrangler"
+NPM
+printf '#!/bin/sh\necho "of the runner: $*" >> "$CALLS"\n' > "$STANDINS/bin/wrangler"
+mkdir -p "$STANDINS/home/.local/bin"; cp "$STANDINS/bin/wrangler" "$STANDINS/home/.local/bin/wrangler"; chmod +x "$STANDINS/home/.local/bin/wrangler"
+chmod +x "$STANDINS/bin/npm" "$STANDINS/bin/wrangler"
+run_wrangler() { # run_wrangler [NAME=value]...
+  STATUS=0
+  : > "$STANDINS/calls"
+  (cd "$STANDINS/project" && env PATH="$STANDINS/bin:$PATH" HOME="$STANDINS/home" CALLS="$STANDINS/calls" \
+    TMPDIR="$STANDINS" CLOUDFLARE_TARGET=workers CLOUDFLARE_API_TOKEN="$SENTINEL" CLOUDFLARE_ACCOUNT_ID=acc_1 "$@" \
+    sh "$CLOUDFLARE_SH") > "$STANDINS/out" 2>&1 || STATUS=$?
+}
+CLOUDFLARE_SH="$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh"
+for caller in CLOUDFLARE_STAGING_WORKER=my-mvp-staging DEPLOY_ENVIRONMENT=production; do
+  run_wrangler "$caller"
+  assert_equals "cloudflare: the locked wrangler publishes, never the one on the runner ($caller)" \
+    "npm ci --ignore-scripts --no-audit --no-fund
+installed by npm ci: deploy" "$(cat "$STANDINS/calls")"
+done
+assert_true "cloudflare: and its folder is gone afterwards" \
+  "[[ $STATUS -eq 0 && -z \"\$(find '$STANDINS' -name package-lock.json)\" ]]"
+run_wrangler WRANGLER_CLI_SPEC=wrangler@4.1.0
+assert_equals "cloudflare: nor does the one on the runner for a caller that names a version" \
+  "npm install --ignore-scripts --no-audit --no-fund wrangler@4.1.0
+installed by npm install: deploy" "$(cat "$STANDINS/calls")"
+run_wrangler NPM_FAILS=true
+assert_equals "cloudflare: nothing is published when wrangler cannot be installed" \
+  "1 npm ci --ignore-scripts --no-audit --no-fund" "$STATUS $(cat "$STANDINS/calls")"
+run_wrangler NPM_EMPTY=true
+assert_equals "cloudflare: nor when the installation leaves none" \
+  "1 npm ci --ignore-scripts --no-audit --no-fund" "$STATUS $(cat "$STANDINS/calls")"
+rm -rf "$STANDINS"
+
 # The production branch and the deployment label are different questions.
 # Creating a project with the deployment label would make a preview branch the
 # project's production branch, publishing every preview to the production URL,

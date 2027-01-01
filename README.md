@@ -807,9 +807,12 @@ those only `wrangler` itself runs in the job that holds the token. So:
 
   Empty, the default, publishes where everything else runs. The job brings its own Node and `wrangler`;
   from the runner it takes `bash`, `git`, `curl` and `jq`.
-- `wrangler` is installed from npm in the job with the token: the newest release of the major version this
-  repository has checked, without install scripts. Its own packages are not locked. `WRANGLER_CLI_SPEC`
-  in `build_env` names an exact version (`wrangler@<version>`).
+- `wrangler` is never one that the runner already has. It comes from
+  `global/scripts/deploy/cloudflare/wrangler/package-lock.json`, which names every package below it with
+  its checksum, and no install script runs. `WRANGLER_CLI_SPEC` in `build_env` names another version,
+  without that lock. Node, npm and the other tools are still the runner's: only a runner that is thrown
+  away protects those. To take a newer `wrangler`, change the version in `package.json` there and run
+  `npm install --package-lock-only --ignore-scripts` in that folder.
 
 The build reads the variables of the environment without recording a deployment. An environment with
 required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.

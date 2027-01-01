@@ -1,0 +1,3 @@
+kind: 'Security'
+body: 'fixed the publication to Cloudflare running, beside the API token, a `wrangler` that an earlier job had left on the runner: it is now always installed fresh, from a lock file of this repository with a checksum for every package; `WRANGLER_CLI_SPEC` still names another version, which is installed fresh too'
+time: '2027-01-01T01:00:33.793086959Z'

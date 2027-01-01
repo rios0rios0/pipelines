@@ -27,6 +27,7 @@ func BuildTasks(
 	tasks, untracked := manifestTasks(manifest)
 	tasks = append(tasks, actionTasks(workspace)...)
 	tasks = append(tasks, imageTasks(workspace, manifest)...)
+	tasks = append(tasks, lockedTasks(workspace)...)
 	if len(ignores) > 0 {
 		tasks = slices.DeleteFunc(
 			tasks,
@@ -127,6 +128,23 @@ func imageTasks(workspace repositories.WorkspaceRepository, manifest []entities.
 		tasks = append(tasks, task)
 	}
 	return tasks
+}
+
+// lockedTasks is the lock file, when the repository has it. One that cannot be
+// read is a failed lookup, and fails the run.
+func lockedTasks(workspace repositories.WorkspaceRepository) []*entities.Task {
+	if !workspace.IsFile(entities.LockedPath) {
+		return nil
+	}
+	task := &entities.Task{
+		Group: entities.GroupLocked, Label: entities.LockedPath, Kind: entities.KindNpm, Coord: entities.LockedPackage,
+	}
+	lock, err := entities.ParseNpmLock(workspace.Text(entities.LockedPath), entities.LockedPackage)
+	if err != nil {
+		task.Error = err.Error()
+	}
+	task.Current, task.Latest, task.Locked = lock.Version, lock.Version, lock.Packages
+	return []*entities.Task{task}
 }
 
 // InlineFiles are the files an inline copy can live in.

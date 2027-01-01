@@ -168,6 +168,7 @@ func (c *VerifyPullRequestCommand) Execute() VerifyResult {
 	changes := c.manifestChanges(baseManifest, headManifest, untracked)
 	changes = append(changes, c.actionChanges(baseTasks)...)
 	changes = append(changes, c.imageChanges(headManifest)...)
+	changes = append(changes, c.lockedChanges()...)
 
 	result := VerifyResult{Untracked: untracked, Drift: c.introducedDrift(baseManifest, headManifest)}
 	// A pull request that moves no pin has nothing to prove, so it asks nothing.
@@ -233,6 +234,22 @@ func (c *VerifyPullRequestCommand) manifestChanges(
 		changes = append(changes, item)
 	}
 	return changes
+}
+
+// lockedChanges is the lock file, when the pull request changes it.
+func (c *VerifyPullRequestCommand) lockedChanges() []*change {
+	head := lockedTasks(c.deps.Head)
+	if len(head) == 0 || c.deps.Base.Text(entities.LockedPath) == c.deps.Head.Text(entities.LockedPath) {
+		return nil
+	}
+	item := &change{task: head[0], result: VerifiedChange{
+		Group: entities.GroupLocked, Label: entities.LockedPath, To: head[0].Current,
+	}}
+	// A base that cannot be read answers for nothing the head has.
+	if base := lockedTasks(c.deps.Base); len(base) > 0 && base[0].Error == "" {
+		item.baseTask, item.result.From = base[0], base[0].Current
+	}
+	return []*change{item}
 }
 
 // introducedDrift is every copy the head leaves disagreeing with its pin that
@@ -484,6 +501,18 @@ func (c *VerifyPullRequestCommand) verify(
 		item.result.Findings = append(item.result.Findings, c.actionFindings(item)...)
 	case entities.GroupManifest:
 		item.result.Findings = append(item.result.Findings, c.manifestFindings(item, headManifest)...)
+	case entities.GroupLocked:
+		if item.task.Error != "" {
+			item.result.Findings = append(item.result.Findings,
+				Finding{Verdict: VerdictFail, Check: CheckIntegrity, Detail: item.task.Error})
+			return
+		}
+		item.result.Findings = append(item.result.Findings, Finding{
+			Verdict: VerdictWarn,
+			Check:   CheckIntegrity,
+			Detail: "every package comes from the npm registry and has a checksum; the checksums were not compared " +
+				"with the registry, and only the age of `" + entities.LockedPackage + "` itself is checked",
+		})
 	}
 	baseAdvisories, headAdvisories := c.sides(item, advisories)
 	if advisoriesKnown {

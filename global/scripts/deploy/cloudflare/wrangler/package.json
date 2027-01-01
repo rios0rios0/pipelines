@@ -4,5 +4,8 @@
   "description": "The wrangler that publishes to Cloudflare Workers with a token limited to them. See README.md, 'An Application With Code of Its Own on Two Workers'.",
   "dependencies": {
     "wrangler": "4.177.0"
+  },
+  "overrides": {
+    "ws": "8.23.4"
   }
 }

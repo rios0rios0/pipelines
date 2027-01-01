@@ -5,11 +5,15 @@ import "slices"
 // Group is the family of pin a task checks.
 type Group string
 
-// The three families of pin, in the order reports list them.
+// The families of pin, in the order reports list them.
 const (
 	GroupManifest Group = "manifest"
 	GroupAction   Group = "action"
 	GroupImage    Group = "image"
+	// GroupLocked is a lock file. All its packages are checked for known
+	// vulnerabilities. A newer release is reported and never proposed: only npm
+	// can make the lock file new, and a person does that.
+	GroupLocked Group = "locked"
 )
 
 // Upstream kinds a task can be resolved through.
@@ -40,6 +44,9 @@ type SecurityStatus struct {
 	// Packages are the pin's identities in the advisory database: one for most
 	// pins, two for the Go toolchain (`stdlib` and `toolchain`).
 	Packages []Package
+	// Locked are, for a lock file, all packages it installs, each at its own
+	// version. They take the place of Packages.
+	Locked []AdvisoryQuery
 	// Checked is false when there is no advisory source for the pin.
 	Checked bool
 	// Note says why the pin was not checked, or which version was.
@@ -56,6 +63,9 @@ type SecurityStatus struct {
 // Queries are the advisory lookups for one version of the pin: one per package
 // its advisories are filed under.
 func (s SecurityStatus) Queries(version string) []AdvisoryQuery {
+	if s.Locked != nil {
+		return s.Locked
+	}
 	queries := make([]AdvisoryQuery, 0, len(s.Packages))
 	for _, pkg := range s.Packages {
 		queries = append(queries, AdvisoryQuery{Package: pkg, Version: version})
@@ -142,6 +152,8 @@ type Task struct {
 	// of; Retag is the image name the pin moves it to, when it moves.
 	Follows *ManifestEntry
 	Retag   string
+	// Locked are, for a lock file, the packages it installs.
+	Locked []AdvisoryQuery
 
 	Latest   string
 	Outdated bool

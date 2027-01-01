@@ -81,16 +81,13 @@ func terraformFiles(module string) []string {
 		next := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
 		for _, entry := range paths.Children(next) {
-			if paths.IsSymlink(entry) {
-				continue
-			}
-			if paths.IsDir(entry) {
+			switch {
+			case paths.IsSymlink(entry):
+			case paths.IsDir(entry):
 				if !slices.Contains(pruned(true), paths.Base(entry)) {
 					pending = append(pending, entry)
 				}
-				continue
-			}
-			if strings.HasSuffix(paths.Base(entry), ".tf") {
+			case strings.HasSuffix(paths.Base(entry), ".tf"):
 				files = append(files, entry)
 			}
 		}

@@ -148,7 +148,7 @@ func TestCheckComposite(t *testing.T) {
 		}, findings)
 	})
 
-	t.Run("should report an upload to code scanning when the job that compiles the project does it", func(t *testing.T) {
+	t.Run("should report an upload when the job that compiles the project does it", func(t *testing.T) {
 		t.Parallel()
 		// given
 		root := repository(t, map[string]string{

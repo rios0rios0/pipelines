@@ -564,7 +564,11 @@ func TestRun(t *testing.T) {
 
 		// then
 		assert.Equal(t, exitFailed, status)
-		assert.Contains(t, stderr.String(), "tests-test_all_merged has no step 'Hand the results over' that runs a script")
+		assert.Contains(
+			t,
+			stderr.String(),
+			"tests-test_all_merged has no step 'Hand the results over' that runs a script",
+		)
 	})
 
 	t.Run("should answer usage when the command or its arguments are wrong", func(t *testing.T) {

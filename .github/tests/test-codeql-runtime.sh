@@ -535,10 +535,9 @@ check_template() {
   # Computed before asserting, so an index that is absent reads as false rather than as a syntax
   # error in the condition.
   git_ready=false
-  if [[ -n "$first_clone" ]]; then
-    if carries "$carried" git || { [[ -n "$git_at" ]] && ((git_at < first_clone)); }; then
-      git_ready=true
-    fi
+  if [[ -n "$first_clone" ]] \
+    && { carries "$carried" git || { [[ -n "$git_at" ]] && ((git_at < first_clone)); }; }; then
+    git_ready=true
   fi
   assert_true "it installs jq, which the findings gate reads the SARIF with" "[[ -n '$jq_at' ]]"
   assert_true "it has git before .scripts-repo clones the scripts" "$git_ready"

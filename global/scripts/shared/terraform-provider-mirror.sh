@@ -344,11 +344,10 @@ EOF
 # trimming trailing slashes, which still catches the spelling difference an
 # operator is most likely to produce by hand.
 provider_mirror_canonical() {
-  if command -v realpath > /dev/null 2>&1; then
-    if provider_mirror_resolved="$(realpath "$1" 2> /dev/null)"; then
-      printf '%s' "${provider_mirror_resolved}"
-      return 0
-    fi
+  if command -v realpath > /dev/null 2>&1 \
+    && provider_mirror_resolved="$(realpath "$1" 2> /dev/null)"; then
+    printf '%s' "${provider_mirror_resolved}"
+    return 0
   fi
   provider_mirror_trimmed="$1"
   while :; do

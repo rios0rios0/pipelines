@@ -59,13 +59,12 @@ if [ -f "$repoConfigFile" ]; then
   if [ -n "$repo_enabled" ]; then
     to_enable=""
     for linter in $repo_enabled; do
-      if [ -n "$linter" ]; then
-        if ! "$YQ" eval ".linters.enable | contains([\"$linter\"])" "$mergedYamlFile" | grep -q true; then
-          if [ -n "$to_enable" ]; then
-            to_enable="$to_enable, \"$linter\""
-          else
-            to_enable="\"$linter\""
-          fi
+      if [ -n "$linter" ] \
+        && ! "$YQ" eval ".linters.enable | contains([\"$linter\"])" "$mergedYamlFile" | grep -q true; then
+        if [ -n "$to_enable" ]; then
+          to_enable="$to_enable, \"$linter\""
+        else
+          to_enable="\"$linter\""
         fi
       fi
     done

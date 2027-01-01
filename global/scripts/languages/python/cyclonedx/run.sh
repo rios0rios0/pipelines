@@ -34,11 +34,9 @@ pdm run cyclonedx-py environment "$(pdm info --python)" \
 # that value: `pdm show` refuses non-distribution projects, even when they have
 # a version. Only a dynamic version needs PDM's build-backend resolution.
 version=$(jq -r '.metadata.component.version // empty' "$BOM_PATH/bom.json")
-if [ -z "$version" ]; then
-  if ! version=$(pdm show --version); then
-    echo "ERROR: could not resolve the SBOM project version; declare project.version or configure the PDM version backend." >&2
-    exit 1
-  fi
+if [ -z "$version" ] && ! version=$(pdm show --version); then
+  echo "ERROR: could not resolve the SBOM project version; declare project.version or configure the PDM version backend." >&2
+  exit 1
 fi
 case "$version" in
   *[![:space:]]*) ;;

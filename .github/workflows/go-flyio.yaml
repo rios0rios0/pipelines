@@ -416,6 +416,18 @@ on:
           declares — and the failure is silent: the credential arrives empty and surfaces as a
           rejected token rather than as a scoping problem. Declared `required: false` so the
           runtime check below can name that cause instead of failing workflow validation.
+    # What a second host needs to release the same image in the same run (`aws-ecs.yaml`). A called
+    # workflow hands its outputs on even when one of its jobs failed, so a failed deployment here does
+    # not keep the image from the other host.
+    outputs:
+      tag_name:
+        description: 'The release version `delivery > release` cut in this run, empty when it cut none.'
+        value: ${{ jobs.go-docker.outputs.tag_name }}
+      image:
+        description: |
+          The image `delivery > docker` pushed in this run, by digest. Empty when it pushed none,
+          which includes every run whose checks failed.
+        value: ${{ jobs.go-docker.outputs.image }}
 
 jobs:
   go-docker:

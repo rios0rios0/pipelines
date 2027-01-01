@@ -102,7 +102,7 @@ test_file() {
   {
     echo "import 'package:flutter_test/flutter_test.dart';"
     echo ""
-    [ "$#" -eq 0 ] || printf '%s\n' "$@"
+    [[ "$#" -eq 0 ]] || printf '%s\n' "$@"
     printf 'void main() {\n  test('\''does one thing'\'', () {});\n  test('\''does another'\'', () {});\n}\n'
   } > "$file"
 }
@@ -350,7 +350,7 @@ directory="$(project)"
     FAKE_SLEEP="$WORK_DIR/asleep" DART_TEST_FILES_PER_PROCESS=64 sh "$RUNNER" > /dev/null 2>&1
 ) &
 cancelled=$!
-for _ in $(seq 100); do [ -e "$WORK_DIR/asleep" ] && break; sleep 0.1; done
+for _ in $(seq 100); do [[ -e "$WORK_DIR/asleep" ]] && break; sleep 0.1; done
 if [[ -n "$(leftovers "$directory")" ]]; then pass "the entry files exist while the tests run"; else fail "the entry files exist while the tests run"; fi
 assert_eq "...hidden from git by a .gitignore of their own" '*' "$(cat "$directory/test/.dart_test_processes/.gitignore" 2> /dev/null)"
 started="$SECONDS"
@@ -358,7 +358,7 @@ kill -TERM "$cancelled"
 RC=0
 wait "$cancelled" || RC=$?
 assert_eq "...and it ends as a cancelled command does" 143 "$RC"
-if [ "$((SECONDS - started))" -lt 10 ]; then pass "...at once, not when the tests end"; else fail "...at once, not when the tests end"; fi
+if [[ "$((SECONDS - started))" -lt 10 ]]; then pass "...at once, not when the tests end"; else fail "...at once, not when the tests end"; fi
 assert_empty "...with the entry files gone" "$(leftovers "$directory")"
 echo ""
 
@@ -375,7 +375,7 @@ sharded() {
     cp -R "$directory/." "$workspace/" || exit 1
     run_suite "$workspace" DART_TEST_SHARDS="$shards" DART_TEST_SHARD="$shard" DART_TEST_FILES_PER_PROCESS=2 "$@"
     SHARDS_RC="$SHARDS_RC $RC"
-    if [ -d "$workspace/build/reports/shards" ]; then cp -R "$workspace/build/reports/shards/." "$HANDOFF/" || exit 1; fi
+    if [[ -d "$workspace/build/reports/shards" ]]; then cp -R "$workspace/build/reports/shards/." "$HANDOFF/" || exit 1; fi
   done
 }
 # merge <shards> [NAME=value ...]
@@ -398,7 +398,7 @@ assert_eq "...with the events of one job, in this job's own paths" "$alone" "$(r
 assert_eq "...and its coverage" "$alone_coverage" "$(grep COVERAGE_PERCENT <<< "$OUT")"
 assert_empty "...and no id twice" "$(jq -r 'select(.type == "testStart") | .test.id' "$directory/build/reports/test-results.json" | sort | uniq -d)"
 assert_eq "...and one record per source in coverage/lcov.info" 1 "$(grep -c '^SF:' "$directory/coverage/lcov.info")"
-if [ ! -e "$directory/build/reports/shards" ]; then pass "...and the hand-offs out of the published reports"; else fail "...and the hand-offs out of the published reports"; fi
+if [[ ! -e "$directory/build/reports/shards" ]]; then pass "...and the hand-offs out of the published reports"; else fail "...and the hand-offs out of the published reports"; fi
 merge 3 DART_COVERAGE_MINIMUM=61
 assert_eq "coverage below the floor fails it" 1 "$RC"
 assert_contains "...once, over the whole suite" 'coverage 60.00% is below the required 61.00%' "$OUT"
@@ -496,7 +496,7 @@ echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
 echo "================================"
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi
 

@@ -85,7 +85,7 @@ assert_true "the run that fixed the fixture fails, naming it" \
   "[ $STATUS -ne 0 ] && grep -q 'fixed: ./markers_test.go' '$TEST_DIR/lint.log'"
 STATUS=0
 (cd "$MODULE" && "$RUN_SH" --fix) > "$TEST_DIR/lint.log" 2>&1 || STATUS=$?
-[ "$STATUS" -eq 0 ] || cat "$TEST_DIR/lint.log"
+[[ "$STATUS" -eq 0 ]] || cat "$TEST_DIR/lint.log"
 assert_true "the next lint run succeeds" "[ $STATUS -eq 0 ]"
 # gofmt aligns the trailing comments of adjacent lines, so the gap before `//nolint` may grow.
 assert_true "the gitleaks marker survives the fix" \
@@ -100,4 +100,4 @@ assert_true "the plain unused directive is removed" \
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

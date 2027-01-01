@@ -105,7 +105,7 @@ assert_true "the file is left as it was" "[ '$BEFORE' = '$(checksum "$CI_MODULE/
 
 # Every later run reuses the binary the first one installed and verified, instead of downloading it
 # into each module's ./bin again.
-if [ -x "$CI_MODULE/bin/golangci-lint" ]; then
+if [[ -x "$CI_MODULE/bin/golangci-lint" ]]; then
   export PATH="$CI_MODULE/bin:$PATH"
 fi
 
@@ -138,7 +138,7 @@ BEFORE="$(checksum "$FIX_MODULE/verdict.go")"
 STATUS="$(run_lint "$FIX_MODULE" --fix .)"
 
 # then
-[ "$STATUS" -eq 0 ] || cat "$FIX_MODULE.log"
+[[ "$STATUS" == 0 ]] || cat "$FIX_MODULE.log"
 assert_true "the run passes" "[ '$STATUS' -eq 0 ]"
 assert_true "it names no file" "! grep -q 'fixed:' '$FIX_MODULE.log'"
 assert_true "the file is unchanged" "[ '$BEFORE' = '$(checksum "$FIX_MODULE/verdict.go")' ]"
@@ -199,4 +199,4 @@ assert_true "it names the file it rewrote" "grep -qx '  fixed: ./verdict.go' '$M
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

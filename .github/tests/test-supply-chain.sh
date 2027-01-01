@@ -524,7 +524,7 @@ echo -e "Passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Failed: ${RED}${TESTS_FAILED}${NC}"
 echo "=========================================="
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi
 

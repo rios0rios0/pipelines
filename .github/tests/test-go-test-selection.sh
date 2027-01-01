@@ -33,7 +33,7 @@ fail() { EXIT_CODE=1; echo "[test-go-test-selection] FAIL: $1" >&2; }
 
 check() {
     local description="$1" actual="$2" expected="$3"
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -204,7 +204,7 @@ check "a go.mod change runs every test" \
 check "the runner says why everything ran" \
     "$(grep -c '^Test selection: all packages (go.mod changes the module definition)$' "$SANDBOX/go-mod.log")" "1"
 check "an unnarrowed run leaves no record for the coverage gate" \
-    "$([ -e "$SANDBOX/go-mod.selection" ] && echo present || echo absent)" "absent"
+    "$([[ -e "$SANDBOX/go-mod.selection" ]] && echo present || echo absent)" "absent"
 
 echo "== a file outside every package runs everything ==" >&2
 run_case outside affected main sh -c 'printf "key: value\n" > settings.yaml'
@@ -292,7 +292,7 @@ for workflow in go go-docker go-flyio go-render; do
 done
 
 echo "" >&2
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-test-selection] all $PASSED checks passed" >&2
 else
     echo "[test-go-test-selection] failures detected ($PASSED checks passed)" >&2

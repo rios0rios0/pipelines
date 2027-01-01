@@ -22,12 +22,12 @@
 # Every process it ran is a line of $FAKE_LOG: the files it held.
 set -u
 
-[ "${1:-}" = 'test' ] || { echo 'Flutter 3.50.4'; exit 0; }
+[[ "${1:-}" = 'test' ]] || { echo 'Flutter 3.50.4'; exit 0; }
 entries=()
 for argument in "${@:2}"; do
   case "$argument" in *.dart) entries+=("$argument") ;; esac
 done
-[ "${#entries[@]}" -gt 0 ] || mapfile -t entries < <(find test -name '*_test.dart' | sort)
+[[ "${#entries[@]}" -gt 0 ]] || mapfile -t entries < <(find test -name '*_test.dart' | sort)
 
 id=0
 success=true
@@ -68,7 +68,7 @@ run_entry() {
     total=$((total + $(grep -c "^  test('" "$file")))
     if has no-compile "$file"; then
       threw "$loading" "Failed to load \"$PWD/$entry\":"$'\n'"Compilation failed for testPath=$PWD/$entry: $file:5:19: Error: Method not found." ''
-    elif has throws-beside "$file" && [ "${#files[@]}" -gt 1 ]; then
+    elif has throws-beside "$file" && [[ "${#files[@]}" -gt 1 ]]; then
       threw "$loading" "Failed to load \"$PWD/$entry\": Bad state: at load" "$file 5:20 main"$'\n'"package:test_api Declarer.group"$'\n'"$entry 15:3     main"
     elif has killed-loading "$file"; then
       threw "$loading" "Failed to load \"$PWD/$entry\": Connection closed before test suite loaded." 'dart:async/zone.dart 474:14  Zone.runGuarded'
@@ -86,7 +86,7 @@ run_entry() {
     sed -n 's|^// covers: ||p' "$file" >> "$covered"
     count="$(grep -c "^  test('" "$file")"
     parent=$root; prefix=''; ids="[$root]"
-    if [ "$file" != "$entry" ]; then
+    if [[ "$file" != "$entry" ]]; then
       parent=$id; id=$((id + 1)); prefix="$file "; ids="[$root,$parent]"
       group "$parent" "$suite" "$root" "$file" "$count"
     fi
@@ -103,38 +103,38 @@ run_entry() {
       if has flutter-dies "$file"; then exit 137; fi
       if has flutter-lies "$file"; then exit 0; fi
       started "$own" "$suite" "$ids" "$prefix$name" "file://$PWD/$file"
-      if [ -n "$dead" ]; then result=error
+      if [[ -n "$dead" ]]; then result=error
       elif [ "$id" -ge "$last" ]; then
-        if has fails "$file" || { has needs-clean "$file" && [ -n "$dirty" ]; } || { has needs-setup "$file" && [ -z "$ready" ]; }; then
+        if has fails "$file" || { has needs-clean "$file" && [[ -n "$dirty" ]]; } || { has needs-setup "$file" && [[ -z "$ready" ]]; }; then
           result=failure
         fi
         if has killed "$file"; then result=error; dead=yes; fi
       fi
-      if [ "$result" = failure ]; then threw "$own" "wrong in $file" "$file 9:3 main.<fn>"; fi
-      [ "$result" = success ] || success=false
+      if [[ "$result" = failure ]]; then threw "$own" "wrong in $file" "$file 9:3 main.<fn>"; fi
+      [[ "$result" = success ]] || success=false
       ended "$own" "$result" false
-      if [ -n "$late" ]; then threw "$late" 'a timer threw' 'dart:async/timer.dart 9:3  Timer._run'; late=''; fi
+      if [[ -n "$late" ]]; then threw "$late" 'a timer threw' 'dart:async/timer.dart 9:3  Timer._run'; late=''; fi
     done < <(sed -n "s/^  test('\([^']*\)'.*/\1/p" "$file")
     if has leaves-state "$file"; then dirty=yes; fi
     if has sets-up "$file"; then ready=yes; fi
     if has throws-late "$file"; then late=$own; fi
   done
 
-  if [ "$entry" != "${files[0]}" ]; then
+  if [[ "$entry" != "${files[0]}" ]]; then
     own=$id; id=$((id + 1))
     started "$own" "$suite" "[$root]" '(tearDownAll)' "file://$PWD/$entry"
-    if [ -n "$dead" ]; then ended "$own" error false; else ended "$own" success true; fi
+    if [[ -n "$dead" ]]; then ended "$own" error false; else ended "$own" success true; fi
   fi
 }
 
 echo 'Resolving dependencies...'
 echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":1,"type":"start","time":0}'
 echo "{\"count\":${#entries[@]},\"time\":0,\"type\":\"allSuites\"}"
-[ -z "${FAKE_SLEEP:-}" ] || { : > "$FAKE_SLEEP"; sleep 30 & wait; }
+[[ -z "${FAKE_SLEEP:-}" ]] || { : > "$FAKE_SLEEP"; sleep 30 & wait; }
 for entry in "${entries[@]}"; do run_entry "$entry"; done
 echo "{\"success\":$success,\"type\":\"done\",\"time\":9}"
 # Files that reach no source of the project leave no tracefile at all.
-if [ -z "${FAKE_NO_COVERAGE:-}" ] && [ -s "$covered" ]; then
+if [[ -z "${FAKE_NO_COVERAGE:-}" ]] && [[ -s "$covered" ]]; then
   mkdir -p coverage
   # Every source has ten lines; a file covers those it names.
   { cat "$covered"; for source in lib/*.dart; do echo "$source"; done; } | awk '
@@ -142,4 +142,4 @@ if [ -z "${FAKE_NO_COVERAGE:-}" ] && [ -s "$covered" ]; then
     END { for (i = 1; i <= n; i++) { print "SF:" order[i]; for (l = 1; l <= 10; l++) print "DA:" l "," hits[order[i], l] + 0; print "end_of_record" } }
   ' > coverage/lcov.info
 fi
-[ "$success" = true ]
+[[ "$success" = true ]]

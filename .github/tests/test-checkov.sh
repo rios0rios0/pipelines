@@ -67,7 +67,7 @@ YQ="$(
   . "$SCRIPTS_DIR/global/scripts/shared/resolve-yq.sh"
   resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
 )"
-[ -n "$YQ" ] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
+[[ -n "$YQ" ]] || { echo "could not resolve mikefarah/yq; cannot run this suite" >&2; exit 1; }
 PATH="$(dirname "$YQ"):$PATH"
 
 # shellcheck source=/dev/null
@@ -170,7 +170,7 @@ REPORTS="$WORK/reports"
 check() { # check <id> <resource> <comment|-> -- one check entry
   local id="$1" resource="$2" suppression="$3"
   local comment=''
-  [ "$suppression" != '-' ] && comment=", \"suppress_comment\": \"$suppression\""
+  [[ "$suppression" != '-' ]] && comment=", \"suppress_comment\": \"$suppression\""
   printf '{"check_id": "%s", "resource": "%s", "file_path": "/main.tf", "file_line_range": [1, 9], "check_result": {"result": "FAILED"%s}}' \
     "$id" "$resource" "$comment"
 }
@@ -466,7 +466,7 @@ echo "--- 5. Wired in on every platform ---"
 # binds tighter than its `and`, which is why each test is parenthesised after its pipe.
 yq_true() {
   local query="$1" checked_file="$2"
-  [ "$("$YQ" eval "$query" "$SCRIPTS_DIR/$checked_file" 2> /dev/null)" = "true" ]
+  [[ "$("$YQ" eval "$query" "$SCRIPTS_DIR/$checked_file" 2> /dev/null)" = "true" ]]
 }
 
 wiring_problems() {

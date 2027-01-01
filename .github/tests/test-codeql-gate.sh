@@ -49,7 +49,7 @@ TESTS_FAILED=0
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -94,7 +94,7 @@ assert_no_match() {
 
 assert_empty() {
   local description="$1" findings="$2"
-  if [ -z "$findings" ]; then
+  if [[ -z "$findings" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -124,7 +124,7 @@ fi
 # One SARIF result, shaped as CodeQL writes it.
 result() {
   local column=''
-  [ -n "${5:-}" ] && column=",\"primaryLocationStartColumnFingerprint\":\"$5\""
+  [[ -n "${5:-}" ]] && column=",\"primaryLocationStartColumnFingerprint\":\"$5\""
   printf '{"ruleId":"%s","message":{"text":"fixture finding"},"partialFingerprints":{"primaryLocationLineHash":"%s"%s},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"%s"},"region":{"startLine":%s}}}]}' \
     "$1" "$4" "$column" "$2" "$3"
 }
@@ -336,4 +336,4 @@ assert_empty "the config drops actions/unpinned-tag alone, every suppression is 
 echo ""
 
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -31,7 +31,7 @@ YQ="$(
   . "$SCRIPTS_DIR/global/scripts/shared/resolve-yq.sh"
   resolve_yq "$WORK/yq" >&2 && printf '%s' "$YQ"
 )"
-[ -n "$YQ" ] || { echo 'could not resolve mikefarah/yq; cannot run this suite' >&2; exit 1; }
+[[ -n "$YQ" ]] || { echo 'could not resolve mikefarah/yq; cannot run this suite' >&2; exit 1; }
 # The hosts below run in the background, and end with this script.
 # shellcheck disable=SC2046  # one argument for each of them
 trap 'kill $(jobs -p) 2> /dev/null; rm -rf "$WORK"' EXIT
@@ -69,7 +69,7 @@ guard() {
     "$@" "$WORKER" "$subcommand" 2>&1)"
   CODE=$?
 }
-refused() { local description="$1" sentence="$2"; if [ "$CODE" -ne 0 ] && grep -qF -- "$sentence" <<< "$OUT"; then pass "refuses $description"; else fail "refuses $description"; fi; }
+refused() { local description="$1" sentence="$2"; if [[ "$CODE" -ne 0 ]] && grep -qF -- "$sentence" <<< "$OUT"; then pass "refuses $description"; else fail "refuses $description"; fi; }
 
 guard check
 holds "accepts a Worker and a token limited to it" "[ $CODE -eq 0 ] && grep -q '/workers/scripts/example/deployments' '$WORK/curl.stdin'"
@@ -186,7 +186,7 @@ holds "completes the project's own configuration for production, at no second ad
   "[ $CODE -eq 0 ] && [ '$(toml '[.name, .workers_dev, .preview_urls, has("env")]')' = '[\"example\",false,false,false]' ]"
 holds "keeps what the project wrote" \
   "[ '$(toml '[.main, .assets.binding, .observability.logs.enabled]')' = '[\"worker.js\",\"ASSETS\",true]' ]"
-if [ "$(toml '.vars.API_URL + "|" + .vars.NOTE' | jq -r .)" = 'https://api.example.com|a "quoted" \ value' ]; then
+if [[ "$(toml '.vars.API_URL + "|" + .vars.NOTE' | jq -r .)" = 'https://api.example.com|a "quoted" \ value' ]]; then
   pass "gives the code the variables it reads, whatever they hold"
 else
   fail "gives the code the variables it reads, whatever they hold"
@@ -206,7 +206,7 @@ published() {
     CLOUDFLARE_API_TOKEN='fixture-token-placeholder' CLOUDFLARE_ACCOUNT_ID='fixture' \
     sh "$SCRIPTS_DIR/global/scripts/deploy/cloudflare/run.sh") > /dev/null 2>&1
   selected="$(sed -n 's/.* --env \([^ ]*\).*/\1/p' "$WORK/site/build/reports/deploy-cloudflare/command.txt")"
-  toml "$([ -z "$selected" ] || echo ".env[\"$selected\"] | ")[.name, .kv_namespaces[0].binding, .define.FLAG]"
+  toml "$([[ -z "$selected" ]] || echo ".env[\"$selected\"] | ")[.name, .kv_namespaces[0].binding, .define.FLAG]"
 }
 holds "gives both Workers the bindings and constants of the project" \
   "[ '$(published staging) $(published production)' = '[\"example-staging\",\"CACHE\",\"1\"] [\"example\",\"CACHE\",\"1\"]' ]"
@@ -236,7 +236,7 @@ built() { # built <output_directory>: completes the project with a file the othe
   rm -rf "$WORK/built" "$WORK/site/dist"; mkdir -p "$WORK/built/.well-known" "$WORK/site/dist" "$WORK/site/code"
   echo new > "$WORK/built/index.html"; echo new > "$WORK/built/.well-known/a"; echo old > "$WORK/site/dist/old.js"
   echo commit > "$WORK/site/code/worker.js"; git -C "$WORK/site" add code
-  [ -z "${LINK:-}" ] || ln -s "$LINK" "$WORK/built/a.txt"
+  [[ -z "${LINK:-}" ]] || ln -s "$LINK" "$WORK/built/a.txt"
   complete CLOUDFLARE_BUILT_SITE="$WORK/built" STATIC_SITE_DIRECTORY="$output_directory"
 }
 built dist
@@ -517,7 +517,7 @@ running() {
   local process
   for process in $(grep -lzxF -- "FIXTURE_MARK=$mark" /proc/[0-9]*/environ 2> /dev/null); do
     process="${process%/environ}"
-    [ -z "$command_name" ] || [ "$(cat "$process/comm" 2> /dev/null)" = "$command_name" ] || continue
+    [[ -z "$command_name" ]] || [[ "$(cat "$process/comm" 2> /dev/null)" = "$command_name" ]] || continue
     echo "${process#/proc/}"
   done
 }
@@ -528,7 +528,7 @@ is_clean() {
   local folder="$1" left
   for _ in $(seq 50); do
     left="$(find "$folder/tmp" -mindepth 1 -maxdepth 1 ! -name node-compile-cache -printf '%f ')"
-    [ -z "$(running "$folder")" ] && [ -z "$left" ] && return 0
+    [[ -z "$(running "$folder")" ]] && [[ -z "$left" ]] && return 0
     sleep 0.2
   done
   echo "    left behind: $(running "$folder" | wc -l) processes, and $left"
@@ -542,9 +542,9 @@ interrupt() {
   local folder="$WORK/hang" run
   (cd "$folder" && exec env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
     TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" "$STATIC/browser/run.sh") > /dev/null 2>&1 & run=$!
-  for _ in $(seq 150); do [ -n "$(running "$folder" workerd)" ] && break; sleep 0.2; done
+  for _ in $(seq 150); do [[ -n "$(running "$folder" workerd)" ]] && break; sleep 0.2; done
   STARTED="$(running "$folder" workerd)"
-  if [ "$scope" = 'all' ]; then
+  if [[ "$scope" = 'all' ]]; then
     # shellcheck disable=SC2046  # one argument for each process
     kill -s "$signal_name" "$run" $(pgrep -P "$run") 2> /dev/null
   else
@@ -563,11 +563,11 @@ misbehave() {
   echo '<!DOCTYPE html><html lang="en"><title>Fixture</title><body><h1>Fixture</h1><a href="/">home</a></body></html>' \
     | tee "$folder/public/index.html" > "$folder/public/404.html"
   # `types` names two headers of the font, which the host does not send, and none of the page.
-  [ "$mode" != 'types' ] \
+  [[ "$mode" != 'types' ]] \
     || printf '/:folder/a.woff2\n  Content-Type: font/woff2\n/fonts/*\n  X-Rule: kept\n' > "$folder/public/_headers"
   : > "$folder/another.log"
   node "$WORK/hosts.mjs" "$mode" "$folder" & hosts=$!
-  for _ in $(seq 50); do [ -s "$folder/address" ] && break; sleep 0.1; done
+  for _ in $(seq 50); do [[ -s "$folder/address" ]] && break; sleep 0.1; done
   OUT="$(cd "$folder" && env -u GITHUB_ACTIONS STATIC_BROWSER="$CHROME" STATIC_SITE_URL="$(cat "$folder/address")" \
     STATIC_HEADERS='X-Fixture: fixture-key-placeholder' STATIC_ANSWER_TIMEOUT=1500 \
     TMPDIR="$folder/tmp" FIXTURE_MARK="$folder" \
@@ -577,7 +577,7 @@ misbehave() {
   REPORT="$folder/build/reports/static-site/faults.json"
 }
 
-if [ -n "$CHROME" ]; then
+if [[ -n "$CHROME" ]]; then
   misbehave redirect
   holds "our host gets the key" "grep -q '^/ key=fixture-key-placeholder' '$WORK/redirect/ours.log'"
   holds "the browser follows a redirect to another host, which gets no key" \
@@ -606,7 +606,7 @@ if [ -n "$CHROME" ]; then
     "[ $CODE -eq 1 ] && grep -q '\"/: does not answer' '$REPORT' && grep -q 'FAILED: ' <<< \"\$OUT\""
   holds "and its error never prints the key" "! grep -q 'fixture-key' <<< \"\$OUT\" && ! grep -q 'fixture-key' '$REPORT'"
 
-  if [ -r /proc/self/environ ]; then
+  if [[ -r /proc/self/environ ]]; then
     for mode in redirect keep types script running hang; do
       holds "a finished run leaves no process and no folder ($mode)" "is_clean '$WORK/$mode'"
     done
@@ -618,7 +618,7 @@ if [ -n "$CHROME" ]; then
     interrupt TERM script
     holds "nor does one where the signal reaches the script alone" "[ -n '$STARTED' ] && is_clean '$WORK/hang'"
   fi
-elif [ "${GITHUB_ACTIONS:-}" = 'true' ]; then
+elif [[ "${GITHUB_ACTIONS:-}" = 'true' ]]; then
   fail "a Chrome to run this section with"
 else
   echo "  SKIP: no Chrome here; name one in STATIC_BROWSER"
@@ -636,7 +636,7 @@ steps() {
       [step("worker"), step("Wait for the new version"), step("Run the project\u0027s own check"), step("Go back to the version before")] as $added
     | '"$filter"
 }
-if [ "$(steps yarn '$added')" = "$(steps dart '$added')" ]; then
+if [[ "$(steps yarn '$added')" = "$(steps dart '$added')" ]]; then
   pass "yarn and dart run the same steps"
 else
   fail "yarn and dart run the same steps"
@@ -645,18 +645,18 @@ for workflow in yarn dart; do
   DEFAULTS="$(steps "$workflow" '.on.workflow_call.inputs | [.target.default, .staging_worker.default, .production_worker.default] | tojson')"
   GUARD="$(steps "$workflow" 'step("worker").if')"
   BEHIND="$(steps "$workflow" '$added[1:] | all(.if | contains("steps.worker.outputs.environment"))')"
-  if [ "$DEFAULTS $BEHIND" = '["pages","",""] true' ] \
-    && [ "$GUARD" = "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')" ]; then
+  if [[ "$DEFAULTS $BEHIND" = '["pages","",""] true' ]] \
+    && [[ "$GUARD" = "inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')" ]]; then
     pass "$workflow: a caller that names no Worker gets none of them"
   else
     fail "$workflow: a caller that names no Worker gets none of them"
   fi
-  if [ "$(steps "$workflow" 'step("publish").with.environment')" = '${{ steps.worker.outputs.environment || env.DEPLOY_ENVIRONMENT }}' ]; then
+  if [[ "$(steps "$workflow" 'step("publish").with.environment')" = '${{ steps.worker.outputs.environment || env.DEPLOY_ENVIRONMENT }}' ]]; then
     pass "$workflow: and is published to the environment it was before"
   else
     fail "$workflow: and is published to the environment it was before"
   fi
-  if [ "$(steps "$workflow" '$added[3].if')" = "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]; then
+  if [[ "$(steps "$workflow" '$added[3].if')" = "(failure() || cancelled()) && steps.publish.outcome != 'skipped' && steps.worker.outputs.environment == 'production' && inputs.rollback_on_failure && !inputs.allow_rollback" ]]; then
     pass "$workflow: goes back on production alone, and never on a rollback asked for"
   else
     fail "$workflow: goes back on production alone, and never on a rollback asked for"
@@ -685,8 +685,8 @@ for workflow in yarn dart; do
     "[ \"\$('$YQ' -o json . '$WORKFLOWS/$workflow-cloudflare.yaml' | jq -c '[(.on.workflow_call.inputs.deployment_runs_on | .required, .default), (.jobs | to_entries[] | select(tojson | contains(\"deployment_runs_on\")) | .key, .value[\"runs-on\"])]')\" = '[false,\"\",\"deployment-cloudflare\",\"\${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}\"]' ]"
   TWO="inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')"
   JOB_IF="$("$YQ" '.jobs["deployment-cloudflare"].if' "$WORKFLOWS/$workflow-cloudflare.yaml")"
-  if [ "$(jq -r .if <<< "$BUILD")" = "$TWO && ${JOB_IF#*) && }" ] \
-    && [ "$JOB_IF" = "(needs.delivery-build.result == 'success' || !($TWO)) && ${JOB_IF#*) && }" ] \
+  if [[ "$(jq -r .if <<< "$BUILD")" = "$TWO && ${JOB_IF#*) && }" ]] \
+    && [[ "$JOB_IF" = "(needs.delivery-build.result == 'success' || !($TWO)) && ${JOB_IF#*) && }" ]] \
     && "$YQ" -o json '.jobs["deployment-cloudflare"].needs' "$WORKFLOWS/$workflow-cloudflare.yaml" | grep -q '"delivery-build"'; then
     pass "$workflow: it runs for the two Workers alone, and they are published only after it succeeded"
   else
@@ -695,8 +695,8 @@ for workflow in yarn dart; do
   UPLOADED="$(jq -r '.steps[] | select((.uses // "") | startswith("actions/upload-artifact@")) | .with.name' <<< "$BUILD")"
   DOWNLOADED="$(steps "$workflow" 'step("Get the files of the build").with.name')"
   WORKER_NAME="$(steps "$workflow" 'step("worker").env.CLOUDFLARE_WORKER_NAME')"
-  if [ "$UPLOADED" = "site-of-$WORKER_NAME" ] && [ "$DOWNLOADED" = 'site-of-${{ env.CLOUDFLARE_WORKER_NAME }}' ] \
-    && [ "$(steps "$workflow" 'step("Get the files of the build").if')" = "steps.worker.outputs.environment != ''" ]; then
+  if [[ "$UPLOADED" = "site-of-$WORKER_NAME" ]] && [[ "$DOWNLOADED" = 'site-of-${{ env.CLOUDFLARE_WORKER_NAME }}' ]] \
+    && [[ "$(steps "$workflow" 'step("Get the files of the build").if')" = "steps.worker.outputs.environment != ''" ]]; then
     pass "$workflow: the files go from one job to the other under the name of the Worker"
   else
     fail "$workflow: the files go from one job to the other under the name of the Worker"
@@ -733,4 +733,4 @@ done
 echo ""
 echo "Passed: $PASS"
 echo "Failed: $FAIL"
-[ "$FAIL" -eq 0 ]
+[[ "$FAIL" -eq 0 ]]

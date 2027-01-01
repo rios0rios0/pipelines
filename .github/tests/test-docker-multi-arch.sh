@@ -71,7 +71,7 @@ assert_yq() {
   local expected="$3"
   local actual
   actual=$("$YQ" "$expression" "$ACTION_FILE")
-  if [ "$actual" = "$expected" ]; then
+  if [[ "$actual" = "$expected" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -138,6 +138,6 @@ echo "=== Results ==="
 echo -e "Passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Failed: ${RED}${TESTS_FAILED}${NC}"
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi

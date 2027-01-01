@@ -35,7 +35,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -269,4 +269,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

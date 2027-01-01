@@ -33,7 +33,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -98,7 +98,7 @@ run_derivation() {
   local -a env_pairs=()
   local past_separator=false
   for arg in "$@"; do
-    if [ "$arg" = "--" ]; then
+    if [[ "$arg" = "--" ]]; then
       past_separator=true
       continue
     fi
@@ -110,14 +110,14 @@ run_derivation() {
   done
 
   # Copy a starter properties file if provided, otherwise create empty
-  if [ -n "$props_file" ] && [ -f "$props_file" ]; then
+  if [[ -n "$props_file" ]] && [[ -f "$props_file" ]]; then
     cp "$props_file" "$workdir/sonar-project.properties"
   else
     touch "$workdir/sonar-project.properties"
   fi
 
   # Copy the workflow fixtures, when a test provides them
-  if [ -n "$FIXTURES_DIR" ]; then
+  if [[ -n "$FIXTURES_DIR" ]]; then
     cp -R "$FIXTURES_DIR/." "$workdir/"
   fi
 
@@ -285,7 +285,7 @@ EOF
 # =============================================================================
 echo "TEST 1: normalize_sonar_key — slashes replaced"
 result=$(normalize_sonar_key "owner/repo")
-print_result "$([ "$result" = "owner_repo" ] && echo 0 || echo 1)" \
+print_result "$([[ "$result" = "owner_repo" ]] && echo 0 || echo 1)" \
   "owner/repo -> '$result' (expected 'owner_repo')"
 
 # =============================================================================
@@ -293,7 +293,7 @@ print_result "$([ "$result" = "owner_repo" ] && echo 0 || echo 1)" \
 # =============================================================================
 echo "TEST 2: normalize_sonar_key — spaces replaced"
 result=$(normalize_sonar_key "my project name")
-print_result "$([ "$result" = "my_project_name" ] && echo 0 || echo 1)" \
+print_result "$([[ "$result" = "my_project_name" ]] && echo 0 || echo 1)" \
   "my project name -> '$result' (expected 'my_project_name')"
 
 # =============================================================================
@@ -301,7 +301,7 @@ print_result "$([ "$result" = "my_project_name" ] && echo 0 || echo 1)" \
 # =============================================================================
 echo "TEST 3: normalize_sonar_key — unsupported chars replaced"
 result=$(normalize_sonar_key "org/repo@feature#1")
-print_result "$([ "$result" = "org_repo_feature_1" ] && echo 0 || echo 1)" \
+print_result "$([[ "$result" = "org_repo_feature_1" ]] && echo 0 || echo 1)" \
   "org/repo@feature#1 -> '$result' (expected 'org_repo_feature_1')"
 
 # =============================================================================
@@ -309,7 +309,7 @@ print_result "$([ "$result" = "org_repo_feature_1" ] && echo 0 || echo 1)" \
 # =============================================================================
 echo "TEST 4: normalize_sonar_key — allowed chars preserved"
 result=$(normalize_sonar_key "my-project_v1.0:key")
-print_result "$([ "$result" = "my-project_v1.0:key" ] && echo 0 || echo 1)" \
+print_result "$([[ "$result" = "my-project_v1.0:key" ]] && echo 0 || echo 1)" \
   "my-project_v1.0:key -> '$result' (expected 'my-project_v1.0:key')"
 
 # =============================================================================
@@ -321,7 +321,7 @@ sonar.projectKey=my-existing-key
 EOF
 props=$(run_derivation "$TEST_DIR/existing-key.properties" -- GITHUB_REPOSITORY=owner/repo)
 if grep -q 'sonar.projectKey=my-existing-key' "$props" && \
-   [ "$(grep -c 'sonar.projectKey=' "$props")" -eq 1 ]; then
+   [[ "$(grep -c 'sonar.projectKey=' "$props")" -eq 1 ]]; then
   print_result 0 "existing projectKey not overwritten"
 else
   print_result 1 "existing projectKey was overwritten or duplicated"
@@ -336,7 +336,7 @@ sonar.projectName=My Existing Name
 EOF
 props=$(run_derivation "$TEST_DIR/existing-name.properties" -- GITHUB_REPOSITORY=owner/repo)
 if grep -q 'sonar.projectName=My Existing Name' "$props" && \
-   [ "$(grep -c 'sonar.projectName=' "$props")" -eq 1 ]; then
+   [[ "$(grep -c 'sonar.projectName=' "$props")" -eq 1 ]]; then
   print_result 0 "existing projectName not overwritten"
 else
   print_result 1 "existing projectName was overwritten or duplicated"
@@ -468,11 +468,11 @@ sonar.exclusions=src/generated/**
 sonar.test.exclusions=qa/fixtures/**
 EOF
 props=$(run_derivation "$TEST_DIR/existing-scope.properties" -- GITHUB_REPOSITORY=owner/repo)
-if grep -Fxq 'sonar.sources=src' "$props" && [ "$(count_key sonar.sources "$props")" -eq 1 ] && \
-   grep -Fxq 'sonar.tests=qa' "$props" && [ "$(count_key sonar.tests "$props")" -eq 1 ] && \
-   grep -Fxq 'sonar.test.inclusions=qa/**/*_spec.rb' "$props" && [ "$(count_key sonar.test.inclusions "$props")" -eq 1 ] && \
-   grep -Fxq 'sonar.exclusions=src/generated/**' "$props" && [ "$(count_key sonar.exclusions "$props")" -eq 1 ] && \
-   grep -Fxq 'sonar.test.exclusions=qa/fixtures/**' "$props" && [ "$(count_key sonar.test.exclusions "$props")" -eq 1 ]; then
+if grep -Fxq 'sonar.sources=src' "$props" && [[ "$(count_key sonar.sources "$props")" == 1 ]] && \
+   grep -Fxq 'sonar.tests=qa' "$props" && [[ "$(count_key sonar.tests "$props")" == 1 ]] && \
+   grep -Fxq 'sonar.test.inclusions=qa/**/*_spec.rb' "$props" && [[ "$(count_key sonar.test.inclusions "$props")" == 1 ]] && \
+   grep -Fxq 'sonar.exclusions=src/generated/**' "$props" && [[ "$(count_key sonar.exclusions "$props")" == 1 ]] && \
+   grep -Fxq 'sonar.test.exclusions=qa/fixtures/**' "$props" && [[ "$(count_key sonar.test.exclusions "$props")" == 1 ]]; then
   print_result 0 "repository-defined classification kept, nothing duplicated"
 else
   print_result 1 "repository-defined classification overwritten or duplicated (contents: $(grep -E 'sonar\.(sources|tests|test\.inclusions|exclusions|test\.exclusions)=' "$props" 2>/dev/null || echo "$MISSING"))"
@@ -489,10 +489,10 @@ cat > "$TEST_DIR/existing-tests.properties" << 'EOF'
 sonar.tests=qa
 EOF
 props=$(run_derivation "$TEST_DIR/existing-tests.properties" -- GITHUB_REPOSITORY=owner/repo)
-if grep -Fxq 'sonar.tests=qa' "$props" && [ "$(count_key sonar.tests "$props")" -eq 1 ] && \
-   [ "$(count_key sonar.test.inclusions "$props")" -eq 0 ] && \
-   [ "$(count_key sonar.sources "$props")" -eq 0 ] && \
-   [ "$(count_key sonar.exclusions "$props")" -eq 0 ]; then
+if grep -Fxq 'sonar.tests=qa' "$props" && [[ "$(count_key sonar.tests "$props")" == 1 ]] && \
+   [[ "$(count_key sonar.test.inclusions "$props")" == 0 ]] && \
+   [[ "$(count_key sonar.sources "$props")" == 0 ]] && \
+   [[ "$(count_key sonar.exclusions "$props")" == 0 ]]; then
   print_result 0 "nothing derived against a repository-defined sonar.tests, so the main and test sets cannot overlap"
 else
   print_result 1 "classification keys derived against a repository-defined sonar.tests (contents: $(grep -E 'sonar\.(sources|tests|test\.inclusions|exclusions)=' "$props" 2>/dev/null || echo "$MISSING"))"
@@ -563,7 +563,7 @@ EOF
 fx=$(make_fixtures)
 printf '%s\n' "$FIRST_PARTY_WORKFLOW" > "$fx/.github/workflows/default.yaml"
 props=$(run_with_fixtures "$fx" "$TEST_DIR/existing-ignores.properties" -- GITHUB_REPOSITORY=rios0rios0/my-repo)
-if [ "$(count_key sonar.issue.ignore.multicriteria "$props")" -eq 1 ] && \
+if [[ "$(count_key sonar.issue.ignore.multicriteria "$props")" == 1 ]] && \
    grep -Fxq 'sonar.issue.ignore.multicriteria=e1,fp1' "$props" && \
    grep -Fxq 'sonar.issue.ignore.multicriteria.e1.ruleKey=go:S1192' "$props" && \
    grep -Fxq 'sonar.issue.ignore.multicriteria.e1.resourceKey=**/*.go' "$props" && \
@@ -600,7 +600,7 @@ EOF
 props=$(run_with_fixtures "$fx" -- GITHUB_REPOSITORY=other/repo)
 control_rejected=$(! grep -q 'sonar.issue.ignore.multicriteria' "$props" && echo yes || echo no)
 props=$(run_with_fixtures "$fx" -- GITHUB_REPOSITORY=other/repo "SONAR_FIRST_PARTY_OWNERS=Acme, rios0rios0")
-if [ "$control_rejected" = "yes" ] && \
+if [[ "$control_rejected" = "yes" ]] && \
    grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.resourceKey=.github/workflows/default.yaml' "$props" && \
    grep -q 'Trusting first-party owners for githubactions:S7637: Acme, rios0rios0' "$(run_log "$props")"; then
   print_result 0 "acme/... rejected under owner 'other', accepted once SONAR_FIRST_PARTY_OWNERS lists Acme (case-insensitively)"
@@ -657,7 +657,7 @@ props=$(run_with_fixtures "$fx" "$TEST_DIR/existing-fp1.properties" -- GITHUB_RE
 if grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.ruleKey=go:S1192' "$props" && \
    grep -Fxq 'sonar.issue.ignore.multicriteria.fp2.ruleKey=githubactions:S7637' "$props" && \
    grep -Fxq 'sonar.issue.ignore.multicriteria=fp1,fp2' "$props" && \
-   [ "$(count_key sonar.issue.ignore.multicriteria "$props")" -eq 1 ]; then
+   [[ "$(count_key sonar.issue.ignore.multicriteria "$props")" == 1 ]]; then
   print_result 0 "repository's fp1 kept, the derived rule became fp2, list normalized to fp1,fp2"
 else
   print_result 1 "id collision or list not normalized (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'))"
@@ -675,10 +675,10 @@ cat > "$TEST_DIR/existing-exclusions.properties" << 'EOF'
 sonar.exclusions=src/generated/**
 EOF
 props=$(run_derivation "$TEST_DIR/existing-exclusions.properties" -- GITHUB_REPOSITORY=owner/repo)
-if grep -Fxq 'sonar.exclusions=src/generated/**' "$props" && [ "$(count_key sonar.exclusions "$props")" -eq 1 ] && \
-   [ "$(count_key sonar.tests "$props")" -eq 0 ] && \
-   [ "$(count_key sonar.sources "$props")" -eq 0 ] && \
-   [ "$(count_key sonar.test.inclusions "$props")" -eq 0 ] && \
+if grep -Fxq 'sonar.exclusions=src/generated/**' "$props" && [[ "$(count_key sonar.exclusions "$props")" == 1 ]] && \
+   [[ "$(count_key sonar.tests "$props")" == 0 ]] && \
+   [[ "$(count_key sonar.sources "$props")" == 0 ]] && \
+   [[ "$(count_key sonar.test.inclusions "$props")" == 0 ]] && \
    grep -q 'Keeping the test classification from sonar-project.properties' "$(run_log "$props")"; then
   print_result 0 "repository sonar.exclusions kept and no test set derived against it"
 else
@@ -695,7 +695,7 @@ cat > "$TEST_DIR/existing-test-exclusions.properties" << 'EOF'
 sonar.test.exclusions=qa/fixtures/**
 EOF
 props=$(run_derivation "$TEST_DIR/existing-test-exclusions.properties" -- GITHUB_REPOSITORY=owner/repo)
-if grep -Fxq 'sonar.test.exclusions=qa/fixtures/**' "$props" && [ "$(count_key sonar.test.exclusions "$props")" -eq 1 ] && \
+if grep -Fxq 'sonar.test.exclusions=qa/fixtures/**' "$props" && [[ "$(count_key sonar.test.exclusions "$props")" == 1 ]] && \
    grep -Fxq 'sonar.sources=.' "$props" && \
    grep -Fxq 'sonar.tests=.' "$props" && \
    grep -Fxq "sonar.test.inclusions=$TEST_PATTERNS" "$props" && \
@@ -748,7 +748,7 @@ printf 'sonar.javascript.lcov.reportPaths=my app/coverage/lcov.info\n' \
 props=$(run_with_fixtures "$fx" "$TEST_DIR/spaced-coverage.properties" -- \
   GITHUB_REPOSITORY=owner/repo "SONAR_PROJECT_DIR=my app")
 if ! grep -Eq "$CLEARED_COVERAGE_KEY" "$props" \
-  && [ "$(count_key sonar.javascript.lcov.reportPaths "$props")" -eq 1 ] \
+  && [[ "$(count_key sonar.javascript.lcov.reportPaths "$props")" == 1 ]] \
   && grep -Fxq 'sonar.go.coverage.reportPaths=my app/coverage.out' "$props"; then
   print_result 0 "a spaced SONAR_PROJECT_DIR keeps the repository's report path and derives the Go profile"
 else
@@ -764,7 +764,7 @@ printf 'sonar.javascript.lcov.reportPaths=app/coverage/lcov.info\n' \
 props=$(run_with_fixtures "$fx" "$TEST_DIR/subfolder-coverage.properties" -- \
   GITHUB_REPOSITORY=owner/repo SONAR_PROJECT_DIR=app)
 if ! grep -Eq "$CLEARED_COVERAGE_KEY" "$props" \
-  && [ "$(count_key sonar.javascript.lcov.reportPaths "$props")" -eq 1 ] \
+  && [[ "$(count_key sonar.javascript.lcov.reportPaths "$props")" == 1 ]] \
   && ! grep -q 'No coverage files found' "$(run_log "$props")"; then
   print_result 0 "a subfolder project keeps the report path it declared"
 else
@@ -1286,4 +1286,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

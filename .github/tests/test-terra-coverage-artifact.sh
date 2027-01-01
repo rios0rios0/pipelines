@@ -130,4 +130,4 @@ assert "and says so" has "$OUT" "publishing it as before"
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -162,7 +162,7 @@ echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
 echo "================================"
 
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   exit 1
 fi
 

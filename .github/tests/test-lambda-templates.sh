@@ -36,7 +36,7 @@ fi
 print_result() {
     local result=$1
     local message=$2
-    if [ $result -eq 0 ]; then
+    if [[ "$result" == 0 ]]; then
         echo -e "${GREEN}✓${NC} $message"
         ((TESTS_PASSED++)) || true
     else
@@ -75,7 +75,7 @@ echo "==========================================="
 EXAMPLES_VALID=0
 
 # Check template.yaml (SAM/CloudFormation templates use special tags like !Sub, !GetAtt)
-if [ -f ".docs/examples/go-lambda-example/template.yaml" ]; then
+if [[ -f ".docs/examples/go-lambda-example/template.yaml" ]]; then
     # Just check basic YAML structure and required keys
     if "$LAMBDA" sam .docs/examples/go-lambda-example/template.yaml; then
         echo "  ✓ template.yaml is valid SAM template"
@@ -89,7 +89,7 @@ else
 fi
 
 # Check samconfig.toml
-if [ -f ".docs/examples/go-lambda-example/samconfig.toml" ]; then
+if [[ -f ".docs/examples/go-lambda-example/samconfig.toml" ]]; then
     # Basic check for TOML structure
     if grep -q "\[default\]" ".docs/examples/go-lambda-example/samconfig.toml"; then
         echo "  ✓ samconfig.toml has valid structure"
@@ -103,7 +103,7 @@ else
 fi
 
 # Check azure-pipelines.yml
-if [ -f ".docs/examples/go-lambda-example/azure-pipelines.yml" ]; then
+if [[ -f ".docs/examples/go-lambda-example/azure-pipelines.yml" ]]; then
     if "$LAMBDA" yaml .docs/examples/go-lambda-example/azure-pipelines.yml 2>/dev/null; then
         echo "  ✓ azure-pipelines.yml is valid"
     else
@@ -116,7 +116,7 @@ else
 fi
 
 # Check iam-policy-example.json
-if [ -f ".docs/examples/go-lambda-example/iam-policy-example.json" ]; then
+if [[ -f ".docs/examples/go-lambda-example/iam-policy-example.json" ]]; then
     if "$LAMBDA" json .docs/examples/go-lambda-example/iam-policy-example.json 2>/dev/null; then
         echo "  ✓ iam-policy-example.json is valid"
     else
@@ -136,7 +136,7 @@ echo "Test 5: Checking documentation"
 echo "================================"
 DOC_VALID=0
 
-if [ -f ".docs/azure-devops-go-lambda.md" ]; then
+if [[ -f ".docs/azure-devops-go-lambda.md" ]]; then
     # Check for key sections
     if grep -q "## Table of Contents" ".docs/azure-devops-go-lambda.md" && \
        grep -q "## IAM Permissions" ".docs/azure-devops-go-lambda.md" && \
@@ -182,7 +182,7 @@ echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
 echo ""
 
-if [ $TESTS_FAILED -eq 0 ]; then
+if [[ $TESTS_FAILED -eq 0 ]]; then
     echo -e "${GREEN}✓ All tests passed!${NC}"
     exit 0
 else

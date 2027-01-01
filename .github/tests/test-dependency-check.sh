@@ -425,7 +425,7 @@ assert_true "treats an unexpanded Azure DevOps macro as the default" \
 echo
 echo "================================"
 echo -e "Tests passed: ${GREEN}$TESTS_PASSED${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}$TESTS_FAILED${NC}"
   echo "================================"
   exit 1

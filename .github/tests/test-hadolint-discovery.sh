@@ -61,7 +61,7 @@ run_discovery() {
 }
 
 # Whether the stub was handed exactly the path $1.
-linted() { local file="$1"; [ -f "$WORK/argv" ] && grep -qxF "$file" "$WORK/argv"; }
+linted() { local file="$1"; [[ -f "$WORK/argv" ]] && grep -qxF "$file" "$WORK/argv"; }
 
 # given: a project holding every name a Dockerfile goes by, and every look-alike that is not one
 PROJECT="$WORK/project"
@@ -97,12 +97,12 @@ OUT="$(run_discovery "$PROJECT")"
 STATUS=$?
 
 # then
-if [ "$STATUS" -eq 0 ]; then
+if [[ "$STATUS" -eq 0 ]]; then
   pass "a project with Dockerfiles runs the linter and exits 0 on a clean result"
 else
   fail "run.sh exited $STATUS: $OUT"
 fi
-if [ "${#DELIVERY[@]}" -gt 0 ]; then
+if [[ "${#DELIVERY[@]}" -gt 0 ]]; then
   pass "the delivery templates name ${#DELIVERY[@]} Dockerfile path(s): ${DELIVERY[*]}"
 else
   fail "no '.ci/stages/40-delivery/*Dockerfile' path found in github/, gitlab/ or azure-devops/ -- the delivery assertions below would prove nothing"
@@ -144,12 +144,12 @@ OUT="$(run_discovery "$EMPTY")"
 STATUS=$?
 
 # then: the skip still reads as a skip, and the report the upload step expects is still written
-if [ "$STATUS" -eq 0 ] && echo "$OUT" | grep -q 'No Dockerfiles found'; then
+if [[ "$STATUS" -eq 0 ]] && echo "$OUT" | grep -q 'No Dockerfiles found'; then
   pass "a project without a Dockerfile skips and exits 0"
 else
   fail "expected the skip and exit 0, got exit $STATUS: $OUT"
 fi
-if [ ! -f "$WORK/argv" ]; then
+if [[ ! -f "$WORK/argv" ]]; then
   pass "hadolint is not run when nothing was found"
 else
   fail "hadolint ran with: $(tr '\n' ' ' < "$WORK/argv")"
@@ -161,4 +161,4 @@ else
 fi
 
 echo "[test-hadolint-discovery] $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
+[[ "$FAIL" -eq 0 ]]

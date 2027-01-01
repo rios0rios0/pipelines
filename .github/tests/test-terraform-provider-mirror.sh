@@ -168,11 +168,11 @@ make_valid_root "$SEED_REPO"
 (cd "$SEED_REPO" && TF_PLUGIN_CACHE_DIR="$MIRROR_DIR" terraform init -backend=false -input=false -no-color) \
   > /dev/null 2>&1 || true
 
-if [ ! -d "$MIRROR_DIR/registry.terraform.io/hashicorp/null" ]; then
+if [[ ! -d "$MIRROR_DIR/registry.terraform.io/hashicorp/null" ]]; then
   echo -e "${YELLOW}SKIP: could not populate a provider store (no registry access); skipping the offline assertions.${NC}"
   echo ""
   echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-  [ "$TESTS_FAILED" -eq 0 ]
+  [[ "$TESTS_FAILED" -eq 0 ]]
   exit $?
 fi
 
@@ -229,11 +229,11 @@ make_valid_root "$LOCK_REPO/stacks/app"
   > /dev/null 2>&1 || true
 LOCK_FILE="$LOCK_REPO/stacks/app/.terraform.lock.hcl"
 ZH_BEFORE=0
-[ -f "$LOCK_FILE" ] && ZH_BEFORE="$(grep -c '"zh:' "$LOCK_FILE" || true)"
+[[ -f "$LOCK_FILE" ]] && ZH_BEFORE="$(grep -c '"zh:' "$LOCK_FILE" || true)"
 rm -rf "$LOCK_REPO/stacks/app/.terraform"
 run_validate "$LOCK_REPO" "${OFFLINE_ENV[@]}" TF_PROVIDER_MIRROR_DIR="$MIRROR_DIR" > /dev/null 2>&1 || true
 ZH_AFTER=0
-[ -f "$LOCK_FILE" ] && ZH_AFTER="$(grep -c '"zh:' "$LOCK_FILE" || true)"
+[[ -f "$LOCK_FILE" ]] && ZH_AFTER="$(grep -c '"zh:' "$LOCK_FILE" || true)"
 
 assert_true "the seed run produced zh: hashes to protect" "[ '$ZH_BEFORE' -gt 0 ]"
 assert_true "the mirrored run preserved every one of them" "[ '$ZH_BEFORE' -eq '$ZH_AFTER' ]"
@@ -411,7 +411,7 @@ self_install_init() {
   local cfg="$TEST_DIR/self-install-$case_name.tfrc"
   {
     echo 'provider_installation {'
-    if [ -n "$extra_mirror" ]; then
+    if [[ -n "$extra_mirror" ]]; then
       printf '  filesystem_mirror {\n    path    = "%s"\n    include = ["registry.terraform.io/*/*"]\n  }\n' "$extra_mirror"
     fi
     echo '  direct {}'
@@ -458,4 +458,4 @@ assert_true "no stray tfrc is left in the workspace" \
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

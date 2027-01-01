@@ -68,7 +68,7 @@ skip() {
 # What cannot run here: a skip for a person, and a failure for CI, which has the network.
 unavailable() {
   local description="$1"
-  if [ -n "${CI:-}" ]; then
+  if [[ -n "${CI:-}" ]]; then
     echo -e "${RED}  FAIL: $description${NC}"
     TESTS_FAILED=$((TESTS_FAILED + 1))
   else
@@ -290,7 +290,7 @@ fake_binary() {
   mkdir -p "$(dirname "$destination")" || return 1
   {
     printf '#!/bin/sh\n'
-    if [ "$tool" = 'helm' ]; then
+    if [[ "$tool" = 'helm' ]]; then
       printf 'printf "v%s"\n' "$version"
     else
       printf 'printf "v%s\\n"\n' "$version"
@@ -304,7 +304,7 @@ fake_binary() {
 
 fake_release() {
   local tool="$1" version="$2" dir="$WORK/release-$1-$2"
-  if [ "$tool" = 'helm' ]; then
+  if [[ "$tool" = 'helm' ]]; then
     fake_binary helm "$version" "$dir/linux-$ARCH/helm" || return 1
     tar -czf "$dir/release.tar.gz" -C "$dir" "linux-$ARCH/helm"
   else
@@ -327,7 +327,7 @@ run_installer() {
 
 version_in() {
   local tool_home="$1" tool_name="$2"
-  if [ "$tool_name" = 'helm' ]; then
+  if [[ "$tool_name" = 'helm' ]]; then
     "$tool_home/.local/bin/helm" version --template '{{.Version}}'
   else
     "$tool_home/.local/bin/kubeconform" -v
@@ -600,7 +600,7 @@ data:
 TEMPLATE
 }
 
-if [ -n "$REAL_TOOLS" ]; then
+if [[ -n "$REAL_TOOLS" ]]; then
   GOOD="$WORK/good"
   stack_chart "$GOOD" || exit 1
   defaults_chart "$GOOD" || exit 1
@@ -963,7 +963,7 @@ YAML
         PINNED_OUT="$(run_in "$1" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap')" || PINNED_RC=$?
         [[ "$PINNED_OUT" == *'downloading schema at'* ]] || return 0
         echo "  a schema could not be downloaded: $(grep -m1 -o 'downloading schema at.*' <<< "$PINNED_OUT" | cut -c1-200)"
-        [ "$wait" -eq 0 ] || sleep "$wait"
+        [[ "$wait" == 0 ]] || sleep "$wait"
       done
     }
 

@@ -286,7 +286,7 @@ bare_yq="$(grep -nE "(^|[^A-Za-z_./$\"'-])yq +(eval|-e|['\"])" "$SCRIPTS_DIR"/.g
   | grep -v '\$YQ' || true)"
 assert_true "no test script invokes a bare yq (it must go through \$YQ)" \
   "[ -z \"\$bare_yq\" ]"
-if [ -n "$bare_yq" ]; then
+if [[ -n "$bare_yq" ]]; then
   echo "$bare_yq" | sed 's/^/    | /'
 fi
 
@@ -501,7 +501,7 @@ run_lint "$work" go1.27.2
 assert_true "the run succeeds" "[ $LAST_STATUS -eq 0 ]"
 assert_true "the ./bin binary is the one that runs" "[ \"\$(cat '$work/.stub/ran' 2> /dev/null)\" = bin ]"
 assert_true "nothing is downloaded" "[ ! -e '$work/.stub/curl' ]"
-[ "$LAST_STATUS" -eq 0 ] || show_log "$work"
+[[ "$LAST_STATUS" -eq 0 ]] || show_log "$work"
 
 # =============================================================================
 # Test 12: A ./bin/golangci-lint of another release is replaced by the pinned one
@@ -516,7 +516,7 @@ assert_true "the downloaded binary is the one that runs" "[ \"\$(cat '$work/.stu
 assert_true "./bin/golangci-lint now reports the pinned release" \
   "'$work/bin/golangci-lint' version | grep -q 'version $STUB_VERSION '"
 assert_true "the installed binary is executable" "[ -x '$work/bin/golangci-lint' ]"
-[ "$LAST_STATUS" -eq 0 ] || show_log "$work"
+[[ "$LAST_STATUS" -eq 0 ]] || show_log "$work"
 
 # =============================================================================
 # Test 13: Each install works in its own private directory, removed when the run ends
@@ -543,7 +543,7 @@ assert_true "the two runs use different directories" \
 assert_true "each run removes its private directory" "[ -z \"\$(ls -A '$LINT_TMP')\" ]"
 assert_true "no staged copy is left in ./bin" \
   "[ -z \"\$(find '$work_a/bin' '$work_b/bin' -name '.golangci-lint.*' 2> /dev/null)\" ]"
-[ "$status_a" -eq 0 ] || show_log "$work_a"
+[[ "$status_a" -eq 0 ]] || show_log "$work_a"
 
 # =============================================================================
 # Test 14: A golangci-lint on PATH that reports the pinned release still wins
@@ -760,4 +760,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

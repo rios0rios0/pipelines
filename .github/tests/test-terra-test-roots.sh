@@ -86,12 +86,12 @@ fi
 make_config() {
   local dir="$1" name="$2" outcome="$3" backend="${4:-}"
   local expected='hello world'
-  if [ "$outcome" = 'fail' ]; then
+  if [[ "$outcome" = 'fail' ]]; then
     expected='a greeting this configuration never produces'
   fi
   mkdir -p "$dir/tests"
   {
-    if [ "$backend" = 'backend' ]; then
+    if [[ "$backend" = 'backend' ]]; then
       printf 'terraform {\n  backend "http" {}\n}\n\n'
     fi
     cat << 'EOF'
@@ -155,7 +155,7 @@ variable "name" {
 resource "terraform_data" "sentinel" {
   input = "hello ${var.name}"
 EOF
-    if [ "$kind" = 'marker' ]; then
+    if [[ "$kind" = 'marker' ]]; then
       printf '\n  provisioner "local-exec" {\n    command = "touch applied.marker"\n  }\n'
     fi
     cat << 'EOF'
@@ -397,7 +397,7 @@ LOCK_SEED_RC=0
 (cd "$LOCK_ROOT" && env -i PATH="$PATH" HOME="$TEST_HOME" ${TMPDIR:+"TMPDIR=$TMPDIR"} CHECKPOINT_DISABLE=1 \
   TF_PLUGIN_CACHE_DIR="$LOCK_CACHE" terraform init -backend=false -input=false -no-color > /dev/null 2>&1) \
   || LOCK_SEED_RC=$?
-if [ "$LOCK_SEED_RC" -ne 0 ] || [ ! -f "$LOCK_ROOT/.terraform.lock.hcl" ]; then
+if [[ "$LOCK_SEED_RC" -ne 0 ]] || [[ ! -f "$LOCK_ROOT/.terraform.lock.hcl" ]]; then
   echo -e "${YELLOW}  SKIP: could not download the null provider 3.1.1 to seed the lock file (offline?).${NC}"
 else
   # Widen the constraint the way a real root does, so only the lock file holds 3.1.1.
@@ -712,4 +712,4 @@ assert_true "an unknown tier is refused" "[ $TIERS_UNKNOWN_RC -eq 2 ]"
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

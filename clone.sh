@@ -20,7 +20,7 @@ set -euo pipefail
 REPO_URL="https://github.com/rios0rios0/pipelines.git"
 CLONE_DIR="${PIPELINES_HOME:-$HOME/Development/github.com/rios0rios0/pipelines}"
 
-if [ -d "$CLONE_DIR/.git" ]; then
+if [[ -d "$CLONE_DIR/.git" ]]; then
   echo "Updating pipelines repository at $CLONE_DIR..."
   git -C "$CLONE_DIR" pull --ff-only
 else

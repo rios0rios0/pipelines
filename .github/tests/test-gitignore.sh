@@ -71,7 +71,7 @@ make_repo() {
   {
     echo 'SCRIPTS_DIR ?= $(HOME)/Development/github.com/rios0rios0/pipelines'
     echo '-include $(SCRIPTS_DIR)/makefiles/common.mk'
-    [ -n "$lang" ] && echo "-include \$(SCRIPTS_DIR)/makefiles/$lang.mk"
+    [[ -n "$lang" ]] && echo "-include \$(SCRIPTS_DIR)/makefiles/$lang.mk"
   } > "$repo/Makefile"
   git -C "$repo" init -q .
 }
@@ -288,11 +288,11 @@ for workflow in "$SCRIPTS_DIR"/.github/workflows/*.yaml; do
   is_listed "$toolchain" "$NOT_A_TOOLCHAIN" && continue
   lang=''
   for pair in $TOOLCHAINS; do
-    [ "${pair%%:*}" = "$toolchain" ] && lang="${pair#*:}"
+    [[ "${pair%%:*}" = "$toolchain" ]] && lang="${pair#*:}"
   done
   assert_true "$name.yaml names a language through its toolchain ($toolchain), or belongs on the not-a-toolchain list" \
     "[ -n '$lang' ]"
-  [ -f "$SCRIPTS_DIR/global/gitignore/$lang" ] || continue
+  [[ -f "$SCRIPTS_DIR/global/gitignore/$lang" ]] || continue
   CALLER="$TEST_DIR/calls-$name"
   ci_repo "$CALLER" .github/workflows/ci.yaml "jobs:
   default:
@@ -542,7 +542,7 @@ assert_true "the action's relative path really reaches this repository's root" \
 echo ""
 echo "======================================"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
   exit 1
 fi

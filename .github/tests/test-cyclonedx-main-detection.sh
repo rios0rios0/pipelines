@@ -40,7 +40,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -150,7 +150,7 @@ else
 fi
 
 # The regression itself: a newline-separated list reaching -main.
-if [ "$(wc -l < "$workdir/invocation.log")" -eq 1 ]; then
+if [[ "$(wc -l < "$workdir/invocation.log")" -eq 1 ]]; then
   print_result 0 "the invocation is a single line (no multi-line -main value)"
 else
   print_result 1 "the invocation spans several lines: $invocation"
@@ -160,7 +160,7 @@ fi
 # Test 3: two entry points still produce a BOM
 # =============================================================================
 echo "TEST 3: a module with two main packages still writes a BOM"
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "bom.json exists for a multi-entry-point module"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -217,13 +217,13 @@ echo 'package main' > "$workdir/cmd/main.go"
 )
 run_generator "$workdir"
 leftover="$(cd "$workdir" && git config --local --get extensions.worktreeConfig 2>/dev/null || true)"
-if [ -z "$leftover" ]; then
+if [[ -z "$leftover" ]]; then
   print_result 0 "extensions.worktreeConfig is cleared for a non-sparse worktree"
 else
   print_result 1 "extensions.worktreeConfig survived as '$leftover'"
 fi
 
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "a BOM is still written once the config is normalised"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -246,7 +246,7 @@ echo 'package main' > "$workdir/cmd/main.go"
 )
 run_generator "$workdir"
 kept="$(cd "$workdir" && git config --local --get extensions.worktreeConfig 2>/dev/null || true)"
-if [ "$kept" = "true" ]; then
+if [[ "$kept" = "true" ]]; then
   print_result 0 "a sparse worktree keeps its load-bearing extension"
 else
   print_result 1 "the extension the sparse worktree depends on was removed"
@@ -260,7 +260,7 @@ workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
 echo 'package main' > "$workdir/cmd/main.go"
 run_generator "$workdir"
-if [ -f "$workdir/build/reports/bom.json" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "the absence of a git repository is not an error"
 else
   print_result 1 "no bom.json was written: $(cat "$workdir/stdout.log")"
@@ -338,13 +338,13 @@ else
   print_result 1 "the generator failed: $(cat "$workdir/stdout.log")"
 fi
 written="$(cd "$workdir/build/reports" && find . -name bom.json | sort | tr '\n' ' ')"
-if [ "$written" = "./modules/api/bom.json ./modules/lib/bom.json ./modules/lib/tools/bom.json " ]; then
+if [[ "$written" = "./modules/api/bom.json ./modules/lib/bom.json ./modules/lib/tools/bom.json " ]]; then
   print_result 0 "one BOM per module, nested module included, under build/reports/modules"
 else
   print_result 1 "expected the three module BOMs, got: $written $(cat "$workdir/stdout.log")"
 fi
 cwds="$(sed "s|^$workdir/||" "$workdir/invocation.log.cwd" | tr '\n' ' ')"
-if [ "$cwds" = "api lib lib/tools " ]; then
+if [[ "$cwds" = "api lib lib/tools " ]]; then
   print_result 0 "each module is described from its own directory, and vendor/, testdata/ and .go/ are skipped"
 else
   print_result 1 "expected the runs in api, lib and lib/tools, got: $cwds"
@@ -357,7 +357,7 @@ if [[ "$(sed -n 1p "$workdir/invocation.log")" == app\ *"-main ./cmd" ]] \
 else
   print_result 1 "unexpected modes: $invocations"
 fi
-if [ ! -e "$workdir/build/reports/bom.json" ]; then
+if [[ ! -e "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "no repository-wide bom.json is written beside the module BOMs"
 else
   print_result 1 "a bom.json was written at the root of the reports"
@@ -390,7 +390,7 @@ mkdir -p "$workdir/cmd" "$workdir/build/reports/modules/old"
 echo 'package main' > "$workdir/cmd/main.go"
 echo '{}' > "$workdir/build/reports/modules/old/bom.json"
 run_generator "$workdir" || true
-if [ -f "$workdir/build/reports/bom.json" ] && [ ! -e "$workdir/build/reports/modules" ]; then
+if [[ -f "$workdir/build/reports/bom.json" ]] && [[ ! -e "$workdir/build/reports/modules" ]]; then
   print_result 0 "a root module's run removes stale module BOMs"
 else
   print_result 1 "stale module BOMs survived a root module's run: $(cd "$workdir" && find build -type f)"
@@ -403,4 +403,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

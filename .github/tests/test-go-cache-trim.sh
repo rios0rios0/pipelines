@@ -27,7 +27,7 @@ TESTS_FAILED=0
 print_result() {
   local result=$1
   local message=$2
-  if [ "$result" -eq 0 ]; then
+  if [[ "$result" == 0 ]]; then
     echo -e "${GREEN}  PASS: $message${NC}"
     ((TESTS_PASSED++)) || true
   else
@@ -73,7 +73,7 @@ run_guard() {
   : > "$TRIM_LOG"
 
   local output
-  if [ "$threshold" = "__unset__" ]; then
+  if [[ "$threshold" = "__unset__" ]]; then
     output="$(PATH="$TEST_DIR/shim:$PATH" FAKE_DISK_USED="$used" \
       sh "$TRIM_SCRIPT" 2>&1)" || { echo "script-failed: $output"; return; }
   else
@@ -88,15 +88,15 @@ run_guard() {
 # Test 1: the default threshold
 # =============================================================================
 echo "TEST 1: the default threshold (85%)"
-[ "$(run_guard 95)" = "trimmed" ] \
+[[ "$(run_guard 95)" = "trimmed" ]] \
   && print_result 0 "95% used trims the build cache" \
   || print_result 1 "95% used should have trimmed"
 
-[ "$(run_guard 50)" = "kept" ] \
+[[ "$(run_guard 50)" = "kept" ]] \
   && print_result 0 "50% used keeps both caches" \
   || print_result 1 "50% used should have kept both caches"
 
-[ "$(run_guard 85)" = "trimmed" ] \
+[[ "$(run_guard 85)" = "trimmed" ]] \
   && print_result 0 "exactly at the threshold trims (>=, not >)" \
   || print_result 1 "85% used should have trimmed"
 
@@ -106,11 +106,11 @@ echo "TEST 1: the default threshold (85%)"
 echo "TEST 2: a threshold written as a percentage"
 # `85%` is the expected mistake, since the option is documented as a percent. Unsanitised it
 # aborts the comparison, so the guard silently never fires.
-[ "$(run_guard 95 '85%')" = "trimmed" ] \
+[[ "$(run_guard 95 '85%')" = "trimmed" ]] \
   && print_result 0 "'85%' is read as 85 and still trims at 95%" \
   || print_result 1 "'85%' silently disabled the guard"
 
-[ "$(run_guard 50 '85%')" = "kept" ] \
+[[ "$(run_guard 50 '85%')" = "kept" ]] \
   && print_result 0 "'85%' still keeps both caches below the threshold" \
   || print_result 1 "'85%' trimmed when it should not have"
 
@@ -118,15 +118,15 @@ echo "TEST 2: a threshold written as a percentage"
 # Test 3: thresholds that carry no usable number
 # =============================================================================
 echo "TEST 3: unusable thresholds fall back to the default"
-[ "$(run_guard 95 '')" = "trimmed" ] \
+[[ "$(run_guard 95 '')" = "trimmed" ]] \
   && print_result 0 "an empty threshold falls back to 85 and trims at 95%" \
   || print_result 1 "an empty threshold disabled the guard"
 
-[ "$(run_guard 95 'high')" = "trimmed" ] \
+[[ "$(run_guard 95 'high')" = "trimmed" ]] \
   && print_result 0 "a non-numeric threshold falls back to 85 and trims at 95%" \
   || print_result 1 "a non-numeric threshold disabled the guard"
 
-[ "$(run_guard 50 'high')" = "kept" ] \
+[[ "$(run_guard 50 'high')" = "kept" ]] \
   && print_result 0 "the fallback still respects the low-usage case" \
   || print_result 1 "the fallback trimmed when it should not have"
 
@@ -134,11 +134,11 @@ echo "TEST 3: unusable thresholds fall back to the default"
 # Test 4: an explicit threshold is honoured
 # =============================================================================
 echo "TEST 4: an explicit threshold is honoured"
-[ "$(run_guard 70 60)" = "trimmed" ] \
+[[ "$(run_guard 70 60)" = "trimmed" ]] \
   && print_result 0 "a lower threshold trims earlier" \
   || print_result 1 "threshold 60 should have trimmed at 70%"
 
-[ "$(run_guard 95 99)" = "kept" ] \
+[[ "$(run_guard 95 99)" = "kept" ]] \
   && print_result 0 "a higher threshold defers the trim" \
   || print_result 1 "threshold 99 should not have trimmed at 95%"
 
@@ -165,4 +165,4 @@ echo ""
 echo "=============================="
 echo "Results: $TESTS_PASSED passed, $TESTS_FAILED failed"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

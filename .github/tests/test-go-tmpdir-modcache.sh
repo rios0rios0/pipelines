@@ -16,7 +16,7 @@ PASSED=0
 
 echo "[test-go-tmpdir-modcache] testing Go module cache placement..." >&2
 
-if [ ! -f "$LIB" ]; then
+if [[ ! -f "$LIB" ]]; then
     echo "[test-go-tmpdir-modcache] FAIL: library not found at $LIB" >&2
     exit 1
 fi
@@ -34,9 +34,9 @@ resolve() {
     local workdir="$1" tmpdir="$2" home="$3" gopath="$4" gomodcache="$5" goflags="${6:--}"
     local prelude=""
 
-    [ "$gopath" = "-" ] && prelude="$prelude unset GOPATH;" || prelude="$prelude export GOPATH='$gopath';"
-    [ "$gomodcache" = "-" ] && prelude="$prelude unset GOMODCACHE;" || prelude="$prelude export GOMODCACHE='$gomodcache';"
-    [ "$goflags" = "-" ] && prelude="$prelude unset GOFLAGS;" || prelude="$prelude export GOFLAGS='$goflags';"
+    [[ "$gopath" = "-" ]] && prelude="$prelude unset GOPATH;" || prelude="$prelude export GOPATH='$gopath';"
+    [[ "$gomodcache" = "-" ]] && prelude="$prelude unset GOMODCACHE;" || prelude="$prelude export GOMODCACHE='$gomodcache';"
+    [[ "$goflags" = "-" ]] && prelude="$prelude unset GOFLAGS;" || prelude="$prelude export GOFLAGS='$goflags';"
 
     mkdir -p "$workdir"
     env -i PATH="$PATH" TMPDIR="$tmpdir" HOME="$home" sh -c "
@@ -54,7 +54,7 @@ resolve() {
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -145,13 +145,13 @@ mkdir -p "$SANDBOX/perm/pkg/mod/example.com/dep@v1.0.0"
 echo "package dep" > "$SANDBOX/perm/pkg/mod/example.com/dep@v1.0.0/dep.go"
 chmod 0400 "$SANDBOX/perm/pkg/mod/example.com/dep@v1.0.0/dep.go"
 chmod 0500 "$SANDBOX/perm/pkg/mod/example.com/dep@v1.0.0"
-if rm -rf "$SANDBOX/perm/pkg/mod" 2>/dev/null && [ ! -d "$SANDBOX/perm/pkg/mod" ]; then
+if rm -rf "$SANDBOX/perm/pkg/mod" 2>/dev/null && [[ ! -d "$SANDBOX/perm/pkg/mod" ]]; then
     fail "a Go-permissioned module cache resists rm -rf (premise of this library)"
 else
     pass "a Go-permissioned module cache resists rm -rf (premise of this library)"
 fi
 
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-tmpdir-modcache] all $PASSED module cache placement tests passed" >&2
 fi
 

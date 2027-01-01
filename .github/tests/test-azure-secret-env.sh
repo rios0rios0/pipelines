@@ -68,7 +68,7 @@ TESTS_FAILED=0
 assert_empty() {
   local description="$1"
   local output="$2"
-  if [ -z "$output" ]; then
+  if [[ -z "$output" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -138,17 +138,17 @@ GUARD_RESULT=""
 # An empty extraction is a FINDING, not a skip. Renaming the step or the job
 # would otherwise leave this assertion running against nothing at all and
 # passing for it -- the same silent-pass shape assertion 1 exists to prevent.
-if [ -z "$BODY" ]; then
+if [[ -z "$BODY" ]]; then
   GUARD_RESULT="could not extract the sca:safety step body -- the job or displayName moved, so the guard is unverified
 "
 fi
 # An unset variable arrives as the literal macro and must be discarded.
 ACTUAL="$(SAFETY_API_KEY='$(SAFETY_API_KEY)' sh -c "$PROBE")"
-[ -z "$ACTUAL" ] || GUARD_RESULT="${GUARD_RESULT}an undefined variable reached safety as '$ACTUAL'
+[[ -z "$ACTUAL" ]] || GUARD_RESULT="${GUARD_RESULT}an undefined variable reached safety as '$ACTUAL'
 "
 # A real key must survive untouched -- the entire point of the `env:` mapping.
 ACTUAL="$(SAFETY_API_KEY='fixture-token-placeholder' sh -c "$PROBE")"
-[ "$ACTUAL" = 'fixture-token-placeholder' ] || GUARD_RESULT="${GUARD_RESULT}a real key did not survive the guard (got '$ACTUAL')
+[[ "$ACTUAL" = 'fixture-token-placeholder' ]] || GUARD_RESULT="${GUARD_RESULT}a real key did not survive the guard (got '$ACTUAL')
 "
 assert_empty "the macro guard discards \$(SAFETY_API_KEY) and passes a real key" "$GUARD_RESULT"
 echo ""
@@ -157,5 +157,5 @@ echo "=============================="
 echo -e "Passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Failed: ${RED}${TESTS_FAILED}${NC}"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ] && echo -e "${GREEN}Azure DevOps secret-passing contract holds${NC}"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]] && echo -e "${GREEN}Azure DevOps secret-passing contract holds${NC}"
+[[ "$TESTS_FAILED" -eq 0 ]]

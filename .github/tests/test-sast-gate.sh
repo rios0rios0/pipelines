@@ -48,7 +48,7 @@ assert_true() {
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -101,7 +101,7 @@ make_fixture() {
   for tool in $TOOLS; do
     code=0
     for pair in $codes; do
-      [ "${pair%%=*}" = "$tool" ] && code="${pair##*=}"
+      [[ "${pair%%=*}" = "$tool" ]] && code="${pair##*=}"
     done
     mkdir -p "$fake/global/scripts/tools/$tool"
     {
@@ -249,7 +249,7 @@ for order in common-first fragment-first; do
     printf '\t@$(SCRIPTS_DIR)/global/scripts/languages/extra/run.sh\n'
   } > "$FX/pipelines/makefiles/extra.mk"
 
-  if [ "$order" = 'common-first' ]; then
+  if [[ "$order" = 'common-first' ]]; then
     printf 'SCRIPTS_DIR ?= %s\n-include $(SCRIPTS_DIR)/makefiles/common.mk\n-include $(SCRIPTS_DIR)/makefiles/extra.mk\nCODEQL_LANGUAGE ?= go\n' \
       "$FX/pipelines" > "$FX/project/Makefile"
   else
@@ -292,7 +292,7 @@ for order in common-first fragment-first; do
     printf '\t@echo "the fragment replaced the suite"\n'
   } > "$FX/pipelines/makefiles/override.mk"
 
-  if [ "$order" = 'common-first' ]; then
+  if [[ "$order" = 'common-first' ]]; then
     printf 'SCRIPTS_DIR ?= %s\n-include $(SCRIPTS_DIR)/makefiles/common.mk\n-include $(SCRIPTS_DIR)/makefiles/override.mk\nCODEQL_LANGUAGE ?= go\n' \
       "$FX/pipelines" > "$FX/project/Makefile"
   else
@@ -346,7 +346,7 @@ assert_true "common.mk still skips CodeQL cleanly when no language is configured
 echo ""
 echo "======================================"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
   exit 1
 fi

@@ -110,7 +110,7 @@ assert_main() {
   local expected="$2"
   local actual="$3"
 
-  if [ "$actual" = "$expected" ]; then
+  if [[ "$actual" = "$expected" ]]; then
     echo -e "${GREEN}PASS${NC} $description"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -209,4 +209,4 @@ assert_main "keeps a project's own .goreleaser.yaml" \
 echo ""
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -20,7 +20,7 @@ PASSED=0
 
 echo "[test-go-test-race] testing GO_TEST_RACE..." >&2
 
-if [ ! -f "$RUN_SH" ]; then
+if [[ ! -f "$RUN_SH" ]]; then
     echo "[test-go-test-race] FAIL: runner not found at $RUN_SH" >&2
     exit 1
 fi
@@ -39,7 +39,7 @@ fail() { EXIT_CODE=1; echo "[test-go-test-race] FAIL: $1" >&2; }
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -152,7 +152,7 @@ check "and coverage stays in count mode" "$(mode_of "$RACY")" "mode: count"
 
 echo "== unit: the unit phase runs -race, the integration phase does not ==" >&2
 run_runner "$RACY" unit GO_TEST_RACE=unit
-check "the run fails" "$([ "$RC" -ne 0 ] && echo failed || echo passed)" "failed"
+check "the run fails" "$([[ "$RC" -ne 0 ]] && echo failed || echo passed)" "failed"
 check "saying so before the tests" "$(said 'Race detector: on in the unit phase (GO_TEST_RACE=unit).')" "yes"
 check "on the race the detector reported" "$(said 'WARNING: DATA RACE')" "yes"
 check "in the unit test" "$(failed_test TestCountInTheUnitPhase)" "yes"
@@ -167,7 +167,7 @@ check "announced as the unit phase" "$(said 'Race detector: on in the unit phase
 
 echo "== all: both phases run -race ==" >&2
 run_runner "$RACY" all GO_TEST_RACE=all
-check "the run fails" "$([ "$RC" -ne 0 ] && echo failed || echo passed)" "failed"
+check "the run fails" "$([[ "$RC" -ne 0 ]] && echo failed || echo passed)" "failed"
 check "announced for both phases" "$(said 'Race detector: on in the unit and integration phases (GO_TEST_RACE=all).')" "yes"
 check "on the unit test and the integration test" \
     "$(failed_test TestCountInTheUnitPhase)/$(failed_test TestCountInTheIntegrationPhase)" "yes/yes"
@@ -184,11 +184,11 @@ check "with a warning naming the value" "$(said "GO_TEST_RACE='sometimes' is non
 
 echo "== no C compiler, or cgo off, fails before any test runs ==" >&2
 run_runner "$CLEAN" no-compiler GO_TEST_RACE=unit CC="$SANDBOX/no-such-compiler"
-check "a missing compiler fails the run" "$([ "$RC" -ne 0 ] && echo failed || echo passed)" "failed"
+check "a missing compiler fails the run" "$([[ "$RC" -ne 0 ]] && echo failed || echo passed)" "failed"
 check "naming the compiler it could not find" "$(said "the compiler '$SANDBOX/no-such-compiler' (go env CC) is not on PATH")" "yes"
 check "before the unit phase starts" "$(said 'PHASE 1: RUNNING UNIT TESTS')" "no"
 run_runner "$CLEAN" no-cgo GO_TEST_RACE=unit CGO_ENABLED=0
-check "cgo turned off fails the run" "$([ "$RC" -ne 0 ] && echo failed || echo passed)" "failed"
+check "cgo turned off fails the run" "$([[ "$RC" -ne 0 ]] && echo failed || echo passed)" "failed"
 check "saying cgo is off" "$(said '(CGO_ENABLED=0). Unset CGO_ENABLED or set it to 1')" "yes"
 check "before the unit phase starts" "$(said 'PHASE 1: RUNNING UNIT TESTS')" "no"
 

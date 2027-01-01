@@ -40,7 +40,7 @@ TESTS_FAILED=0
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -166,7 +166,7 @@ for kind in global scoped; do
   RECORD="$(scan "$PROJECT")"
 
   # then
-  [ "$(record_of "$RECORD" status)" = "0" ] || cat "$RECORD/output"
+  [[ "$(record_of "$RECORD" status)" = "0" ]] || cat "$RECORD/output"
   assert_equals "the scan succeeds" "0" "$(record_of "$RECORD" status)"
   assert_equals "the build sees GOPRIVATE" "$PRIVATE" "$(record_of "$RECORD" goprivate)"
   assert_equals "the build sees the URL rewrite" "$REWRITE_VALUE" "$(record_of "$RECORD" rewrite)"
@@ -212,7 +212,7 @@ for kind in global scoped; do
   ) > "$TEST_DIR/init.log" 2>&1 || STATUS=$?
 
   # then
-  [ "$STATUS" -eq 0 ] || cat "$TEST_DIR/init.log"
+  [[ "$STATUS" -eq 0 ]] || cat "$TEST_DIR/init.log"
   assert_equals "the init step succeeds" "0" "$STATUS"
   assert_equals "a later step, a process of its own, sees the URL rewrite" "$REWRITE_VALUE" \
     "$(GIT_CONFIG_GLOBAL="$TEST_DIR/job.gitconfig" git config --global --get-all "$REWRITE_KEY")"
@@ -265,4 +265,4 @@ fi
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -34,7 +34,7 @@ TESTS_FAILED=0
 
 assert_equal() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -76,8 +76,8 @@ new_dir() {
   : > "$TEST_DIR/$directory_name/.calls"
 }
 calls() { local directory_name="$1"; wc -l < "$TEST_DIR/$directory_name/.calls" | tr -d ' '; }
-sleeps() { if [ -f "$TEST_DIR/sleeps" ]; then paste -sd' ' "$TEST_DIR/sleeps"; else echo ''; fi; }
-total_sleep() { if [ -f "$TEST_DIR/sleeps" ]; then awk '{ s += $1 } END { print s + 0 }' "$TEST_DIR/sleeps"; else echo 0; fi; }
+sleeps() { if [[ -f "$TEST_DIR/sleeps" ]]; then paste -sd' ' "$TEST_DIR/sleeps"; else echo ''; fi; }
+total_sleep() { if [[ -f "$TEST_DIR/sleeps" ]]; then awk '{ s += $1 } END { print s + 0 }' "$TEST_DIR/sleeps"; else echo 0; fi; }
 
 # run_dirs [VAR=value...] -- <dir>...: one fresh shell that sets the defaults
 # once and inits each directory in a subshell, as the runners do. Prints one
@@ -85,7 +85,7 @@ total_sleep() { if [ -f "$TEST_DIR/sleeps" ]; then awk '{ s += $1 } END { print 
 run_dirs() {
   local -a vars=()
   local variable="$1"
-  while [ "$variable" != '--' ]; do
+  while [[ "$variable" != '--' ]]; do
     vars+=("$variable")
     shift
     variable="$1"
@@ -151,4 +151,4 @@ assert_equal "waiting 1 s, then 2 s" "1 2" "$(sleeps)"
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

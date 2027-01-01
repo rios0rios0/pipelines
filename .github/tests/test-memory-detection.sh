@@ -24,7 +24,7 @@ assert_equals() {
   local description="$1"
   local expected="$2"
   local actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -127,7 +127,7 @@ echo "CodeQL RAM budget (arithmetic mirrored from global/scripts/tools/codeql/ru
 codeql_budget_for() {
   local ceiling_mb="$1"
   local candidate=$((ceiling_mb * 75 / 100))
-  if [ "$candidate" -ge 2048 ]; then
+  if [[ "$candidate" -ge 2048 ]]; then
     echo "$candidate"
   fi
 }
@@ -144,7 +144,7 @@ assert_equals "a 1 GiB pod stays under the floor and leaves --ram unset" \
 echo ""
 echo "==================================="
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
-if [ "$TESTS_FAILED" -gt 0 ]; then
+if [[ "$TESTS_FAILED" -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
   exit 1
 fi

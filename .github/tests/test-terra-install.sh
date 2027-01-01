@@ -212,7 +212,7 @@ leaked_tokens() {
 
 assert_true "mikefarah/yq resolves, so the workflows can be read" "[ -n \"\$YQ\" ]"
 INSTALL_STEPS=0
-if [ -n "$YQ" ]; then
+if [[ -n "$YQ" ]]; then
   printf '%s\n' 'env:' '  GITHUB_TOKEN: x' 'jobs:' '  install:' '    env:' '      GITHUB_TOKEN: x' \
     '    steps:' '      - run: terra install' > "$WORK/leaky.yaml"
   assert_true "a token on the workflow and on the installing job is counted twice (canary)" \
@@ -226,12 +226,12 @@ if [ -n "$YQ" ]; then
       assert_true "$relative is readable YAML" "false"
       continue
     fi
-    [ -n "$steps" ] || continue
+    [[ -n "$steps" ]] || continue
     while IFS=$'\t' read -r job step token; do
       INSTALL_STEPS=$((INSTALL_STEPS + 1))
       # Compared here, not in the condition: `eval` would read the expression as a substitution.
       passes=false
-      [ "$token" = "$EXPECTED_TOKEN" ] && passes=true
+      [[ "$token" = "$EXPECTED_TOKEN" ]] && passes=true
       assert_true "$relative: '$step' in $job passes the job's token as GITHUB_TOKEN" "$passes"
     done <<< "$steps"
     assert_true "$relative: the token is set on those steps alone, not on their job or the workflow" \
@@ -342,4 +342,4 @@ echo ""
 echo "=== Summary ==="
 echo "Passed: $TESTS_PASSED"
 echo "Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

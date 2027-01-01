@@ -35,25 +35,25 @@ IFS=$'\n'
 # shellcheck disable=SC2206
 reports=(${TEST_RESULTS:-})
 for report in "${reports[@]}"; do
-  [ -f "$report" ] || continue
+  [[ -f "$report" ]] || continue
   number=$((number + 1))
   copy "$report" "tests/$number-$(basename "$report")"
   # What a test printed is in CDATA, and may look like anything.
-  if [ "${REPORTER:-}" = 'java-junit' ] \
+  if [[ "${REPORTER:-}" = 'java-junit' ]] \
     && awk 'BEGIN { RS = "]]>" } { sub(/<!\[CDATA\[.*/, "") } /<(failure|error)([ \t\n\/>]|$)/ { found = 1 } END { exit !found }' "$report"; then
     failed="$report"
   fi
 done
-[ "$number" -eq 0 ] || printf '%s\n' "${REPORTER:-}" > "$folder/reporter"
+[[ "$number" -eq 0 ]] || printf '%s\n' "${REPORTER:-}" > "$folder/reporter"
 
-if [ -f "${COVERAGE_SUMMARY:-}" ] && [ -f "${COVERAGE_FINAL:-}" ]; then
+if [[ -f "${COVERAGE_SUMMARY:-}" ]] && [[ -f "${COVERAGE_FINAL:-}" ]]; then
   copy "$COVERAGE_SUMMARY" 'coverage-summary.json'
   copy "$COVERAGE_FINAL" 'coverage-final.json'
 fi
-[ ! -f "${COVERAGE_MARKDOWN:-}" ] || copy "$COVERAGE_MARKDOWN" 'coverage.md'
+[[ ! -f "${COVERAGE_MARKDOWN:-}" ]] || copy "$COVERAGE_MARKDOWN" 'coverage.md'
 
 echo "Handed over $number test report(s)."
-if [ -n "$failed" ]; then
+if [[ -n "$failed" ]]; then
   echo "::error::$failed holds a failed test"
   exit 1
 fi

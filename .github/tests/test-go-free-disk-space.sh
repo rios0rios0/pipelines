@@ -136,7 +136,7 @@ done
 
 echo ""
 echo "Test 3: the removals run as root, through sudo -n -- which never waits for a password -- unless the job is root"
-if [ "$(id -u)" -eq 0 ]; then
+if [[ "$(id -u)" == 0 ]]; then
   assert_true "as root, no removal goes through sudo" "! grep -q '^sudo ' '$TEST_DIR/calls.log'"
 else
   assert_true "every removal goes through sudo -n" \
@@ -217,4 +217,4 @@ fi
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

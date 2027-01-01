@@ -46,7 +46,7 @@ TESTS_FAILED=0
 assert_empty() {
   local description="$1"
   local output="$2"
-  if [ -z "$output" ]; then
+  if [[ -z "$output" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -112,5 +112,5 @@ echo "=============================="
 echo -e "Passed: ${GREEN}${TESTS_PASSED}${NC}"
 echo -e "Failed: ${RED}${TESTS_FAILED}${NC}"
 echo "=============================="
-[ "$TESTS_FAILED" -eq 0 ] && echo -e "${GREEN}Azure DevOps step-name contract holds${NC}"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]] && echo -e "${GREEN}Azure DevOps step-name contract holds${NC}"
+[[ "$TESTS_FAILED" -eq 0 ]]

@@ -60,7 +60,7 @@ assert_true() {
 
 assert_equals() {
   local description="$1" expected="$2" actual="$3"
-  if [ "$expected" = "$actual" ]; then
+  if [[ "$expected" = "$actual" ]]; then
     echo -e "${GREEN}  PASS: $description${NC}"
     TESTS_PASSED=$((TESTS_PASSED + 1))
   else
@@ -198,7 +198,7 @@ go_module() {
   package="${path##*/}"
   mkdir -p "$dir" || return 1
   printf 'module %s\n\ngo 1.21\n' "$path" > "$dir/go.mod"
-  if [ -n "$import" ]; then
+  if [[ -n "$import" ]]; then
     printf 'package %s\n\nimport "%s"\n\n// V is the imported value.\nconst V = %s.V\n' "$package" "$import" "${import##*/}" > "$dir/$package.go"
   else
     printf 'package %s\n\n// V is one.\nconst V = 1\n' "$package" > "$dir/$package.go"
@@ -312,7 +312,7 @@ echo ""
 echo "Test 6: with no outside workspace, GOWORK is left as it was"
 PLAIN="$TEST_DIR/plain"
 go_module "$PLAIN" 'example.com/plain' || exit 1
-if [ -n "$(cd "$PLAIN" || exit 1; "${GO_ENV[@]}" go env GOWORK)" ]; then
+if [[ -n "$(cd "$PLAIN" || exit 1; "${GO_ENV[@]}" go env GOWORK)" ]]; then
   echo "  SKIP: a go.work above $TEST_DIR reaches every fixture here, so none of them is without one"
 else
   RECORD="$(run_scan "$PLAIN" go CI=true)"
@@ -527,4 +527,4 @@ assert_output "a nested go.work left unread is a warning annotation" \
 
 echo ""
 echo "Passed: $TESTS_PASSED, Failed: $TESTS_FAILED"
-[ "$TESTS_FAILED" -eq 0 ]
+[[ "$TESTS_FAILED" -eq 0 ]]

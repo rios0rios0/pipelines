@@ -17,7 +17,7 @@ PASSED=0
 
 echo "[test-go-coverage-report] testing the Cobertura report..." >&2
 
-if [ ! -f "$RUN_SH" ]; then
+if [[ ! -f "$RUN_SH" ]]; then
     echo "[test-go-coverage-report] FAIL: runner not found at $RUN_SH" >&2
     exit 1
 fi
@@ -36,7 +36,7 @@ fail() { EXIT_CODE=1; echo "[test-go-coverage-report] FAIL: $1" >&2; }
 check() {
     local description="$1" actual="$2" expected="$3"
 
-    if [ "$actual" = "$expected" ]; then
+    if [[ "$actual" = "$expected" ]]; then
         pass "$description"
     else
         fail "$description"
@@ -86,13 +86,13 @@ run_report() { # run_report <case> [GO_COVERAGE_IGNORE_GENERATED]
     local log="$SANDBOX/$case_name.log"
 
     rm -f "$MODULE/cobertura.xml" "$MODULE/coverage.txt"
-    if [ "$#" -gt 1 ]; then
+    if [[ "$#" -gt 1 ]]; then
         (cd "$MODULE" && GO_COVERAGE_IGNORE_GENERATED="$ignore_generated" "$RUN_SH") > "$log" 2>&1
     else
         (cd "$MODULE" && env -u GO_COVERAGE_IGNORE_GENERATED "$RUN_SH") > "$log" 2>&1
     fi
     local status=$?
-    if [ "$status" -ne 0 ]; then
+    if [[ "$status" -ne 0 ]]; then
         fail "the runner exited $status on the $case_name case"
         tail -20 "$log" >&2
     fi
@@ -154,7 +154,7 @@ for workflow in go go-docker go-flyio go-render; do
         "$(grep -cE '^ +coverage_ignore_generated: "?\$\{\{ inputs\.coverage_ignore_generated \}\}"?$' "$file")" "1"
 done
 
-if [ "$EXIT_CODE" -eq 0 ]; then
+if [[ "$EXIT_CODE" -eq 0 ]]; then
     echo "[test-go-coverage-report] all $PASSED checks passed" >&2
 fi
 exit "$EXIT_CODE"

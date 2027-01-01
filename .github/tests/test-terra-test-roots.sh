@@ -30,6 +30,8 @@ set -e
 # directory, so neither a developer's exported TERRA_TEST_ROOTS nor their real
 # provider cache can reach a case.
 
+EXITS_GREEN="exits 0"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUN_SH="$SCRIPTS_DIR/global/scripts/languages/terraform/terra-test/run.sh"
 TEST_ALL_SH="$SCRIPTS_DIR/global/scripts/languages/terraform/test-all/run.sh"
@@ -196,7 +198,7 @@ UNSET_RC=0
 UNSET_OUT="$(run_tier "$UNSET_REPO" "$RUN_SH" 2>&1)" || UNSET_RC=$?
 UNSET_TESTS="$UNSET_REPO/build/reports/terra-tests"
 
-assert_true "exits 0" "[ $UNSET_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $UNSET_RC -eq 0 ]"
 assert_true "runs the module" '[[ "$UNSET_OUT" == *"Testing modules/tested..."* ]]'
 assert_true "writes the module JUnit" "[ -f '$UNSET_TESTS/tested.xml' ]"
 assert_true "does not run the root module" '[[ "$UNSET_OUT" != *"Testing stacks/app"* ]]'
@@ -229,7 +231,7 @@ assert_true "precondition: a plain init cannot configure the root's backend" "[ 
 SET_RC=0
 SET_OUT="$(run_tier "$SET_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" || SET_RC=$?
 SET_REPORTS="$SET_REPO/build/reports"
-assert_true "exits 0" "[ $SET_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $SET_RC -eq 0 ]"
 assert_true "runs the root module" '[[ "$SET_OUT" == *"Testing stacks/app..."* ]]'
 assert_true "still runs the module" '[[ "$SET_OUT" == *"Testing modules/tested..."* ]]'
 assert_true "names the root's JUnit after its path" "[ -f '$SET_REPORTS/terra-tests/stacks_app.xml' ]"
@@ -260,7 +262,7 @@ ONLY_REPO="$TEST_DIR/roots-only"
 make_config "$ONLY_REPO/stacks/app" only_root pass
 ONLY_RC=0
 ONLY_OUT="$(run_tier "$ONLY_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" || ONLY_RC=$?
-assert_true "exits 0" "[ $ONLY_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $ONLY_RC -eq 0 ]"
 assert_true "does not print the skip" '[[ "$ONLY_OUT" != *"skipping terra-test"* ]]'
 assert_true "runs the root module" '[[ "$ONLY_OUT" == *"Testing stacks/app..."* ]]'
 assert_true "writes its JUnit" "[ -f '$ONLY_REPO/build/reports/terra-tests/stacks_app.xml' ]"
@@ -283,7 +285,7 @@ make_config "$BREADTH_REPO/stacks/app" breadth_root pass
 BREADTH_RC=0
 BREADTH_OUT="$(run_tier "$BREADTH_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" || BREADTH_RC=$?
 BREADTH_REPORTS="$BREADTH_REPO/build/reports"
-assert_true "exits 0" "[ $BREADTH_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $BREADTH_RC -eq 0 ]"
 assert_true "modules tested stays modules over modules" '[[ "$BREADTH_OUT" == *"modules tested   : 1/2 (50%)"* ]]'
 assert_true "the root's case still counts as a test case" '[[ "$BREADTH_OUT" == *"test cases       : 2 (passed=2"* ]]'
 assert_true "the JSON report counts modules only" \
@@ -299,7 +301,7 @@ make_config "$ALL_REPO/stacks/app" all_root pass
 ALL_RC=0
 ALL_OUT="$(run_tier "$ALL_REPO" "$TEST_ALL_SH" TERRA_TEST_ROOTS=stacks "$CI_TIERS" 2>&1)" || ALL_RC=$?
 ALL_MERGED="$ALL_REPO/build/reports/junit-terra-all.xml"
-assert_true "exits 0" "[ $ALL_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $ALL_RC -eq 0 ]"
 assert_true "runs tier 1" '[[ "$ALL_OUT" == *"=== Tier 1: terraform test (terra-test) ==="* ]]'
 assert_true "reports tier 1 as run" '[[ "$ALL_OUT" == *"tier 1 (terra-test)   : exit=0 (ran=1)"* ]]'
 assert_true "the merged JUnit carries the root's case" "grep -q 'name=\"all_root\"' '$ALL_MERGED'"
@@ -329,7 +331,7 @@ make_stray_test "$SELECT_REPO/stacks/vendored/.terraform/modules/dep/tests/dep.t
 make_stray_test "$SELECT_REPO/stacks/.terragrunt-cache/abc/def/stacks/app/tests/app.tftest.hcl"
 SELECT_RC=0
 SELECT_OUT="$(run_tier "$SELECT_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" || SELECT_RC=$?
-assert_true "exits 0" "[ $SELECT_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $SELECT_RC -eq 0 ]"
 assert_true "tests exactly one root" '[[ "$SELECT_OUT" == *"roots tested     : 1 "* ]]'
 assert_true "never treats a test file as a root" '[[ "$SELECT_OUT" != *"Testing stacks/app/tests"* ]]'
 assert_true "a root with only tests/e2e/ is not a root" '[[ "$SELECT_OUT" != *"Testing stacks/e2e-only"* ]]'
@@ -406,7 +408,7 @@ else
   cp "$LOCK_ROOT/.terraform.lock.hcl" "$TEST_DIR/lock.before"
   LOCK_RC=0
   LOCK_OUT="$(run_tier "$LOCK_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" || LOCK_RC=$?
-  assert_true "exits 0" "[ $LOCK_RC -eq 0 ]"
+  assert_true "$EXITS_GREEN" "[ $LOCK_RC -eq 0 ]"
   assert_true "leaves the committed lock file byte-for-byte as it was" \
     "cmp -s '$TEST_DIR/lock.before' '$LOCK_ROOT/.terraform.lock.hcl'"
   assert_true "installs the version the lock file pins" \
@@ -572,7 +574,7 @@ ACCEPT_OUT="$(run_tier "$ACCEPT_REPO" "$RUN_SH" TERRA_TEST_ROOTS=stacks 2>&1)" |
 ACCEPT_TESTS="$ACCEPT_REPO/build/reports/terra-tests"
 
 # then
-assert_true "exits 0" "[ $ACCEPT_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $ACCEPT_RC -eq 0 ]"
 assert_true "refuses neither" '[[ "$ACCEPT_OUT" != *"refusing"* && "$ACCEPT_OUT" != *"roots refused"* ]]'
 assert_true "runs the plan-only root" '[[ "$ACCEPT_OUT" == *"Testing stacks/plans..."* ]]'
 assert_true "its case passes" \
@@ -639,7 +641,7 @@ MODULE_OUT="$(run_tier "$MODULE_REPO" "$RUN_SH" TERRA_TEST_ROOTS=. 2>&1)" || MOD
 MODULE_TESTS="$MODULE_REPO/build/reports/terra-tests"
 
 # then
-assert_true "exits 0" "[ $MODULE_RC -eq 0 ]"
+assert_true "$EXITS_GREEN" "[ $MODULE_RC -eq 0 ]"
 assert_true "refuses nothing" '[[ "$MODULE_OUT" != *"refusing"* ]]'
 assert_true "runs the module as before" \
   "grep -q 'name=\"module_applies\"' '$MODULE_TESTS/applies.xml' && ! grep -q '<failure' '$MODULE_TESTS/applies.xml'"

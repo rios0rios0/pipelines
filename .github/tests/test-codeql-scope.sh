@@ -21,6 +21,8 @@
 #   * outside a git work tree the directory is scanned as it is, as it always was
 #   * run from a subdirectory of a repository, the copy is that subdirectory
 
+GO_MAIN_LINE='package main\n'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 RUN_SH="$SCRIPTS_DIR/global/scripts/tools/codeql/run.sh"
 TEST_DIR="$(mktemp -d)" || exit 1
@@ -150,16 +152,16 @@ make_repo() {
   local repo="$1"
   mkdir -p "$repo/dir with space" "$repo/.claude/worktrees/agent" "$repo/nested" || return 1
   printf 'module example.com/fixture\n' > "$repo/go.mod"
-  printf 'package main\n' > "$repo/main.go"
-  printf 'package main\n' > "$repo/gone.go"
-  printf 'package main\n' > "$repo/dir with space/-odd name.go"
+  printf "$GO_MAIN_LINE" > "$repo/main.go"
+  printf "$GO_MAIN_LINE" > "$repo/gone.go"
+  printf "$GO_MAIN_LINE" > "$repo/dir with space/-odd name.go"
   printf '.claude/worktrees/\nbuild/\n.codeql-db/\n' > "$repo/.gitignore"
   printf 'fixture-fingerprint:1\n' > "$repo/.codeql-false-positives"
   fixture_git -C "$repo" init -q || return 1
   fixture_git -C "$repo" add -A || return 1
   fixture_git -C "$repo" commit -q -m 'fixture' || return 1
   rm "$repo/gone.go"
-  printf 'package main\n' > "$repo/new.go"
+  printf "$GO_MAIN_LINE" > "$repo/new.go"
   printf 'module example.com/agent\n' > "$repo/.claude/worktrees/agent/go.mod"
   fixture_git -C "$repo/nested" init -q || return 1
   printf 'module example.com/nested\n' > "$repo/nested/go.mod"
@@ -277,7 +279,7 @@ echo ""
 echo "Test 7: outside a git work tree the directory is scanned as it is"
 PLAIN="$TEST_DIR/plain"
 mkdir -p "$PLAIN/.claude/worktrees/agent" || exit 1
-printf 'package main\n' > "$PLAIN/main.go"
+printf "$GO_MAIN_LINE" > "$PLAIN/main.go"
 printf 'module example.com/agent\n' > "$PLAIN/.claude/worktrees/agent/go.mod"
 printf 'fixture-fingerprint:1\n' > "$PLAIN/.codeql-false-positives"
 RECORD="$(run_scan "$PLAIN" GIT_CEILING_DIRECTORIES="$TEST_DIR")"
@@ -289,7 +291,7 @@ echo "Test 8: from a subdirectory of a repository, the copy is that subdirectory
 MONO="$TEST_DIR/mono"
 mkdir -p "$MONO/service" "$MONO/other" || exit 1
 printf 'module example.com/service\n' > "$MONO/service/go.mod"
-printf 'package main\n' > "$MONO/service/main.go"
+printf "$GO_MAIN_LINE" > "$MONO/service/main.go"
 printf 'module example.com/other\n' > "$MONO/other/go.mod"
 printf 'build/\n.codeql-db/\n' > "$MONO/.gitignore"
 printf 'fixture-fingerprint:1\n' > "$MONO/service/.codeql-false-positives"

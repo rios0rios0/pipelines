@@ -34,6 +34,11 @@
 #      input the guard takes, held by the Go check `internal/testsuites/releaseguard`, which is
 #      proven to fire on deliberate violations.
 
+REFUSED="deploy=false"
+BEHIND_ANSWER='{"status":"behind"}'
+RELEASED_NEWEST=$'deploy=true\nnewest=2.1.2'
+RELEASED="deploy=true"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 export SCRIPTS_DIR
 
@@ -182,51 +187,51 @@ assert_true "older: the verdict is also left in the report directory" \
   "grep -qx 'deploy=false' '$WORK_DIR/plain/build/reports/release-guard/verdict.txt'"
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.1.2 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "newest: is deployed" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+assert_equals "newest: is deployed" "$RELEASED_NEWEST" "$OUTPUTS"
 assert_equals "newest: reaches a verdict" "0" "$STATUS"
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=v2.1.2 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
 assert_equals "equal re-run: a tag of the newest release's precedence is deployed" $'deploy=true\nnewest=v2.1.2' "$OUTPUTS"
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.1.2 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"$'\n2.1.2'
-assert_equals "equal re-run: the newest tag pushed again is deployed" "deploy=true" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "equal re-run: the newest tag pushed again is deployed" "$RELEASED" "$(head -n 1 <<< "$OUTPUTS")"
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=release-2026-11 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "not SemVer: is deployed as before, compared with nothing" "deploy=true" "$OUTPUTS"
+assert_equals "not SemVer: is deployed as before, compared with nothing" "$RELEASED" "$OUTPUTS"
 # No RELEASE_GUARD_TAGS and no clone to list: the guard must not even try.
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=release-2026-11
 assert_equals "not SemVer: lists no tags at all, so it needs no remote" "0" "$STATUS"
-assert_equals "not SemVer: ...and still deploys" "deploy=true" "$OUTPUTS"
+assert_equals "not SemVer: ...and still deploys" "$RELEASED" "$OUTPUTS"
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=1.0.0 RELEASE_GUARD_TAGS=$'latest\nnightly'
 assert_equals "no SemVer tag in the repository: the first release is deployed" $'deploy=true\nnewest=1.0.0' "$OUTPUTS"
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS" RELEASE_GUARD_ALLOW_ROLLBACK=true
-assert_equals "rollback: an older tag is deployed when the rollback input is set" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+assert_equals "rollback: an older tag is deployed when the rollback input is set" "$RELEASED_NEWEST" "$OUTPUTS"
 assert_true "rollback: the summary records that it rolled back on purpose" "grep -q 'rolling back on purpose' <<< \"\$SUMMARY\""
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS" RELEASE_GUARD_ALLOW_ROLLBACK=True
-assert_equals "rollback: Azure DevOps' 'True' spelling is honoured" "deploy=true" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "rollback: Azure DevOps' 'True' spelling is honoured" "$RELEASED" "$(head -n 1 <<< "$OUTPUTS")"
 for value in false ture 'yes please' ''; do
   run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS" RELEASE_GUARD_ALLOW_ROLLBACK="$value"
-  assert_equals "rollback: '$value' is not a rollback, so the older tag is refused" "deploy=false" "$(head -n 1 <<< "$OUTPUTS")"
+  assert_equals "rollback: '$value' is not a rollback, so the older tag is refused" "$REFUSED" "$(head -n 1 <<< "$OUTPUTS")"
 done
 
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.0.0-rc.1 RELEASE_GUARD_TAGS=$'1.9.0\n2.0.0'
-assert_equals "pre-release: a release candidate after its release is older" "deploy=false" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "pre-release: a release candidate after its release is older" "$REFUSED" "$(head -n 1 <<< "$OUTPUTS")"
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=2.0.0 RELEASE_GUARD_TAGS=$'1.9.0\n2.0.0-rc.1'
-assert_equals "pre-release: a release after its release candidate is newest" "deploy=true" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "pre-release: a release after its release candidate is newest" "$RELEASED" "$(head -n 1 <<< "$OUTPUTS")"
 
 run_guard "$WORK_DIR/plain" GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main
-assert_equals "a branch run: nothing to compare, so it deploys" "deploy=true" "$OUTPUTS"
+assert_equals "a branch run: nothing to compare, so it deploys" "$RELEASED" "$OUTPUTS"
 assert_equals "a branch run: needs no remote" "0" "$STATUS"
 
 run_guard "$WORK_DIR/plain" GITHUB_REF_TYPE=tag GITHUB_REF_NAME=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "GitHub Actions: the run's own tag is judged" "deploy=false" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "GitHub Actions: the run's own tag is judged" "$REFUSED" "$(head -n 1 <<< "$OUTPUTS")"
 run_guard "$WORK_DIR/plain" CI_COMMIT_TAG=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "GitLab CI: the pipeline's tag is judged" "deploy=false" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "GitLab CI: the pipeline's tag is judged" "$REFUSED" "$(head -n 1 <<< "$OUTPUTS")"
 run_guard "$WORK_DIR/plain" BUILD_SOURCEBRANCH=refs/tags/2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "Azure DevOps: the build's tag is judged" "deploy=false" "$(head -n 1 <<< "$OUTPUTS")"
+assert_equals "Azure DevOps: the build's tag is judged" "$REFUSED" "$(head -n 1 <<< "$OUTPUTS")"
 run_guard "$WORK_DIR/plain" BUILD_SOURCEBRANCH=refs/heads/main
-assert_equals "Azure DevOps: a branch build deploys" "deploy=true" "$OUTPUTS"
+assert_equals "Azure DevOps: a branch build deploys" "$RELEASED" "$OUTPUTS"
 
 run_guard "$WORK_DIR/plain" GITHUB_ACTIONS=true RELEASE_GUARD_TAG=2.1.0 RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
 assert_true "GitHub Actions: a refusal is a warning annotation on the run" \
@@ -240,7 +245,7 @@ assert_true "a caller's own rollback hint replaces the default one" \
 # A name this guard cannot order may hold anything; none of it may reach `$GITHUB_OUTPUT`, where a
 # newline would add an output of its own, or close the summary's code span.
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG=$'x\ndeploy=false' RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
-assert_equals "the judged name never reaches the outputs, so it cannot inject one" "deploy=true" "$OUTPUTS"
+assert_equals "the judged name never reaches the outputs, so it cannot inject one" "$RELEASED" "$OUTPUTS"
 run_guard "$WORK_DIR/plain" RELEASE_GUARD_TAG='release`x' RELEASE_GUARD_TAGS="$INCIDENT_TAGS"
 assert_true "a backtick in an unordered name is dropped from the summary" \
   "grep -q '\`releasex\`' <<< \"\$SUMMARY\""
@@ -270,7 +275,7 @@ git "${FIXTURE_GIT[@]}" clone -q "$REMOTE" "$CLONE" || exit 1
 run_guard "$CLONE" RELEASE_GUARD_TAG=2.1.0
 assert_equals "remote: older is NOT deployed" $'deploy=false\nnewest=2.1.2' "$OUTPUTS"
 run_guard "$CLONE" RELEASE_GUARD_TAG=2.1.2
-assert_equals "remote: newest is deployed" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+assert_equals "remote: newest is deployed" "$RELEASED_NEWEST" "$OUTPUTS"
 
 # A newer release that reached the remote after the clone was made: the clone's own tags would
 # approve 2.1.2, which is no longer the newest.
@@ -326,7 +331,7 @@ run_branch_guard() {
 for relation in identical behind; do
   run_branch_guard 2.1.2 200 "{\"status\":\"$relation\"}"
   assert_equals "'$relation': the commit is in the default branch, so the newest tag is deployed" \
-    $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+    "$RELEASED_NEWEST" "$OUTPUTS"
 done
 assert_true "GitHub is asked about the BRANCH, never a tag named like it, and for no changed file" \
   "grep -qF 'https://api.github.com/repos/example-org/app/compare/refs/heads/main...$FIXTURE_SHA?per_page=1&page=2' '$STUB_RECORD/argv'"
@@ -336,23 +341,23 @@ assert_true "the token goes to curl on stdin, never on its command line" \
 for relation in ahead diverged; do
   run_branch_guard 2.1.2 200 "{\"status\":\"$relation\"}" GITHUB_ACTIONS=true
   assert_equals "'$relation': the commit is outside the default branch, so even the newest tag is NOT deployed" \
-    "deploy=false" "$OUTPUTS"
+    "$REFUSED" "$OUTPUTS"
   assert_equals "'$relation': ...which is a verdict, not a failure" "0" "$STATUS"
 done
 assert_true "outside: the summary and a warning annotation say why" \
   "grep -q 'is not in \`main\`' <<< \"\$SUMMARY\" && grep -q '^::warning title=Release guard::the tagged commit' <<< \"\$OUT\""
 run_branch_guard release-2026-11 200 '{"status":"diverged"}'
-assert_equals "outside: a tag that names no version is refused too" "deploy=false" "$OUTPUTS"
+assert_equals "outside: a tag that names no version is refused too" "$REFUSED" "$OUTPUTS"
 run_branch_guard 2.1.0 200 '{"status":"diverged"}' RELEASE_GUARD_ALLOW_ROLLBACK=true
-assert_equals "outside: a rollback asked for on purpose is refused too" "deploy=false" "$OUTPUTS"
+assert_equals "outside: a rollback asked for on purpose is refused too" "$REFUSED" "$OUTPUTS"
 
-run_branch_guard 2.1.0 200 '{"status":"behind"}' RELEASE_GUARD_ALLOW_ROLLBACK=true
-assert_equals "inside: a rollback to an older release of the default branch is deployed" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
-run_branch_guard 2.1.0 200 '{"status":"behind"}'
+run_branch_guard 2.1.0 200 "$BEHIND_ANSWER" RELEASE_GUARD_ALLOW_ROLLBACK=true
+assert_equals "inside: a rollback to an older release of the default branch is deployed" "$RELEASED_NEWEST" "$OUTPUTS"
+run_branch_guard 2.1.0 200 "$BEHIND_ANSWER"
 assert_equals "inside: an older tag is still refused without a rollback" $'deploy=false\nnewest=2.1.2' "$OUTPUTS"
-run_branch_guard release-2026-11 200 '{"status":"behind"}'
-assert_equals "inside: a tag that names no version is deployed as before" "deploy=true" "$OUTPUTS"
-run_branch_guard 2.1.2 200 '{"status":"behind"}' RELEASE_GUARD_DEFAULT_BRANCH=release/next
+run_branch_guard release-2026-11 200 "$BEHIND_ANSWER"
+assert_equals "inside: a tag that names no version is deployed as before" "$RELEASED" "$OUTPUTS"
+run_branch_guard 2.1.2 200 "$BEHIND_ANSWER" RELEASE_GUARD_DEFAULT_BRANCH=release/next
 assert_true "a slash in the branch's name stays inside its path segment" \
   "grep -qF 'compare/refs/heads/release%2Fnext...' '$STUB_RECORD/argv'"
 
@@ -370,19 +375,19 @@ for answer in '' 'not json' '{}' '[]' '{"status":null}' '{"status":"404"}'; do
   no_verdict "GitHub's answer is '$answer'"
 done
 for missing in RELEASE_GUARD_DEFAULT_BRANCH GITHUB_REPOSITORY GITHUB_SHA; do
-  run_branch_guard 2.1.2 200 '{"status":"behind"}' "$missing="
+  run_branch_guard 2.1.2 200 "$BEHIND_ANSWER" "$missing="
   no_verdict "$missing is empty"
 done
-run_branch_guard 2.1.2 200 '{"status":"behind"}' RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH=ture
+run_branch_guard 2.1.2 200 "$BEHIND_ANSWER" RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH=ture
 no_verdict "a typo in the flag does not switch it off"
 
 for value in false ''; do
   run_branch_guard 2.1.2 200 '{"status":"diverged"}' RELEASE_GUARD_REQUIRE_DEFAULT_BRANCH="$value"
-  assert_equals "off ('$value'): a tag outside the default branch is deployed as before" $'deploy=true\nnewest=2.1.2' "$OUTPUTS"
+  assert_equals "off ('$value'): a tag outside the default branch is deployed as before" "$RELEASED_NEWEST" "$OUTPUTS"
   assert_true "off ('$value'): ...and GitHub is not asked" "[[ ! -e '$STUB_RECORD/argv' ]]"
 done
 run_branch_guard '' 200 '{"status":"diverged"}' GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main
-assert_equals "a branch run is deployed as before" "deploy=true" "$OUTPUTS"
+assert_equals "a branch run is deployed as before" "$RELEASED" "$OUTPUTS"
 assert_true "a branch run: GitHub is not asked" "[[ ! -e '$STUB_RECORD/argv' ]]"
 echo ""
 

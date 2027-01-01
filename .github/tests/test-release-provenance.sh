@@ -34,6 +34,8 @@
 #      the whole run at startup), and only `go-binary.yaml` asks the release step for a draft.
 set -euo pipefail
 
+PUBLIC_REPOSITORY='public'
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 STATE="$REPO_ROOT/global/scripts/shared/release-state.sh"
 PUBLISH="$REPO_ROOT/global/scripts/shared/release-publish.sh"
@@ -510,7 +512,7 @@ run_script "$GATE" REPOSITORY_VISIBILITY='internal' ACTIONS_ID_TOKEN_REQUEST_URL
 assert_true "an internal repository does not attest" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=false'"
 
 answers
-run_script "$GATE" REPOSITORY_VISIBILITY='public'
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY"
 assert_equals "a job without an OIDC token does not attest, and does not fail" '0' "$RUN_EXIT"
 assert_true "...decided as attest=false" "wrote 'attest=false'"
 assert_true "...in a notice naming both grants a caller adds" \
@@ -518,7 +520,7 @@ assert_true "...in a notice naming both grants a caller adds" \
 assert_equals "...without a request" '0' "$(calls)"
 
 answers "403 $PROBE_FORBIDDEN"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_equals "an OIDC token without leave to store attestations does not attest, and does not fail" '0' "$RUN_EXIT"
 assert_true "...decided as attest=false" "wrote 'attest=false'"
 assert_true "...in a notice naming the HTTP 403" "said '::notice::' && said 'HTTP 403'"
@@ -527,15 +529,15 @@ assert_equals "...asked with an empty body the API cannot store" \
 assert_true "...the token kept off argv" "! grep -q 'sentinel-token-7c2e' '$STUB_LOG.argv'"
 
 answers "422 $PROBE_INVALID"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a public repository whose job holds both grants attests" "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true'"
 
 answers "400 -"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a 400 to the probe is leave too: the body was refused, not the token" "wrote 'attest=true'"
 
 answers "500 -" "500 -" "500 -"
-run_script "$GATE" REPOSITORY_VISIBILITY='public' ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
+run_script "$GATE" REPOSITORY_VISIBILITY="$PUBLIC_REPOSITORY" ACTIONS_ID_TOKEN_REQUEST_URL="$OIDC"
 assert_true "a probe that says neither yes nor no attests, so a failure is the attestation step's" \
   "[[ $RUN_EXIT -eq 0 ]] && wrote 'attest=true' && said 'neither yes nor no'"
 

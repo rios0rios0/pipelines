@@ -41,6 +41,9 @@
 # end to end -- a planted finding failing the gate, a clean project passing it -- sources this file
 # and runs `codeql_job_script`, so it runs exactly the commands asserted on here.
 
+YAML_GLOB='*.yaml'
+RULER="================================"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 
 SHARED_JOB_FILE='gitlab/global/stages/20-security/codeql.yaml'
@@ -351,22 +354,22 @@ named_nodes() {
       [[ "$value" == *'$'* ]] && continue
       [[ "$value" =~ ^((docker\.io/)?library/)?node:(.*)$ ]] && printf '%s: %s\n' "${file#"$SCRIPTS_DIR/"}" "${BASH_REMATCH[3]}"
     done < <("$YQ" eval '.. | select(tag == "!!map") | select(has("image")) | .image | ((select(tag == "!!map") | .name) // .) | select(tag == "!!str")' "$file" 2> /dev/null)
-  done < <(find "$SCRIPTS_DIR/gitlab" -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/gitlab" -name "$YAML_GLOB" -type f | sort)
   while IFS= read -r file; do
     while IFS= read -r value; do
       [[ -n "$value" && "$value" != *'$'* ]] && printf '%s: %s\n' "${file#"$SCRIPTS_DIR/"}" "$value"
     done < <("$YQ" eval '.. | select(tag == "!!map") | select(.task == "UseNode@1" or .task == "NodeTool@0") | .inputs | (.version // .versionSpec) | select(tag == "!!str")' "$file" 2> /dev/null)
-  done < <(find "$SCRIPTS_DIR/azure-devops" -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/azure-devops" -name "$YAML_GLOB" -type f | sort)
   while IFS= read -r file; do
     while IFS= read -r value; do
       [[ -n "$value" && "$value" != *'$'* ]] && printf '%s: %s\n' "${file#"$SCRIPTS_DIR/"}" "$value"
     done < <("$YQ" eval '.. | select(tag == "!!map") | select((.uses // "") | test("^actions/setup-node@")) | .with."node-version" | select(tag == "!!str")' "$file" 2> /dev/null)
-  done < <(find "$SCRIPTS_DIR/github" "$SCRIPTS_DIR/.github/workflows" -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/github" "$SCRIPTS_DIR/.github/workflows" -name "$YAML_GLOB" -type f | sort)
   while IFS= read -r file; do
     while IFS= read -r value; do
       [[ -n "$value" && "$value" != *'$'* ]] && printf '%s: %s\n' "${file#"$SCRIPTS_DIR/"}" "$value"
     done < <("$YQ" eval '((.on.workflow_call.inputs // {}), (.inputs // {})) | to_entries | .[] | select(.key | test("node")) | .value.default | select((tag == "!!str") or (tag == "!!int"))' "$file" 2> /dev/null)
-  done < <(find "$SCRIPTS_DIR/github" "$SCRIPTS_DIR/.github/workflows" -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/github" "$SCRIPTS_DIR/.github/workflows" -name "$YAML_GLOB" -type f | sort)
 }
 
 # image_facts <image> -- `<libc>|<carries>` from IMAGE_FACTS, or nothing when no row matches.
@@ -563,9 +566,9 @@ main() {
   codeql_runtime_setup || exit 1
   trap codeql_runtime_teardown EXIT
 
-  echo "================================"
+  echo "$RULER"
   echo "CodeQL runtime"
-  echo "================================"
+  echo "$RULER"
 
   # -------------------------------------------------------------------------
   echo ""
@@ -615,7 +618,7 @@ main() {
     IFS='|' read -r _ language build_mode needs <<< "$found_row"
     covered="${covered}${stage}"$'\n'
     check_template "$template" "$stage" "$language" "$build_mode" "$needs"
-  done < <(find "$SCRIPTS_DIR/gitlab" -mindepth 2 -maxdepth 2 -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/gitlab" -mindepth 2 -maxdepth 2 -name "$YAML_GLOB" -type f | sort)
 
   # -------------------------------------------------------------------------
   echo ""
@@ -745,7 +748,7 @@ STUB
   while IFS= read -r azure_stage; do
     azure_stage="${azure_stage#"$SCRIPTS_DIR/"}"
     grep -qxF "$azure_stage" <<< "$azure_stages" || unlisted="${unlisted}${azure_stage}"$'\n'
-  done < <(grep -rlE "template: '[./]*global/stages/20-security/codeql\.yaml'" "$SCRIPTS_DIR/azure-devops" --include='*.yaml' | sort)
+  done < <(grep -rlE "template: '[./]*global/stages/20-security/codeql\.yaml'" "$SCRIPTS_DIR/azure-devops" --include="$YAML_GLOB" | sort)
   assert_empty "every Azure DevOps stage that runs CodeQL has a row in AZURE_TOOLCHAINS" "$unlisted"
 
   # -------------------------------------------------------------------------
@@ -808,7 +811,7 @@ STUB
       facts="$(image_facts "$named")"
       carries "${facts#*|}" debian11 && debian11="${debian11}${file#"$SCRIPTS_DIR/"}: ${named}"$'\n'
     done < <("$YQ" eval '.. | select(tag == "!!map") | select(has("image")) | .image | ((select(tag == "!!map") | .name) // .) | select(tag == "!!str")' "$file" 2> /dev/null)
-  done < <(find "$SCRIPTS_DIR/gitlab" -name '*.yaml' -type f | sort)
+  done < <(find "$SCRIPTS_DIR/gitlab" -name "$YAML_GLOB" -type f | sort)
   assert_empty "no GitLab CI template names a Debian 11 image" "$debian11"
 
   # -------------------------------------------------------------------------
@@ -859,14 +862,14 @@ STUB
   assert_empty "...and none is past its end of life on $NODE_EOL_TODAY" "$ended_lines"
 
   echo ""
-  echo "================================"
+  echo "$RULER"
   echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
   if [[ $TESTS_FAILED -gt 0 ]]; then
     echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
-    echo "================================"
+    echo "$RULER"
     exit 1
   fi
-  echo "================================"
+  echo "$RULER"
   echo -e "${GREEN}CodeQL runs where every extractor can${NC}"
 }
 

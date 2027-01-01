@@ -9,6 +9,8 @@
 
 set -euo pipefail
 
+IGNORED_ISSUES_KEY='multicriteria'
+
 echo "=== Testing SonarQube Auto-Derivation Logic ==="
 echo ""
 
@@ -511,7 +513,7 @@ if grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.ruleKey=githubactions:S7637' 
    grep -q 'Accepting .github/workflows/default.yaml for githubactions:S7637: all 2 uses: references' "$(run_log "$props")"; then
   print_result 0 "fp1 ignore rule written for .github/workflows/default.yaml and logged with its reason"
 else
-  print_result 1 "first-party workflow not accepted (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo "$MISSING"); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
+  print_result 1 "first-party workflow not accepted (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo "$MISSING"); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -528,7 +530,7 @@ if ! grep -q 'sonar.issue.ignore.multicriteria' "$props" && \
    grep -q "Keeping githubactions:S7637 findings in .github/workflows/default.yaml: 'actions/checkout@v4' is neither first-party, local nor pinned to a commit SHA" "$(run_log "$props")"; then
   print_result 0 "no ignore rule written; the log names actions/checkout@v4 as the blocker"
 else
-  print_result 1 "file with an unpinned third-party action was accepted (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
+  print_result 1 "file with an unpinned third-party action was accepted (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -548,7 +550,7 @@ if grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.resourceKey=.github/workflows
    grep -q 'Accepting .github/workflows/default.yaml for githubactions:S7637: all 4 uses: references' "$(run_log "$props")"; then
   print_result 0 "quoted, commented SHA pin and local action accepted alongside first-party references"
 else
-  print_result 1 "SHA-pinned third-party action rejected (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
+  print_result 1 "SHA-pinned third-party action rejected (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -570,7 +572,7 @@ if [[ "$(count_key sonar.issue.ignore.multicriteria "$props")" == 1 ]] && \
    grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.ruleKey=githubactions:S7637' "$props"; then
   print_result 0 "single list line reads e1,fp1 and the e1 entries survive"
 else
-  print_result 1 "multicriteria list not merged (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'))"
+  print_result 1 "multicriteria list not merged (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -584,7 +586,7 @@ if ! grep -q 'sonar.issue.ignore.multicriteria' "$props" && \
    grep -q 'No first-party owner known' "$(run_log "$props")"; then
   print_result 0 "no ignore rule without SONAR_FIRST_PARTY_OWNERS or GITHUB_REPOSITORY"
 else
-  print_result 1 "ignore rule written without a known owner (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'))"
+  print_result 1 "ignore rule written without a known owner (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -605,7 +607,7 @@ if [[ "$control_rejected" = "yes" ]] && \
    grep -q 'Trusting first-party owners for githubactions:S7637: Acme, rios0rios0' "$(run_log "$props")"; then
   print_result 0 "acme/... rejected under owner 'other', accepted once SONAR_FIRST_PARTY_OWNERS lists Acme (case-insensitively)"
 else
-  print_result 1 "SONAR_FIRST_PARTY_OWNERS not honoured (control rejected: $control_rejected; contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'))"
+  print_result 1 "SONAR_FIRST_PARTY_OWNERS not honoured (control rejected: $control_rejected; contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -639,7 +641,7 @@ if grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.resourceKey=.github/actions/s
    grep -q "Keeping githubactions:S7637 findings in .github/workflows/release.yml: 'actions/setup-go@v5'" "$(run_log "$props")"; then
   print_result 0 "composite action and clean workflow accepted; the workflow with actions/setup-go@v5 kept its findings"
 else
-  print_result 1 "per-file decision wrong (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
+  print_result 1 "per-file decision wrong (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'); log: $(grep 'S7637' "$(run_log "$props")" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================
@@ -660,7 +662,7 @@ if grep -Fxq 'sonar.issue.ignore.multicriteria.fp1.ruleKey=go:S1192' "$props" &&
    [[ "$(count_key sonar.issue.ignore.multicriteria "$props")" == 1 ]]; then
   print_result 0 "repository's fp1 kept, the derived rule became fp2, list normalized to fp1,fp2"
 else
-  print_result 1 "id collision or list not normalized (contents: $(grep 'multicriteria' "$props" 2>/dev/null || echo 'none'))"
+  print_result 1 "id collision or list not normalized (contents: $(grep "$IGNORED_ISSUES_KEY" "$props" 2>/dev/null || echo 'none'))"
 fi
 
 # =============================================================================

@@ -11,6 +11,8 @@
 
 set -euo pipefail
 
+TRIMMED="trimmed"
+
 echo "=== Testing the Go build-cache disk guard ==="
 echo ""
 
@@ -81,14 +83,14 @@ run_guard() {
       sh "$TRIM_SCRIPT" 2>&1)" || { echo "script-failed: $output"; return; }
   fi
 
-  if grep -q CLEANED "$TRIM_LOG"; then echo "trimmed"; else echo "kept"; fi
+  if grep -q CLEANED "$TRIM_LOG"; then echo "$TRIMMED"; else echo "kept"; fi
 }
 
 # =============================================================================
 # Test 1: the default threshold
 # =============================================================================
 echo "TEST 1: the default threshold (85%)"
-[[ "$(run_guard 95)" = "trimmed" ]] \
+[[ "$(run_guard 95)" = "$TRIMMED" ]] \
   && print_result 0 "95% used trims the build cache" \
   || print_result 1 "95% used should have trimmed"
 
@@ -96,7 +98,7 @@ echo "TEST 1: the default threshold (85%)"
   && print_result 0 "50% used keeps both caches" \
   || print_result 1 "50% used should have kept both caches"
 
-[[ "$(run_guard 85)" = "trimmed" ]] \
+[[ "$(run_guard 85)" = "$TRIMMED" ]] \
   && print_result 0 "exactly at the threshold trims (>=, not >)" \
   || print_result 1 "85% used should have trimmed"
 
@@ -106,7 +108,7 @@ echo "TEST 1: the default threshold (85%)"
 echo "TEST 2: a threshold written as a percentage"
 # `85%` is the expected mistake, since the option is documented as a percent. Unsanitised it
 # aborts the comparison, so the guard silently never fires.
-[[ "$(run_guard 95 '85%')" = "trimmed" ]] \
+[[ "$(run_guard 95 '85%')" = "$TRIMMED" ]] \
   && print_result 0 "'85%' is read as 85 and still trims at 95%" \
   || print_result 1 "'85%' silently disabled the guard"
 
@@ -118,11 +120,11 @@ echo "TEST 2: a threshold written as a percentage"
 # Test 3: thresholds that carry no usable number
 # =============================================================================
 echo "TEST 3: unusable thresholds fall back to the default"
-[[ "$(run_guard 95 '')" = "trimmed" ]] \
+[[ "$(run_guard 95 '')" = "$TRIMMED" ]] \
   && print_result 0 "an empty threshold falls back to 85 and trims at 95%" \
   || print_result 1 "an empty threshold disabled the guard"
 
-[[ "$(run_guard 95 'high')" = "trimmed" ]] \
+[[ "$(run_guard 95 'high')" = "$TRIMMED" ]] \
   && print_result 0 "a non-numeric threshold falls back to 85 and trims at 95%" \
   || print_result 1 "a non-numeric threshold disabled the guard"
 
@@ -134,7 +136,7 @@ echo "TEST 3: unusable thresholds fall back to the default"
 # Test 4: an explicit threshold is honoured
 # =============================================================================
 echo "TEST 4: an explicit threshold is honoured"
-[[ "$(run_guard 70 60)" = "trimmed" ]] \
+[[ "$(run_guard 70 60)" = "$TRIMMED" ]] \
   && print_result 0 "a lower threshold trims earlier" \
   || print_result 1 "threshold 60 should have trimmed at 70%"
 

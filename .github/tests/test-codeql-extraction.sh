@@ -34,6 +34,9 @@
 # the steps after it the GOWORK `run.sh` would use. The composite's step order and flags are held
 # by `make test ONLY=codeql-gate`.
 
+EXIT_GREEN="exit=0"
+EXIT_RED="exit=1"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 RUN_SH="$SCRIPTS_DIR/global/scripts/tools/codeql/run.sh"
 EXTRACTION="$SCRIPTS_DIR/global/scripts/tools/codeql/extraction.sh"
@@ -419,12 +422,12 @@ report "$REPORTS/one/actions.sarif" none '' actions
 report "$REPORTS/one/text.sarif" text
 printf 'not json\n' > "$REPORTS/one/broken.sarif"
 OUT="$(extract "$REPORTS/one/go.sarif")"
-assert_equals "a report with code passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a report with code passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...named by its file" "CodeQL extracted 7 line(s) of go code." "$OUT"
 OUT="$(extract --language javascript-typescript "$REPORTS/one/go.sarif")"
 assert_output "--language names it instead" "CodeQL extracted 7 line(s) of javascript-typescript code." "$OUT"
 OUT="$(extract "$REPORTS/one/python.sarif")"
-assert_equals "a report that says 0 fails" "exit=1" "$(status_of "$OUT")"
+assert_equals "a report that says 0 fails" "$EXIT_RED" "$(status_of "$OUT")"
 assert_output "...against what was counted" \
   "ERROR: CodeQL extracted no python code: the database holds 0 lines of it, of the 3 counted under the source root" "$OUT"
 assert_output "...listing what the extractor reported" "  - Extraction failed with error fixture" "$OUT"
@@ -435,29 +438,29 @@ for case_ in "actions.sarif|carries no lines-of-code metric for 'actions'" \
   name="${case_%%|*}"
   message="${case_#*|}"
   OUT="$(extract "$REPORTS/one/$name")"
-  assert_equals "$name: only a warning" "exit=0" "$(status_of "$OUT")"
+  assert_equals "$name: only a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
   assert_output "$name: ...saying why" "WARNING: " "$OUT"
   assert_output "$name: ...$message" "$message" "$OUT"
   OUT="$(extract --strict "$REPORTS/one/$name")"
-  assert_equals "$name: --strict fails" "exit=1" "$(status_of "$OUT")"
+  assert_equals "$name: --strict fails" "$EXIT_RED" "$(status_of "$OUT")"
   assert_output "$name: ...as an error" "ERROR: " "$OUT"
 done
 OUT="$(extract "")"
-assert_equals "no report named is a warning" "exit=0" "$(status_of "$OUT")"
+assert_equals "no report named is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...that says so" "WARNING: no SARIF report was named" "$OUT"
 OUT="$(extract "$REPORTS/empty")"
-assert_equals "a directory with no report is a warning" "exit=0" "$(status_of "$OUT")"
-assert_equals "...and an error under --strict" "exit=1" "$(status_of "$(extract --strict "$REPORTS/empty")")"
+assert_equals "a directory with no report is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
+assert_equals "...and an error under --strict" "$EXIT_RED" "$(status_of "$(extract --strict "$REPORTS/empty")")"
 report "$REPORTS/mixed/go.sarif" 5
 report "$REPORTS/mixed/actions.sarif" none '' actions
 OUT="$(extract "$REPORTS/mixed")"
-assert_equals "a directory of a report with code and one without the metric passes" "exit=0" "$(status_of "$OUT")"
+assert_equals "a directory of a report with code and one without the metric passes" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...reading both" "CodeQL extracted 5 line(s) of go code." "$OUT"
 assert_output "...and warning about the second" "carries no lines-of-code metric for 'actions'" "$OUT"
 report "$REPORTS/zero-among/go.sarif" 5
 report "$REPORTS/zero-among/python.sarif" 0 '' py
 OUT="$(extract "$REPORTS/zero-among")"
-assert_equals "one report that says 0 fails the directory" "exit=1" "$(status_of "$OUT")"
+assert_equals "one report that says 0 fails the directory" "$EXIT_RED" "$(status_of "$OUT")"
 assert_output "...after reading every report" "CodeQL extracted 5 line(s) of go code." "$OUT"
 OUT="$(GITHUB_ACTIONS=true "$EXTRACTION" "$REPORTS/one/actions.sarif" "$REPORTS/one/python.sarif" 2> /dev/null)"
 assert_output "on GitHub Actions a warning is an annotation" \
@@ -468,13 +471,13 @@ NO_JQ_BIN="$TEST_DIR/no-jq-bin"
 mkdir -p "$NO_JQ_BIN" || exit 1
 ln -s "$(command -v sh)" "$NO_JQ_BIN/sh" || exit 1
 OUT="$(PATH="$NO_JQ_BIN" "$EXTRACTION" "$REPORTS/one/go.sarif" 2>&1; echo "exit=$?")"
-assert_equals "no jq is a warning" "exit=0" "$(status_of "$OUT")"
+assert_equals "no jq is a warning" "$EXIT_GREEN" "$(status_of "$OUT")"
 assert_output "...naming jq" "needs 'jq', and it is not installed" "$OUT"
-assert_equals "...and an error under --strict" "exit=1" \
+assert_equals "...and an error under --strict" "$EXIT_RED" \
   "$(status_of "$(PATH="$NO_JQ_BIN" "$EXTRACTION" --strict "$REPORTS/one/go.sarif" 2>&1; echo "exit=$?")")"
-assert_equals "no argument is a usage error" "exit=1" "$(status_of "$(extract)")"
-assert_equals "an unknown option is a usage error" "exit=1" "$(status_of "$(extract --bogus "$REPORTS/one/go.sarif")")"
-assert_equals "--language without a value is a usage error" "exit=1" "$(status_of "$(extract --language)")"
+assert_equals "no argument is a usage error" "$EXIT_RED" "$(status_of "$(extract)")"
+assert_equals "an unknown option is a usage error" "$EXIT_RED" "$(status_of "$(extract --bogus "$REPORTS/one/go.sarif")")"
+assert_equals "--language without a value is a usage error" "$EXIT_RED" "$(status_of "$(extract --language)")"
 
 echo ""
 echo "Test 12: the composite's Go workspace step hands the later steps the GOWORK run.sh would use"

@@ -1,6 +1,9 @@
 #!/usr/bin/env sh
 set -e
 
+log_time_format='+%Y-%m-%d %H:%M:%S'
+log_ruler="=========================================="
+
 FINAL_EXIT_CODE=0
 
 cleanup() {
@@ -224,10 +227,10 @@ if [ "$(cat "$GO_TOOLS_STAMP" 2>/dev/null)" != "$GO_TOOLS_WANTED" ] \
 fi
 
 echo ""
-echo "=========================================="
+echo "$log_ruler"
 echo "PHASE 1: RUNNING UNIT TESTS"
-echo "Started at: $(date '+%Y-%m-%d %H:%M:%S')"
-echo "=========================================="
+echo "Started at: $(date "$log_time_format")"
+echo "$log_ruler"
 unit_start_time=$(date +%s)
 
 if [ -z "$unit_targets" ]; then
@@ -256,14 +259,14 @@ if [ -n "$UNIT_EXIT_CODE" ] && [ "$UNIT_EXIT_CODE" -ne 0 ]; then
   fi
 fi
 
-echo "✓ Unit tests phase completed at $(date '+%Y-%m-%d %H:%M:%S') (took ${unit_duration}s)"
+echo "✓ Unit tests phase completed at $(date "$log_time_format") (took ${unit_duration}s)"
 echo ""
 
 # run integration tests
-echo "=========================================="
+echo "$log_ruler"
 echo "PHASE 2: RUNNING INTEGRATION TESTS"
-echo "Started at: $(date '+%Y-%m-%d %H:%M:%S')"
-echo "=========================================="
+echo "Started at: $(date "$log_time_format")"
+echo "$log_ruler"
 integration_start_time=$(date +%s)
 
 # TODO: this should be in another step to run in parallel along the unit tests
@@ -424,13 +427,13 @@ if [ -n "$INTEGRATION_EXIT_CODE" ] && [ "$INTEGRATION_EXIT_CODE" -ne 0 ]; then
   fi
 fi
 
-echo "✓ Integration tests phase completed at $(date '+%Y-%m-%d %H:%M:%S') (took ${integration_duration}s)"
+echo "✓ Integration tests phase completed at $(date "$log_time_format") (took ${integration_duration}s)"
 echo ""
 
-echo "=========================================="
+echo "$log_ruler"
 echo "PHASE 3: GENERATING COVERAGE REPORTS"
-echo "Started at: $(date '+%Y-%m-%d %H:%M:%S')"
-echo "=========================================="
+echo "Started at: $(date "$log_time_format")"
+echo "$log_ruler"
 reports_start_time=$(date +%s)
 
 # Try to merge coverage files with gocovmerge, fallback if it fails due to overlap merge issues
@@ -547,7 +550,7 @@ esac
 
 reports_end_time=$(date +%s)
 reports_duration=$((reports_end_time - reports_start_time))
-echo "✓ Coverage reports generated successfully at $(date '+%Y-%m-%d %H:%M:%S') (took ${reports_duration}s)"
-echo "=========================================="
+echo "✓ Coverage reports generated successfully at $(date "$log_time_format") (took ${reports_duration}s)"
+echo "$log_ruler"
 
 exit $FINAL_EXIT_CODE

@@ -60,6 +60,8 @@ set -e
 # repository's CI job does not install it), but the ruleset's presence and YAML
 # validity are always checked.
 
+PINNED_FLUTTER="3.50.1"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
 
@@ -2124,11 +2126,11 @@ EOF
   VERSION_UNREADABLE="$(version_of "$PIN_DIR/layout-unreadable")"
 
   # then
-  assert_equals "version: read from bin/cache/flutter.version.json" "3.50.1" "$VERSION_JSON"
-  assert_equals "version: read from a one-line flutter.version.json" "3.50.1" "$VERSION_MINIFIED"
-  assert_equals "version: read from an older SDK's root version file" "3.50.1" "$VERSION_LEGACY"
+  assert_equals "version: read from bin/cache/flutter.version.json" "$PINNED_FLUTTER" "$VERSION_JSON"
+  assert_equals "version: read from a one-line flutter.version.json" "$PINNED_FLUTTER" "$VERSION_MINIFIED"
+  assert_equals "version: read from an older SDK's root version file" "$PINNED_FLUTTER" "$VERSION_LEGACY"
   assert_equals "version: asked of flutter --version --machine when no file records it" \
-    "3.50.1" "$VERSION_MACHINE"
+    "$PINNED_FLUTTER" "$VERSION_MACHINE"
   assert_equals "version: nothing when no file records it and flutter cannot say" "" "$VERSION_UNREADABLE"
 
   echo "  (a runner whose ~/.local/bin links another Flutter -- the defect)"
@@ -2145,7 +2147,7 @@ EOF
   # then
   assert_equals "pinned: the step succeeds" "0" "$(field status "$OUT")"
   assert_equals "pinned: every later command runs the pinned Flutter, not the 3.47.0 on PATH" \
-    "3.50.1" "$(field runs "$OUT")"
+    "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pinned: flutter resolves to the pinned SDK, installed beside the stale one" \
     "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pinned: dart is the pinned SDK's own, not the stale ~/.local/bin/dart" \
@@ -2161,7 +2163,7 @@ EOF
   assert_equals "pinned: ~/.local/bin/flutter still links the stale SDK, for the jobs running through it" \
     "$STALE_SDK/bin/flutter" "$(readlink "$HOME_STALE/.local/bin/flutter")"
   assert_equals "pinned: nothing is left of the download or the unpack but the SDK" \
-    "3.50.1" "$(ls -A "$HOME_STALE/.local/share/flutter-versions")"
+    "$PINNED_FLUTTER" "$(ls -A "$HOME_STALE/.local/share/flutter-versions")"
 
   # given: the same host, where that job installed 3.50.1 beside the stale SDK
   : > "$HOME_STALE/curl.log"
@@ -2170,7 +2172,7 @@ EOF
   OUT="$(pin_job "$HOME_STALE" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "pinned, the next job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pinned, the next job: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pinned, the next job: from the SDK installed beside the stale one" \
     "$PINNED_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pinned, the next job: downloads nothing" "" "$(cat "$HOME_STALE/curl.log")"
@@ -2187,7 +2189,7 @@ EOF
   OUT="$(PIN_EXTRA_PATH="$RUNNER_SDK/bin" pin_job "$HOME_MATCH" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "pin met on PATH: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "pin met on PATH: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "pin met on PATH: from the runner's own SDK" "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "pin met on PATH: downloads nothing" "" "$(cat "$HOME_MATCH/curl.log")"
   assert_true "pin met on PATH: installs nothing" "[[ ! -e '$HOME_MATCH/.local/share/flutter-versions' ]]"
@@ -2207,7 +2209,7 @@ EOF
   OUT="$(PIN_EXTRA_PATH="$SHIM_DIR" pin_job "$HOME_SHIM" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "a shim that runs the pin: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "a shim that runs the pin: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "a shim that runs the pin: the SDK it reports is put first, so a re-pointed shim cannot move the job" \
     "$RUNNER_SDK/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "a shim that runs the pin: downloads nothing" "" "$(cat "$HOME_SHIM/curl.log")"
@@ -2224,7 +2226,7 @@ EOF
   chmod -R u+w "$FOREIGN_SDK"
 
   # then
-  assert_equals "somebody else's Flutter: the job runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "somebody else's Flutter: the job runs the pinned 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "somebody else's Flutter: through the pinned SDK, put ahead of it on PATH" \
     "$HOME_FOREIGN/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "somebody else's Flutter: is left byte for byte" "$FOREIGN_BEFORE" "$(fingerprint "$FOREIGN_SDK")"
@@ -2241,7 +2243,7 @@ EOF
 
   # then
   assert_equals "an unreadable version is not the pin: the pinned 3.50.1 is installed and run" \
-    "3.50.1" "$(field runs "$OUT")"
+    "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_true "an unreadable version is not the pin: the line says so" \
     "grep -qF 'but the Flutter at $PIN_DIR/layout-unreadable is of a version that cannot be read;' '$HOME_UNREADABLE/ensure.log'"
 
@@ -2353,7 +2355,7 @@ EOF
   OUT="$(pin_job "$HOME_GITLAB" DART_SDK_INSTALL_DIR="$SDK_DIR" FLUTTER_VERSION=3.50.1)"
 
   # then
-  assert_equals "DART_SDK_INSTALL_DIR: runs the pinned 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "DART_SDK_INSTALL_DIR: runs the pinned 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_equals "DART_SDK_INSTALL_DIR: installed under it, beside the cached SDK" \
     "$SDK_DIR/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
   assert_equals "DART_SDK_INSTALL_DIR: the cached 3.47.0 is left byte for byte" \
@@ -2397,16 +2399,16 @@ EOF
   for job in 1 2 3 4; do
     OUT="$(cat "$PIN_DIR/race-$job.out")"
     assert_equals "together, job $job: succeeds" "0" "$(field status "$OUT")"
-    assert_equals "together, job $job: runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+    assert_equals "together, job $job: runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
     assert_equals "together, job $job: from the one SDK placed for all of them" \
       "$HOME_RACE/.local/share/flutter-versions/3.50.1/bin/flutter" "$(field flutter "$OUT")"
     assert_true "together, job $job: never finds the place taken by something that is not the SDK" \
       "! grep -q 'holds something that is not' '$HOME_RACE/job-$job.log'"
   done
   assert_equals "together: one SDK is placed, and nothing is left of the copies that lost" \
-    "3.50.1" "$(ls -A "$HOME_RACE/.local/share/flutter-versions")"
+    "$PINNED_FLUTTER" "$(ls -A "$HOME_RACE/.local/share/flutter-versions")"
   assert_equals "together: the SDK placed is whole" \
-    "3.50.1" "$(version_of "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
+    "$PINNED_FLUTTER" "$(version_of "$HOME_RACE/.local/share/flutter-versions/3.50.1")"
   echo "        ($(grep -c 'flutter_linux_' "$HOME_RACE/curl.log" || true) downloads; $(cat "$HOME_RACE"/job-*.log | grep -c 'Another job unpacked' || true) jobs used another's copy)"
 
   # given: that host, whose 3.50.1 jobs may still be running, and a job pinned to 3.47.0
@@ -2437,7 +2439,7 @@ EOF
   PRIVATE_FLUTTER="$(field flutter "$OUT")"
 
   # then
-  assert_equals "a taken place: the job still runs 3.50.1" "3.50.1" "$(field runs "$OUT")"
+  assert_equals "a taken place: the job still runs 3.50.1" "$PINNED_FLUTTER" "$(field runs "$OUT")"
   assert_true "a taken place: from a copy of its own, beside it" \
     "[[ \"\$PRIVATE_FLUTTER\" == '$HOME_OCCUPIED/.local/share/flutter-versions/.3.50.1.'*'/flutter/bin/flutter' ]]"
   assert_equals "a taken place: what holds it is left byte for byte" "$OCCUPIED_BEFORE" "$(fingerprint "$OCCUPIED")"
@@ -2488,7 +2490,7 @@ EOF
   assert_true "GitHub: ~/.local/bin is handed over too, before it" \
     "grep -qxF '$HOME_PUBLISH/.local/bin' '$GH_PATH_FILE'"
   assert_equals "GitHub: a later step's flutter is the pinned one, though ~/.local/bin/flutter links 3.47.0" \
-    "3.50.1" "$(hermetic env HOME="$HOME_PUBLISH" PATH="$LATER_PATH" sh -c 'flutter --version --machine' \
+    "$PINNED_FLUTTER" "$(hermetic env HOME="$HOME_PUBLISH" PATH="$LATER_PATH" sh -c 'flutter --version --machine' \
       | sed -n 's/^.*"frameworkVersion": "\(.*\)".*$/\1/p')"
 
   # given: the same step on Azure DevOps

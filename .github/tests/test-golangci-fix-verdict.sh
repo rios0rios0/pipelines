@@ -18,6 +18,8 @@
 #   5. outside a git work tree a rewrite fails the run too
 #   6. a run that fails on a finding no fixer can fix keeps failing, and still names what it fixed
 
+RUN_FAILS="the run fails"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 export SCRIPTS_DIR
 RUN_SH="$SCRIPTS_DIR/global/scripts/languages/golang/golangci-lint/run.sh"
@@ -99,7 +101,7 @@ STATUS="$(run_lint "$CI_MODULE")"
 
 # then
 [ "$STATUS" -ne 0 ] || cat "$CI_MODULE.log"
-assert_true "the run fails" "[ '$STATUS' -ne 0 ]"
+assert_true "$RUN_FAILS" "[ '$STATUS' -ne 0 ]"
 assert_true "it reports the formatting finding" "grep -q 'verdict.go:6:1: File is not properly formatted (goimports)' '$CI_MODULE.log'"
 assert_true "the file is left as it was" "[ '$BEFORE' = '$(checksum "$CI_MODULE/verdict.go")' ]"
 
@@ -122,7 +124,7 @@ fixture_git -C "$FIX_MODULE" commit -q -m 'fixture' || exit 1
 STATUS="$(run_lint "$FIX_MODULE" --fix .)"
 
 # then
-assert_true "the run fails" "[ '$STATUS' -ne 0 ]"
+assert_true "$RUN_FAILS" "[ '$STATUS' -ne 0 ]"
 assert_true "golangci-lint itself found nothing left to report" "grep -q '0 issues' '$FIX_MODULE.log'"
 assert_true "the run says it rewrote one file, and why it fails" \
   "grep -q 'golangci-lint --fix rewrote 1 file(s) in place. CI lints without --fix' '$FIX_MODULE.log'"
@@ -163,7 +165,7 @@ write_unformatted "$FIX_MODULE"
 STATUS="$(run_lint "$FIX_MODULE" --fix .)"
 
 # then
-assert_true "the run fails" "[ '$STATUS' -ne 0 ]"
+assert_true "$RUN_FAILS" "[ '$STATUS' -ne 0 ]"
 assert_true "it names the file it rewrote" "grep -qx '  fixed: verdict.go' '$FIX_MODULE.log'"
 assert_true "it names nothing else" "[ \"\$(grep -c 'fixed:' '$FIX_MODULE.log')\" -eq 1 ]"
 
@@ -177,7 +179,7 @@ make_module "$PLAIN_MODULE" || exit 1
 STATUS="$(run_lint "$PLAIN_MODULE" --fix .)"
 
 # then
-assert_true "the run fails" "[ '$STATUS' -ne 0 ]"
+assert_true "$RUN_FAILS" "[ '$STATUS' -ne 0 ]"
 assert_true "it names the file" "grep -qx '  fixed: ./verdict.go' '$PLAIN_MODULE.log'"
 
 echo ""
@@ -193,7 +195,7 @@ printf '%s\n' 'package verdict' '' \
 STATUS="$(run_lint "$MIXED_MODULE" --fix .)"
 
 # then
-assert_true "the run fails" "[ '$STATUS' -ne 0 ]"
+assert_true "$RUN_FAILS" "[ '$STATUS' -ne 0 ]"
 assert_true "it reports the finding it could not fix" "grep -q '^clean.go:7:2: ' '$MIXED_MODULE.log'"
 assert_true "it names the file it rewrote" "grep -qx '  fixed: ./verdict.go' '$MIXED_MODULE.log'"
 

@@ -9,6 +9,8 @@
 # is what keeps CI behaviour unchanged.
 set -u
 
+MODCACHE_LINE='^GOMODCACHE='
+
 SCRIPT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 LIB="$SCRIPT_DIR/global/scripts/shared/go-modcache.sh"
 EXIT_CODE=0
@@ -73,13 +75,13 @@ check "defaults GOPATH to \$(pwd)/.go" \
       "$(echo "$out" | grep '^GOPATH=')" \
       "GOPATH=$FAKE_TMP/project/.go"
 check "redirects GOMODCACHE out of \$TMPDIR" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=$FAKE_HOME/go/pkg/mod"
 
 # A trailing slash on TMPDIR must not defeat the prefix comparison.
 out="$(resolve "$FAKE_TMP/project" "$FAKE_TMP/" "$FAKE_HOME" - -)"
 check "redirects when \$TMPDIR carries a trailing slash" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=$FAKE_HOME/go/pkg/mod"
 
 # --- outside $TMPDIR: CI behaviour must be unchanged --------------------------
@@ -89,20 +91,20 @@ check "leaves GOPATH at \$(pwd)/.go outside \$TMPDIR" \
       "$(echo "$out" | grep '^GOPATH=')" \
       "GOPATH=$WORKSPACE/.go"
 check "leaves GOMODCACHE unset outside \$TMPDIR" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=<unset>"
 
 # A directory whose name merely starts with the temp path must not be caught.
 NEIGHBOUR="${FAKE_TMP}-sibling"
 out="$(resolve "$NEIGHBOUR" "$FAKE_TMP" "$FAKE_HOME" - -)"
 check "does not treat a sibling path sharing the \$TMPDIR prefix as inside it" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=<unset>"
 
 # --- explicit caller choices win ---------------------------------------------
 out="$(resolve "$FAKE_TMP/project" "$FAKE_TMP" "$FAKE_HOME" - "$FAKE_TMP/explicit")"
 check "respects an explicit GOMODCACHE" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=$FAKE_TMP/explicit"
 
 out="$(resolve "$FAKE_TMP/project" "$FAKE_TMP" "$FAKE_HOME" "$SANDBOX/explicit-gopath" -)"
@@ -113,7 +115,7 @@ check "respects an explicit GOPATH" \
 # --- degenerate environment must not abort the runner ------------------------
 out="$(resolve "$FAKE_TMP/project" "$FAKE_TMP" "" - -)"
 check "leaves GOMODCACHE alone when \$HOME is unset" \
-      "$(echo "$out" | grep '^GOMODCACHE=')" \
+      "$(echo "$out" | grep "$MODCACHE_LINE")" \
       "GOMODCACHE=<unset>"
 check "still resolves GOPATH when \$HOME is unset" \
       "$(echo "$out" | grep '^GOPATH=')" \

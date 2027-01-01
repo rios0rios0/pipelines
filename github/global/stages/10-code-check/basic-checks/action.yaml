@@ -92,6 +92,7 @@ runs:
         SOURCE_BRANCH: ${{ github.head_ref }}
         TARGET_BRANCH: "${{ inputs.target_branch }}"
       run: |
+        message_ruler="============================================================"
         echo "Checking changelog modifications against '$TARGET_BRANCH'..."
 
         git fetch origin "$TARGET_BRANCH" --no-tags
@@ -160,7 +161,7 @@ runs:
               CHANGELOG_MODIFIED=$(git diff --name-only "origin/$TARGET_BRANCH"...HEAD -- 'CHANGELOG.md' 2>/dev/null || true)
               if [ -z "$CHANGELOG_MODIFIED" ]; then
                 echo ""
-                echo "============================================================"
+                echo "$message_ruler"
                 echo "  ERROR: Release/bump PR did not update CHANGELOG.md."
                 echo ""
                 echo "  On a bump, chlog moves the unreleased fragments into"
@@ -168,7 +169,7 @@ runs:
                 echo ""
                 echo "  Run: chlog merge"
                 echo "  See: https://github.com/luizjhonata/chlog"
-                echo "============================================================"
+                echo "$message_ruler"
                 echo ""
                 exit 1
               fi
@@ -229,7 +230,7 @@ runs:
                 PENDING_FRAGMENTS=$(git ls-tree -r --name-only "origin/$TARGET_BRANCH" -- '.changes/unreleased/' 2>/dev/null | grep -E '[.](yaml|yml)$' | head -1 || true)
                 if [ -z "$PENDING_FRAGMENTS" ]; then
                   echo ""
-                  echo "============================================================"
+                  echo "$message_ruler"
                   echo "  ERROR: No changelog fragment was added, and none is pending."
                   echo ""
                   echo "  An automation branch may omit the fragment only when the"
@@ -239,7 +240,7 @@ runs:
                   echo ""
                   echo "  Run: chlog new --kind <Kind> --body \"<description>\""
                   echo "  See: https://github.com/luizjhonata/chlog"
-                  echo "============================================================"
+                  echo "$message_ruler"
                   echo ""
                   exit 1
                 fi
@@ -253,7 +254,7 @@ runs:
               NEW_FRAGMENTS=$(git diff --name-only --diff-filter=A "origin/$TARGET_BRANCH"...HEAD -- '.changes/unreleased/' 2>/dev/null || true)
               if [ -z "$NEW_FRAGMENTS" ]; then
                 echo ""
-                echo "============================================================"
+                echo "$message_ruler"
                 echo "  ERROR: No changelog fragment was added."
                 echo ""
                 echo "  This project uses chlog for changelog management."
@@ -263,7 +264,7 @@ runs:
                 echo "  Kinds: Added, Changed, Deprecated, Removed, Fixed, Security"
                 echo ""
                 echo "  See: https://github.com/luizjhonata/chlog"
-                echo "============================================================"
+                echo "$message_ruler"
                 echo ""
                 exit 1
               fi
@@ -306,14 +307,14 @@ runs:
             fi
 
             echo ""
-            echo "============================================================"
+            echo "$message_ruler"
             echo "  ERROR: CHANGELOG.md was NOT modified."
             echo ""
             echo "  Every change must include an entry in CHANGELOG.md"
             echo "  under the [Unreleased] section."
             echo ""
             echo "  See: https://keepachangelog.com/en/1.1.0/"
-            echo "============================================================"
+            echo "$message_ruler"
             echo ""
             exit 1
           fi
@@ -330,14 +331,14 @@ runs:
 
           if [ -z "$UNRELEASED_LINE" ]; then
             echo ""
-            echo "============================================================"
+            echo "$message_ruler"
             echo "  ERROR: CHANGELOG.md does not contain an [Unreleased] section."
             echo ""
             echo "  The changelog must have a '## [Unreleased]' header."
             echo "  All new entries must be added under this section."
             echo ""
             echo "  See: https://keepachangelog.com/en/1.1.0/"
-            echo "============================================================"
+            echo "$message_ruler"
             echo ""
             exit 1
           fi
@@ -364,7 +365,7 @@ runs:
 
           if [ "$HAS_INVALID_ENTRIES" = true ] && [ "$HAS_VALID_ENTRIES" = false ]; then
             echo ""
-            echo "============================================================"
+            echo "$message_ruler"
             echo "  ERROR: CHANGELOG.md entries are NOT under [Unreleased]."
             echo ""
             echo "  New entries were found below an existing version section."
@@ -374,7 +375,7 @@ runs:
             echo "  '## [Unreleased]' section."
             echo ""
             echo "  See: https://keepachangelog.com/en/1.1.0/"
-            echo "============================================================"
+            echo "$message_ruler"
             echo ""
             exit 1
           fi

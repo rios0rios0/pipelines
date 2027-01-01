@@ -10,6 +10,8 @@
 # silently dropping releases across every consumer of the shared template.
 set -euo pipefail
 
+MAIN_REF="refs/heads/main"
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 NC='\033[0m'
@@ -70,19 +72,19 @@ assert_version "non-version tag over a bump commit is skipped" \
 
 # Main-branch delivery path
 assert_version "PR merge bump message" \
-  "refs/heads/main" "main" "Merge pull request #256 from rios0rios0/chore/bump-2.32.14" "2.32.14"
+  "$MAIN_REF" "main" "Merge pull request #256 from rios0rios0/chore/bump-2.32.14" "2.32.14"
 assert_version "conventional bump message" \
-  "refs/heads/main" "main" "chore(bump): bumped version to 0.2.4" "0.2.4"
+  "$MAIN_REF" "main" "chore(bump): bumped version to 0.2.4" "0.2.4"
 assert_version "fork dot four-segment PR merge bump message" \
-  "refs/heads/main" "main" "Merge pull request #257 from rios0rios0/chore/bump-1.0.0.1" "1.0.0.1"
+  "$MAIN_REF" "main" "Merge pull request #257 from rios0rios0/chore/bump-1.0.0.1" "1.0.0.1"
 assert_version "fork dash four-segment conventional bump message" \
-  "refs/heads/main" "main" "chore(bump): bumped version to 1.0.1-2" "1.0.1-2"
+  "$MAIN_REF" "main" "chore(bump): bumped version to 1.0.1-2" "1.0.1-2"
 assert_version "non-bump commit is skipped" \
-  "refs/heads/main" "main" "fix(core): corrected an edge case" ""
+  "$MAIN_REF" "main" "fix(core): corrected an edge case" ""
 assert_version "PR merge bump message, its title below" \
-  "refs/heads/main" "main" $'Merge pull request #258 from rios0rios0/chore/bump-2.32.15\n\nchore(bump): bumped version to 2.32.15' "2.32.15"
+  "$MAIN_REF" "main" $'Merge pull request #258 from rios0rios0/chore/bump-2.32.15\n\nchore(bump): bumped version to 2.32.15' "2.32.15"
 assert_version "bump named only below the subject is skipped" \
-  "refs/heads/main" "main" $'feat: added a (#12)\n\n* chore(bump): bumped version to 9.9.9' ""
+  "$MAIN_REF" "main" $'feat: added a (#12)\n\n* chore(bump): bumped version to 9.9.9' ""
 
 # Tag ref wins over the commit message when both are present
 assert_version "tag ref takes precedence over commit message" \

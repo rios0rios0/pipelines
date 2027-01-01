@@ -79,6 +79,8 @@
 # `before` and `after` ({service: [{definition, image}]}). No account number is in them: GitHub drops an
 # output that holds a masked value.
 
+_changing='changing'
+
 if [ -z "$SCRIPTS_DIR" ]; then
   SCRIPTS_DIR="$(echo "$(dirname "$(realpath "$0")")" | sed 's|\(.*\)/global/scripts/.*|\1|')"
   export SCRIPTS_DIR
@@ -915,15 +917,15 @@ order_back() {
 # await_back <service> <why>: waits until Amazon went back, never past the time that all going back may take.
 await_back() {
   _ab_service="$1"
-  [ "$(state "$_ab_service")" = 'changing' ] || return 0
+  [ "$(state "$_ab_service")" = "$_changing" ] || return 0
   _gb_reason="$2"
   _gb_end=$(($(now) + ECS_ROLLBACK_TIMEOUT))
   [ "$_gb_end" -le "$BACK_END" ] || _gb_end="$BACK_END"
-  while [ "$(state "$_ab_service")" = 'changing' ] && [ "$(now)" -lt "$_gb_end" ]; do
+  while [ "$(state "$_ab_service")" = "$_changing" ] && [ "$(now)" -lt "$_gb_end" ]; do
     sleep "$ECS_POLL_SECONDS"
     look "$_ab_service"
   done
-  if [ "$(state "$_ab_service")" = 'changing' ]; then
+  if [ "$(state "$_ab_service")" = "$_changing" ]; then
     _gb_reason="$_gb_reason; Amazon is still going back"
   fi
   settle "$_ab_service" failed "$_gb_reason"
@@ -972,7 +974,7 @@ public_answer_is_good() {
 # copy still runs, and a new one that does not answer can be taken back without a gap.
 check_address() {
   if [ "$ADDRESS" = 'waiting' ] && [ -z "$ADDRESS_END" ]; then
-    if [ "$(state "$ECS_ADDRESS_SERVICE")" = 'changing' ]; then
+    if [ "$(state "$ECS_ADDRESS_SERVICE")" = "$_changing" ]; then
       jq -e '.serviceDeployments[0] | (.targetServiceRevision.runningTaskCount // 0) > 0 or .lifecycleStage == "BAKE_TIME"' \
         "$WORK/$ECS_ADDRESS_SERVICE.progress" > /dev/null 2>&1 || return 0
     fi
@@ -1004,7 +1006,7 @@ ADDRESS='good'
 ADDRESSES=''
 ADDRESS_END=''
 ADDRESS_REASON=''
-if [ -n "$ECS_ADDRESS_FUNCTION$ECS_CHECK_URL" ] && [ "$(state "$ECS_ADDRESS_SERVICE")" = 'changing' ]; then
+if [ -n "$ECS_ADDRESS_FUNCTION$ECS_CHECK_URL" ] && [ "$(state "$ECS_ADDRESS_SERVICE")" = "$_changing" ]; then
   ADDRESS='waiting'
 fi
 CHANGE_END=$(($(now) + ECS_SERVICE_TIMEOUT))
@@ -1012,8 +1014,8 @@ BACK_END=$((CHANGE_END + ECS_ADDRESS_TIMEOUT + ECS_ROLLBACK_TIMEOUT))
 while :; do
   CHANGING=''
   for service in $ECS_SERVICES; do
-    [ "$(state "$service")" != 'changing' ] || look "$service"
-    [ "$(state "$service")" != 'changing' ] || CHANGING="$CHANGING $service"
+    [ "$(state "$service")" != "$_changing" ] || look "$service"
+    [ "$(state "$service")" != "$_changing" ] || CHANGING="$CHANGING $service"
   done
   case "$ADDRESS" in
     waiting | moved)
@@ -1026,7 +1028,7 @@ while :; do
     *) ;;
   esac
   if [ "$ADDRESS" = 'bad' ]; then
-    if [ "$(state "$ECS_ADDRESS_SERVICE")" = 'changing' ]; then
+    if [ "$(state "$ECS_ADDRESS_SERVICE")" = "$_changing" ]; then
       order_back "$ECS_ADDRESS_SERVICE" "$ADDRESS_REASON"
       await_back "$ECS_ADDRESS_SERVICE" "$ADDRESS_REASON"
     else

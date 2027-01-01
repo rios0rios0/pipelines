@@ -15,6 +15,8 @@
 
 set -euo pipefail
 
+GO_MAIN_LINE='package main'
+
 echo "=== Testing Go CycloneDX entry-point detection ==="
 echo ""
 
@@ -118,7 +120,7 @@ new_module() {
 echo "TEST 1: a module with ONE main package uses 'app' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ./cmd"* ]]; then
@@ -133,8 +135,8 @@ fi
 echo "TEST 2: a module with TWO main packages falls back to 'mod' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/cmd/worker"
-echo 'package main' > "$workdir/cmd/main.go"
-echo 'package main' > "$workdir/cmd/worker/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/worker/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == mod\ * ]]; then
@@ -173,7 +175,7 @@ echo "TEST 4: a module with a pkg/ directory uses 'mod' mode"
 workdir="$(new_module)"
 mkdir -p "$workdir/pkg" "$workdir/cmd"
 echo 'package example' > "$workdir/pkg/example.go"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == mod\ * ]]; then
@@ -207,7 +209,7 @@ fi
 echo "TEST 6: a non-sparse repo carrying extensions.worktreeConfig has it cleared"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 (
   cd "$workdir" || exit 1
   git init -q .
@@ -235,7 +237,7 @@ fi
 echo "TEST 7: a sparse worktree keeps extensions.worktreeConfig"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 (
   cd "$workdir" || exit 1
   git init -q .
@@ -258,7 +260,7 @@ fi
 echo "TEST 8: a non-git working directory still produces a BOM"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 run_generator "$workdir"
 if [[ -f "$workdir/build/reports/bom.json" ]]; then
   print_result 0 "the absence of a git repository is not an error"
@@ -288,11 +290,11 @@ fi
 echo "TEST 10: a //go:build ignore generator and a nested module's main.go are not entry points"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/internal/gen" "$workdir/tools"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 echo 'package gen' > "$workdir/internal/gen/doc.go"
 printf '//go:build ignore\n\npackage main\n' > "$workdir/internal/gen/generate.go"
 printf 'module example.test/tools\n\ngo 1.24\n' > "$workdir/tools/go.mod"
-echo 'package main' > "$workdir/tools/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/tools/main.go"
 run_generator "$workdir" || true
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ./cmd" ]]; then
@@ -306,7 +308,7 @@ fi
 # =============================================================================
 echo "TEST 11: a main package at the module root resolves to '-main .'"
 workdir="$(new_module)"
-echo 'package main' > "$workdir/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/main.go"
 run_generator "$workdir" || true
 invocation="$(cat "$workdir/invocation.log")"
 if [[ "$invocation" == app\ * ]] && [[ "$invocation" == *"-main ." ]]; then
@@ -323,12 +325,12 @@ workdir="$(mktemp -d "$TEST_DIR/modules-XXXXXX")" || exit 1
 mkdir -p "$workdir/api/cmd" "$workdir/lib" "$workdir/lib/tools/cmd/a" "$workdir/lib/tools/cmd/b" \
   "$workdir/vendor/example.test/dep" "$workdir/testdata/fixture" "$workdir/.go/pkg/mod/example.test/cached"
 printf 'module example.test/api\n\ngo 1.24\n' > "$workdir/api/go.mod"
-echo 'package main' > "$workdir/api/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/api/cmd/main.go"
 printf 'module example.test/lib\n\ngo 1.24\n' > "$workdir/lib/go.mod"
 echo 'package lib' > "$workdir/lib/lib.go"
 printf 'module example.test/lib/tools\n\ngo 1.24\n' > "$workdir/lib/tools/go.mod"
-echo 'package main' > "$workdir/lib/tools/cmd/a/main.go"
-echo 'package main' > "$workdir/lib/tools/cmd/b/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/lib/tools/cmd/a/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/lib/tools/cmd/b/main.go"
 for skipped in vendor/example.test/dep testdata/fixture .go/pkg/mod/example.test/cached; do
   printf 'module example.test/skipped\n\ngo 1.24\n' > "$workdir/$skipped/go.mod"
 done
@@ -369,7 +371,7 @@ fi
 echo "TEST 13: a repository with no Go module at all fails loudly"
 workdir="$(mktemp -d "$TEST_DIR/nomodule-XXXXXX")" || exit 1
 mkdir -p "$workdir/cmd"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 if run_generator "$workdir"; then
   print_result 1 "expected a non-zero exit when no go.mod exists"
 else
@@ -387,7 +389,7 @@ fi
 echo "TEST 14: each layout removes the BOMs the other one wrote"
 workdir="$(new_module)"
 mkdir -p "$workdir/cmd" "$workdir/build/reports/modules/old"
-echo 'package main' > "$workdir/cmd/main.go"
+echo "$GO_MAIN_LINE" > "$workdir/cmd/main.go"
 echo '{}' > "$workdir/build/reports/modules/old/bom.json"
 run_generator "$workdir" || true
 if [[ -f "$workdir/build/reports/bom.json" ]] && [[ ! -e "$workdir/build/reports/modules" ]]; then

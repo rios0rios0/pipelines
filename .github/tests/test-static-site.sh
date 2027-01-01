@@ -8,6 +8,9 @@
 # proven against a real page, not here; what is held here is what decides whether a site is
 # published at all, and that no key ever reaches a command line.
 
+VERSION_BEFORE='version-before'
+STAGING_NAME='staging'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export SCRIPTS_DIR
 WORKFLOWS="$SCRIPTS_DIR/.github/workflows"
@@ -76,7 +79,7 @@ holds "accepts a Worker and a token limited to it" "[ $CODE -eq 0 ] && grep -q '
 holds "notes the version that is live before" "grep -qx 'version_id=version-live' '$WORK/output'"
 holds "keeps the token off the command line" \
   "! grep -q 'fixture-token' '$WORK/curl.argv' && grep -q 'fixture-token' '$WORK/curl.stdin'"
-guard check SITE_ENVIRONMENT='staging' SITE_VERSION='0.0.0-abc' SITE_URL='https://example-staging.account.workers.dev'
+guard check SITE_ENVIRONMENT="$STAGING_NAME" SITE_VERSION='0.0.0-abc' SITE_URL='https://example-staging.account.workers.dev'
 holds "asks for the staging Worker on staging" "[ $CODE -eq 0 ] && grep -q '/workers/scripts/example-staging/deployments' '$WORK/curl.stdin'"
 guard check CURL_ANSWER='{"success":true,"result":{"deployments":[]}}'
 holds "accepts a Worker nothing was published to yet" "[ $CODE -eq 0 ] && grep -qx 'version_id=' '$WORK/output'"
@@ -105,7 +108,7 @@ guard check WORKERS_STATUS='200'
 refused 'a token that opens every Worker' 'too wide: it opens the Workers of the whole account'
 guard check PAGES_STATUS='500'
 refused 'a token it could not judge' 'Cloudflare answered HTTP 500 for pages/projects'
-guard check SITE_ENVIRONMENT='staging' SITE_URL='https://other.account.workers.dev'
+guard check SITE_ENVIRONMENT="$STAGING_NAME" SITE_URL='https://other.account.workers.dev'
 refused 'the address of another Worker' "is not the address of the Worker 'example-staging'"
 guard check SITE_URL='https://example.account.workers.dev'
 holds "accepts a site whose address is the Worker's own" "[ $CODE -eq 0 ]"
@@ -114,10 +117,10 @@ guard configure
 holds "publishes production from its folder, at no second address and with the 404 page" \
   "jq -e '.name == \"example\" and .workers_dev == false and .preview_urls == false and .assets.directory == \"./public\" and .assets.not_found_handling == \"404-page\"' '$WORK/site/wrangler.json' > /dev/null"
 holds "names no route and no domain" "! grep -qE 'route|domain|pattern' '$WORK/site/wrangler.json'"
-guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com'
+guard configure SITE_ENVIRONMENT="$STAGING_NAME" SITE_URL='https://staging.example.com'
 holds "publishes staging to its own Worker, at its own host alone" \
   "jq -e '.name == \"example-staging\" and .workers_dev == false and (has(\"env\") | not)' '$WORK/site/wrangler.json' > /dev/null"
-guard configure SITE_ENVIRONMENT='staging' SITE_URL='https://example-staging.account.workers.dev'
+guard configure SITE_ENVIRONMENT="$STAGING_NAME" SITE_URL='https://example-staging.account.workers.dev'
 holds "and at its workers.dev address when that is the one named" \
   "jq -e '.workers_dev' '$WORK/site/wrangler.json' > /dev/null"
 rm -f "$WORK/site/wrangler.json"; : > "$WORK/site/wrangler.toml"
@@ -128,28 +131,28 @@ rm -f "$WORK/site/wrangler.toml"
 # The Worker as the run of 1.2.3 left it, and as it is when the run of 1.2.4 came after.
 OURS='{"success":true,"result":{"deployments":[{"annotations":{"workers/message":"1.2.3"},"versions":[{"version_id":"version-ours","percentage":100}]}]}}'
 NEWER="${OURS//1.2.3/1.2.4}"
-guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS"
+guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$OURS"
 holds "goes back to the version noted before" \
   "[ $CODE -eq 0 ] && grep -qF 'data = \"{\\\"strategy\\\":\\\"percentage\\\",\\\"versions\\\":[{\\\"version_id\\\":\\\"version-before\\\",\\\"percentage\\\":100}]' '$WORK/curl.stdin'"
-guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$NEWER"
+guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$NEWER"
 holds "leaves a newer release of another run alone, and says so" \
   "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF \"serves '1.2.4' and not '1.2.3'\" <<< \"\$OUT\""
-guard rollback CLOUDFLARE_VERSION_ID='version-before'
+guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE"
 holds "leaves a version without a message alone" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
 guard rollback CLOUDFLARE_VERSION_ID='version-ours' CURL_ANSWER="$OURS"
 holds "takes nothing back when the run published nothing" \
   "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'published nothing' <<< \"\$OUT\""
 KEY='X-Fixture: fixture-key-placeholder'
-guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403'
+guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403'
 holds "keeps a release its check could not see, because the firewall refused the machine" \
   "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin' && grep -qF 'saw the firewall and not the page' <<< \"\$OUT\""
 holds "reads which version is live after the site had its time to answer" \
   "[ \"\$(grep -E '^url = ' '$WORK/curl.stdin' | sed 's/.*example.com.*/site/;s/.*deployments.*/live/' | tr '\n' ' ')\" = 'site live ' ]"
-guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' \
+guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' \
   SITE_ANSWERS="$(printf 'cf-mitigated: challenge\r\ncontent-security-policy: fixture')"
 holds "takes a challenge for the firewall, whatever headers it has" "[ $CODE -eq 0 ] && ! grep -q 'POST' '$WORK/curl.stdin'"
 for own in 'Content-Security-Policy: fixture' 'x-content-type-options: nosniff'; do
-  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
+  guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
   holds "goes back from a page that answers 403 by itself (${own%%:*})" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
   guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ANSWERS="$own"
   holds "and publishes its repair" "[ $CODE -eq 0 ]"
@@ -159,7 +162,7 @@ holds "publishes a rollback on purpose without asking the firewall" "[ $CODE -eq
 guard check SITE_HEADERS="$KEY" SITE_STATUS='403' SITE_ROLLBACK='false'
 refused 'to publish past the firewall on any other run' 'nothing was published'
 for answered in 200 404 500 000; do
-  guard rollback CLOUDFLARE_VERSION_ID='version-before' CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS="$answered"
+  guard rollback CLOUDFLARE_VERSION_ID="$VERSION_BEFORE" CURL_ANSWER="$OURS" SITE_HEADERS="$KEY" SITE_STATUS="$answered"
   holds "goes back from a broken page that answers $answered" "[ $CODE -eq 0 ] && grep -q 'POST' '$WORK/curl.stdin'"
 done
 guard check SITE_HEADERS="$KEY" SITE_STATUS='403'
@@ -192,7 +195,7 @@ else
   fail "gives the code the variables it reads, whatever they hold"
 fi
 holds "prints no value" "! grep -q 'api.example.com' <<< \"\$OUT\""
-complete SITE_ENVIRONMENT='staging' SITE_URL='https://staging.example.com' CLOUDFLARE_WORKER_VARS='API_URL' API_URL='https://api.example.com'
+complete SITE_ENVIRONMENT="$STAGING_NAME" SITE_URL='https://staging.example.com' CLOUDFLARE_WORKER_VARS='API_URL' API_URL='https://api.example.com'
 holds "completes it for staging" \
   "[ '$(toml '[.name, .vars.API_URL, has("env")]')' = '[\"example-staging\",\"https://api.example.com\",false]' ]"
 # What a Worker gets is the part of the file that the command selects: with `--env`, wrangler leaves out

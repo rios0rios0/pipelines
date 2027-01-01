@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
 
+repoConfigFile=".golangci.yml"
+
 # Parse command line arguments
 FIX_FLAG=""
 for arg in "$@"; do
@@ -41,7 +43,7 @@ YQ=""
 mergedYamlFile="merged.yml"
 defaultYamlFile="$SCRIPTS_DIR/global/scripts/languages/golang/golangci-lint/.golangci.yml"
 
-if [ -f ".golangci.yml" ]; then
+if [ -f "$repoConfigFile" ]; then
   # Start with the default config
   cp "$defaultYamlFile" "$mergedYamlFile"
 
@@ -52,7 +54,7 @@ if [ -f ".golangci.yml" ]; then
   resolve_yq || die "could not obtain mikefarah/yq ${YQ_VERSION}"
 
   # Collect enabled linters from repo config and add new ones in a single operation
-  repo_enabled=$("$YQ" eval '.linters.enable[]?' ".golangci.yml") \
+  repo_enabled=$("$YQ" eval '.linters.enable[]?' "$repoConfigFile") \
     || die 'could not read .linters.enable from .golangci.yml'
   if [ -n "$repo_enabled" ]; then
     to_enable=""
@@ -74,7 +76,7 @@ if [ -f ".golangci.yml" ]; then
   fi
 
   # Collect disabled linters and remove them all in a single operation
-  repo_disabled=$("$YQ" eval '.linters.disable[]?' ".golangci.yml") \
+  repo_disabled=$("$YQ" eval '.linters.disable[]?' "$repoConfigFile") \
     || die 'could not read .linters.disable from .golangci.yml'
   if [ -n "$repo_disabled" ]; then
     filter=".linters.enable = (.linters.enable | map(select("
@@ -104,10 +106,10 @@ if [ -f ".golangci.yml" ]; then
   # and merges into the v2 key "linters.settings" (required by golangci-lint v2).
   # Uses a two-step approach: extract settings to a temp file, then merge with *= to
   # avoid clobbering other keys under "linters" (e.g., "enable").
-  repo_settings=$("$YQ" eval '."linters-settings" // ""' ".golangci.yml") \
+  repo_settings=$("$YQ" eval '."linters-settings" // ""' "$repoConfigFile") \
     || die 'could not read linters-settings from .golangci.yml'
   if [ -n "$repo_settings" ] && [ "$repo_settings" != "" ] && [ "$repo_settings" != "null" ]; then
-    "$YQ" eval '."linters-settings"' ".golangci.yml" > "$mergedYamlFile.settings.tmp" \
+    "$YQ" eval '."linters-settings"' "$repoConfigFile" > "$mergedYamlFile.settings.tmp" \
       || die 'could not extract linters-settings from .golangci.yml'
     "$YQ" eval '.linters.settings *= load("'"$mergedYamlFile"'.settings.tmp")' -i "$mergedYamlFile" \
       || die 'could not merge linters-settings into linters.settings'
@@ -135,11 +137,11 @@ if [ -f ".golangci.yml" ]; then
   # `issues.exclude-rules`...), which v2 does not read, so only the three merges above apply to
   # it; `golangci-lint migrate` turns it into v2. Either way the merged file is checked with
   # `golangci-lint config verify` before the lint runs.
-  repo_version=$("$YQ" eval '.version // ""' ".golangci.yml") || die 'could not read .version from .golangci.yml'
+  repo_version=$("$YQ" eval '.version // ""' "$repoConfigFile") || die 'could not read .version from .golangci.yml'
   if [ "$repo_version" = '2' ]; then
     repo_has() {
       repo_query="$1"
-      [ "$("$YQ" eval "($repo_query) != null" ".golangci.yml")" = 'true' ]
+      [ "$("$YQ" eval "($repo_query) != null" "$repoConfigFile")" = 'true' ]
     }
     merge_into() {
       merge_expression="$1"
@@ -175,7 +177,7 @@ if [ -f ".golangci.yml" ]; then
         merge_into "$exclusions.presets |= unique" "${exclusions#.}.presets"
       fi
     done
-  elif [ -n "$repo_version" ] || "$YQ" eval 'has("run") or has("issues") or has("output") or has("formatters")' ".golangci.yml" | grep -q true; then
+  elif [ -n "$repo_version" ] || "$YQ" eval 'has("run") or has("issues") or has("output") or has("formatters")' "$repoConfigFile" | grep -q true; then
     echo "NOTE: .golangci.yml is not a version \"2\" configuration, so only linters.enable, linters.disable and"
     echo "      linters-settings are merged from it; \`golangci-lint migrate\` converts it to version 2."
   fi

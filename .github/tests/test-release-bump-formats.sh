@@ -30,6 +30,8 @@
 # platforms to the same answer, so a pattern that drifts on one of them fails here.
 set -uo pipefail
 
+TAGGED_SUBJECT="chore: tagged"
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 GITHUB_ACTION="$SCRIPTS_DIR/github/global/stages/40-delivery/release/action.yaml"
 GITLAB_JOB="$SCRIPTS_DIR/gitlab/global/stages/40-delivery/release.yaml"
@@ -296,10 +298,10 @@ echo ""
 echo "=== A version tag releases the version its ref names ==="
 # given: a run of a version tag; when: the step reads its ref; then: every platform releases the
 # version the tag names, without a `v`, whatever the commit says
-check_tag "a plain tag" "1.0.0" "1.0.0" "chore: tagged"
-check_tag "a v-prefixed tag" "1.0.0" "v1.0.0" "chore: tagged"
-check_tag "a fork's dot four-segment tag" "1.0.0.1" "1.0.0.1" "chore: tagged"
-check_tag "a fork's dash four-segment tag" "1.0.1-2" "v1.0.1-2" "chore: tagged"
+check_tag "a plain tag" "1.0.0" "1.0.0" "$TAGGED_SUBJECT"
+check_tag "a v-prefixed tag" "1.0.0" "v1.0.0" "$TAGGED_SUBJECT"
+check_tag "a fork's dot four-segment tag" "1.0.0.1" "1.0.0.1" "$TAGGED_SUBJECT"
+check_tag "a fork's dash four-segment tag" "1.0.1-2" "v1.0.1-2" "$TAGGED_SUBJECT"
 check_tag "a tag over the bump its commit names" "3.3.1" "3.3.1" \
   "Merged PR 101: chore(bump): bumped version to 9.9.9"
 
@@ -309,7 +311,7 @@ echo "=== A tag that names no version releases nothing, and the step succeeds ==
 # when: the GitHub Actions extract step reads its ref; then: it outputs skip_release and no
 # version, and succeeds, since a tag run releases the version its tag names or nothing. The GitLab
 # job runs on a version tag alone (its rules), and the Azure DevOps step sets no `pipefail`.
-for MESSAGE in 'chore: tagged' 'chore(bump): bumped version to 1.2.3'; do
+for MESSAGE in "$TAGGED_SUBJECT" 'chore(bump): bumped version to 1.2.3'; do
   assert_eq "GitHub Actions: a tag that names no version, on '$MESSAGE', releases nothing" "" \
     "$(github_version refs/tags/latest "$MESSAGE")"
   assert_true "...and outputs skip_release" "grep -qx 'skip_release=true' '$WORK/github.output'"

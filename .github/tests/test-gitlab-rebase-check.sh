@@ -16,6 +16,9 @@
 # is the check's only verification.
 set -u
 
+REBASED_BRANCH='feat/rebased'
+BEHIND_BRANCH='feat/behind'
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 1
 TEMPLATE="$REPO_ROOT/gitlab/global/stages/10-code-check/basic-checks.yaml"
 
@@ -76,11 +79,11 @@ mkdir -p "$SEED/.changes/unreleased" || exit 1
 : > "$SEED/.changes/unreleased/.gitkeep"
 echo 'one' > "$SEED/file.txt"
 fixture_git -C "$SEED" add -A && fixture_git -C "$SEED" commit -q -m 'c1' || exit 1
-fixture_git -C "$SEED" branch 'feat/behind' || exit 1
+fixture_git -C "$SEED" branch "$BEHIND_BRANCH" || exit 1
 echo 'two' >> "$SEED/file.txt"
 fixture_git -C "$SEED" commit -q -am 'c2' || exit 1
-fixture_git -C "$SEED" branch 'feat/rebased' || exit 1
-for branch in 'feat/rebased' 'feat/behind'; do
+fixture_git -C "$SEED" branch "$REBASED_BRANCH" || exit 1
+for branch in "$REBASED_BRANCH" "$BEHIND_BRANCH"; do
   fixture_git -C "$SEED" checkout -q "$branch" || exit 1
   echo 'kind: Fixed' > "$SEED/.changes/unreleased/${branch#feat/}.yaml"
   fixture_git -C "$SEED" add -A && fixture_git -C "$SEED" commit -q -m "change on $branch" || exit 1
@@ -90,9 +93,9 @@ for mr in '1:feat/behind' '2:feat/rebased'; do
   fixture_git -C "$SEED" merge -q --no-ff -m "Merge branch '${mr#*:}' into 'main'" "${mr#*:}" || exit 1
   fixture_git -C "$SEED" update-ref "refs/merge-requests/${mr%%:*}/merge" HEAD || exit 1
 done
-fixture_git -C "$SEED" push -q "$ORIGIN" main 'feat/behind' 'feat/rebased' 'refs/merge-requests/*:refs/merge-requests/*' || exit 1
-BEHIND_SHA="$("$REAL_GIT" -C "$SEED" rev-parse 'feat/behind')"
-REBASED_SHA="$("$REAL_GIT" -C "$SEED" rev-parse 'feat/rebased')"
+fixture_git -C "$SEED" push -q "$ORIGIN" main "$BEHIND_BRANCH" "$REBASED_BRANCH" 'refs/merge-requests/*:refs/merge-requests/*' || exit 1
+BEHIND_SHA="$("$REAL_GIT" -C "$SEED" rev-parse "$BEHIND_BRANCH")"
+REBASED_SHA="$("$REAL_GIT" -C "$SEED" rev-parse "$REBASED_BRANCH")"
 MAIN_SHA="$("$REAL_GIT" -C "$SEED" rev-parse 'main')"
 
 # checkout <dir> <ref>: what the runner does with `GIT_DEPTH: 0` -- every branch fetched, plus the
@@ -125,13 +128,13 @@ echo "Test 1: a merge request pipeline judges HEAD, the merge request's own comm
 checkout "$SANDBOX/mr1" 'refs/heads/feat/behind' || exit 1
 checkout "$SANDBOX/mr2" 'refs/heads/feat/rebased' || exit 1
 # when
-run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind'
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH"
 # then
 check "a branch behind the target fails" exited 1
 check "naming it as not rebased" has "$OUT" "ERROR: Branch is NOT rebased on top of 'main'."
 check "one commit behind" has "$OUT" "The branch is 1 commit(s) behind."
 # when
-run_job "$SANDBOX/mr2" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/rebased'
+run_job "$SANDBOX/mr2" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$REBASED_BRANCH"
 # then
 check "a rebased branch passes" exited 0
 check "as rebased" has "$OUT" "Branch is up-to-date with 'main'. No rebase needed."
@@ -141,18 +144,18 @@ echo ""
 echo "Test 1b: REBASE_CHECK=warn lets a branch behind the target pass with a warning, off skips it"
 # given the merge request pipeline of the branch behind the target, from Test 1
 # when
-run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='warn'
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH" REBASE_CHECK='warn'
 # then
 check "the job passes" exited 0
 check "warning with the count" has "$OUT" "WARNING: Branch is 1 commit(s) behind 'main'."
 check "and no error" lacks "$OUT" "ERROR: Branch is NOT rebased"
 # when
-run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='off'
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH" REBASE_CHECK='off'
 # then
 check "off passes" exited 0
 check "saying the branch is not checked" has "$OUT" "REBASE_CHECK=off: the branch is not checked against 'main'."
 # when
-run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' REBASE_CHECK='strict'
+run_job "$SANDBOX/mr1" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH" REBASE_CHECK='strict'
 # then
 check "an unknown value still fails, as enforce" exited 1
 check "naming the value it ignored" has "$OUT" "REBASE_CHECK='strict' is none of warn, enforce, off; using enforce."
@@ -163,12 +166,12 @@ echo "Test 2: a merged results pipeline judges CI_MERGE_REQUEST_SOURCE_BRANCH_SH
 checkout "$SANDBOX/mr1-merged" 'refs/merge-requests/1/merge' || exit 1
 checkout "$SANDBOX/mr2-merged" 'refs/merge-requests/2/merge' || exit 1
 # when
-run_job "$SANDBOX/mr1-merged" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind' CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="$BEHIND_SHA"
+run_job "$SANDBOX/mr1-merged" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH" CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="$BEHIND_SHA"
 # then
 check "a branch behind the target fails" exited 1
 check "one commit behind" has "$OUT" "The branch is 1 commit(s) behind."
 # when
-run_job "$SANDBOX/mr2-merged" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/rebased' CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="$REBASED_SHA"
+run_job "$SANDBOX/mr2-merged" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$REBASED_BRANCH" CI_MERGE_REQUEST_SOURCE_BRANCH_SHA="$REBASED_SHA"
 # then
 check "a rebased branch passes" exited 0
 check "as rebased" has "$OUT" "No rebase needed."
@@ -180,7 +183,7 @@ echo "Test 3: a fetch that fails fails the check"
 checkout "$SANDBOX/mr1-offline" 'refs/heads/feat/behind' || exit 1
 "$REAL_GIT" -C "$SANDBOX/mr1-offline" remote set-url origin "$SANDBOX/no-such-remote.git" || exit 1
 # when
-run_job "$SANDBOX/mr1-offline" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME='feat/behind'
+run_job "$SANDBOX/mr1-offline" CI_MERGE_REQUEST_SOURCE_BRANCH_NAME="$BEHIND_BRANCH"
 # then
 check "the job fails" exited 1
 check "saying it could not fetch the target" has "$OUT" "ERROR: could not fetch 'main' from origin, so the rebase check cannot run."

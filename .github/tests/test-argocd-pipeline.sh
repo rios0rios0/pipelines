@@ -21,6 +21,8 @@
 # machine and FAIL under CI, because a green run that exercised nothing is what they exist to
 # prevent.
 
+BOOTSTRAP_CHART='bootstrap'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 FAMILY="$SCRIPTS_DIR/azure-devops/argocd"
@@ -847,7 +849,7 @@ YAML
 
   run_in "$VALID" "$RENDER" > /dev/null
   VALID_RC=0
-  VALID_OUT="$(run_in "$VALID" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap' ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || VALID_RC=$?
+  VALID_OUT="$(run_in "$VALID" "$SCHEMA" ARGOCD_MANIFEST_DIRS="$BOOTSTRAP_CHART" ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || VALID_RC=$?
   VALID_JUNIT="$VALID/build/reports/argocd-schema/junit-schema.xml"
   assert_true "valid manifests pass" "[ $VALID_RC -eq 0 ]"
   assert_true "...rendered and plain alike, the custom resource skipped" \
@@ -885,7 +887,7 @@ YAML
   sed -i 's/^  project: default$/  destination: {}/' "$WORK/copy/bootstrap/root.yaml"
   run_in "$WORK/copy" "$RENDER" > /dev/null
   INVALID_RC=0
-  INVALID_OUT="$(run_in "$WORK/copy" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap' ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || INVALID_RC=$?
+  INVALID_OUT="$(run_in "$WORK/copy" "$SCHEMA" ARGOCD_MANIFEST_DIRS="$BOOTSTRAP_CHART" ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || INVALID_RC=$?
   assert_true "an invalid plain manifest fails test:schema, naming the file" \
     '[ $INVALID_RC -ne 0 ] && [[ "$INVALID_OUT" == *"bootstrap/root.yaml - Application example-root is invalid"* ]]'
   UNCONFIGURED_RC=0
@@ -899,7 +901,7 @@ YAML
   rm -f "$WORK/copy/bootstrap/root.yaml"
   run_in "$WORK/copy" "$RENDER" > /dev/null
   INVALID_RC=0
-  INVALID_OUT="$(run_in "$WORK/copy" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap' ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || INVALID_RC=$?
+  INVALID_OUT="$(run_in "$WORK/copy" "$SCHEMA" ARGOCD_MANIFEST_DIRS="$BOOTSTRAP_CHART" ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || INVALID_RC=$?
   assert_true "strict mode reaches kubeconform: a duplicate key fails" "[ $INVALID_RC -ne 0 ]"
   assert_true "...it is asked for by name" "grep -q -- '^-strict ' '$WORK/calls.log'"
 
@@ -939,7 +941,7 @@ YAML
   mkdir -p "$NO_RENDER/bootstrap" || exit 1
   cp "$VALID/bootstrap/root.yaml" "$NO_RENDER/bootstrap/root.yaml"
   PLAIN_RC=0
-  PLAIN_OUT="$(run_in "$NO_RENDER" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap' ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || PLAIN_RC=$?
+  PLAIN_OUT="$(run_in "$NO_RENDER" "$SCHEMA" ARGOCD_MANIFEST_DIRS="$BOOTSTRAP_CHART" ARGOCD_SCHEMA_LOCATIONS="$LOCATIONS")" || PLAIN_RC=$?
   assert_true "a repository of plain manifests needs no chart" "[ $PLAIN_RC -eq 0 ]"
 
   echo ""
@@ -960,7 +962,7 @@ YAML
       local wait
       for wait in 10 30 0; do
         PINNED_RC=0
-        PINNED_OUT="$(run_in "$1" "$SCHEMA" ARGOCD_MANIFEST_DIRS='bootstrap')" || PINNED_RC=$?
+        PINNED_OUT="$(run_in "$1" "$SCHEMA" ARGOCD_MANIFEST_DIRS="$BOOTSTRAP_CHART")" || PINNED_RC=$?
         [[ "$PINNED_OUT" == *'downloading schema at'* ]] || return 0
         echo "  a schema could not be downloaded: $(grep -m1 -o 'downloading schema at.*' <<< "$PINNED_OUT" | cut -c1-200)"
         [[ "$wait" == 0 ]] || sleep "$wait"

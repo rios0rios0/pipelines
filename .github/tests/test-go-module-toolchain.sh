@@ -36,6 +36,9 @@ set -e
 # RELATIONSHIP: nothing that has to read a module may be older than the module, and the Go
 # analysis must bring its own toolchain rather than inherit one it cannot choose.
 
+RULER="================================"
+SECOND_FIELD='{print $2}'
+
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 GREEN='\033[0;32m'
@@ -92,9 +95,9 @@ version_le() {
   return 0
 }
 
-echo "================================"
+echo "$RULER"
 echo "Go module toolchain agreement"
-echo "================================"
+echo "$RULER"
 echo ""
 
 # ---------------------------------------------------------------------------
@@ -116,7 +119,7 @@ while IFS= read -r gomod; do
   MODULE_COUNT=$((MODULE_COUNT + 1))
   [[ "$gomod" == "$ROOT_MODULE" ]] && continue
 
-  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk '{print $2}')"
+  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk "$SECOND_FIELD")"
   if [[ -z "$directive" ]]; then
     FINDINGS+="${gomod#"$SCRIPTS_DIR"/}: declares no 'go' directive"$'\n'
     continue
@@ -231,7 +234,7 @@ helper_entries() {
         [[ -n "$module_dir" && "$root/$package/" == "$module_dir/"* ]] && nested=true
       done <<< "$nested_modules"
       [[ "$nested" == false ]] && entries+=("${script#"$root"/}")
-    done < <(code "$script" | grep -oE 'go_helper_run[[:space:]]+[A-Za-z0-9_./-]+' | awk '{print $2}')
+    done < <(code "$script" | grep -oE 'go_helper_run[[:space:]]+[A-Za-z0-9_./-]+' | awk "$SECOND_FIELD")
   done
   local changed=true
   while [[ "$changed" == true ]]; do
@@ -566,7 +569,7 @@ if [[ -f "$ROOT_MODULE" ]]; then
   FIXTURE="$(mktemp -d)" || exit 1
   trap 'rm -rf "$FIXTURE"' EXIT
 
-  ROOT_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$ROOT_MODULE" | head -1 | awk '{print $2}')"
+  ROOT_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$ROOT_MODULE" | head -1 | awk "$SECOND_FIELD")"
   assert_true "the root module declares a 'go' directive" "[[ -n '$ROOT_DIRECTIVE' ]]"
 
   ENTRIES=()
@@ -882,7 +885,7 @@ NEWEST_DIRECTIVE=""
 NEWEST_MODULE=""
 while IFS= read -r gomod; do
   [[ -z "$gomod" ]] && continue
-  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk '{print $2}')"
+  directive="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$gomod" | head -1 | awk "$SECOND_FIELD")"
   [[ -z "$directive" ]] && continue
   if [[ -z "$NEWEST_DIRECTIVE" ]] || ! version_le "$directive" "$NEWEST_DIRECTIVE"; then
     NEWEST_DIRECTIVE="$directive"
@@ -891,7 +894,7 @@ while IFS= read -r gomod; do
 done < <(find "$SCRIPTS_DIR" -type f -name 'go.mod' -not -path '*/.git/*' | sort)
 NAMED_DIRECTIVE=""
 if [[ -n "$NAMED_FILE" && -f "$SCRIPTS_DIR/$NAMED_FILE" ]]; then
-  NAMED_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$SCRIPTS_DIR/$NAMED_FILE" | head -1 | awk '{print $2}')"
+  NAMED_DIRECTIVE="$(grep -oE '^go [0-9]+(\.[0-9]+)*' "$SCRIPTS_DIR/$NAMED_FILE" | head -1 | awk "$SECOND_FIELD")"
 fi
 assert_true "the go.mod it names carries the newest directive here, go $NEWEST_DIRECTIVE of $NEWEST_MODULE, so its Go reads every module" \
   "[[ -n '$NAMED_DIRECTIVE' && -n '$NEWEST_DIRECTIVE' ]] && version_le '$NEWEST_DIRECTIVE' '$NAMED_DIRECTIVE'"
@@ -1041,12 +1044,12 @@ assert_true "the pinned bundle ($PINNED_BUNDLE) reads go $NEWEST_MINOR, as every
   "[[ -n '$PINNED_BUNDLE' && -n '$FIRST_BUNDLE' ]] && version_le '$FIRST_BUNDLE' '$PINNED_BUNDLE'"
 echo ""
 
-echo "================================"
+echo "$RULER"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 if [[ $TESTS_FAILED -gt 0 ]]; then
   echo -e "Tests failed: ${RED}${TESTS_FAILED}${NC}"
-  echo "================================"
+  echo "$RULER"
   exit 1
 fi
-echo "================================"
+echo "$RULER"
 echo -e "${GREEN}Go module toolchain agreement holds${NC}"

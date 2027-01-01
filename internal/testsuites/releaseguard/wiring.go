@@ -18,6 +18,9 @@ const (
 	gateAction      = "require-checks"
 	rollbackInput   = "allow_rollback"
 	branchInput     = "require_default_branch"
+	// strictWorkflow is the one workflow that requires the default branch unless a caller says otherwise:
+	// it was written with that rule, so no caller loses a release to it.
+	strictWorkflow = "aws-ecs.yaml"
 	// The one condition the check gate may run on: a caller that lists no check has nothing to require.
 	gateCondition = "inputs.deployment_required_checks != ''"
 )
@@ -84,8 +87,8 @@ func workflowFindings(name string, document *yamldoc.Node) ([]string, int) {
 	}
 	guard := guards[0]
 	findings := guardFindings(name, guard, document.Get("jobs").Get(guard))
-	findings = append(findings, inputFindings(name, rollbackInput, document)...)
-	findings = append(findings, inputFindings(name, branchInput, document)...)
+	findings = append(findings, inputFindings(name, rollbackInput, false, document)...)
+	findings = append(findings, inputFindings(name, branchInput, name == strictWorkflow, document)...)
 	for _, job := range deployers {
 		findings = append(findings, deployerFindings(name, job.Key.Str(), job.Value, guard)...)
 	}
@@ -123,14 +126,14 @@ func passedFindings(name, id, gate, input string, step *yamldoc.Node) []string {
 		input, strconv.Quote(passed))}
 }
 
-// inputFindings hold `input` to a boolean that is off unless a caller turns it on.
-func inputFindings(name, input string, document *yamldoc.Node) []string {
+// inputFindings hold `input` to a boolean that is `standard` unless a caller sets it.
+func inputFindings(name, input string, standard bool, document *yamldoc.Node) []string {
 	declared := document.Get("on").Get("workflow_call").Get("inputs").Get(input)
 	defaults := declared.Get("default")
-	if declared.Get("type").Is("boolean") && defaults.Kind() == yamldoc.Bool && defaults.IsFalseOrNull() {
+	if declared.Get("type").Is("boolean") && defaults.Kind() == yamldoc.Bool && defaults.IsTrue() == standard {
 		return nil
 	}
-	return []string{fmt.Sprintf("%s: no `%s` input that is a boolean defaulting to false", name, input)}
+	return []string{fmt.Sprintf("%s: no `%s` input that is a boolean defaulting to %t", name, input, standard)}
 }
 
 // deployerFindings hold a deployment job to waiting for the guard, deploying only on its yes, and

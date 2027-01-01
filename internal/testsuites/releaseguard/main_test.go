@@ -56,6 +56,46 @@ func TestWiring(t *testing.T) {
 		assert.Contains(t, findings[0], "go-flyio.yaml: job deployment-flyio deploys when")
 	})
 
+	t.Run("should want the default branch required by aws-ecs.yaml alone", func(t *testing.T) {
+		t.Parallel()
+		// given
+		off := guardedWorkflow(gate)
+		on := strings.Replace(off,
+			branchInput+": { type: 'boolean', required: false, default: false",
+			branchInput+": { type: 'boolean', required: false, default: true", 1)
+		right := workflows(t, map[string]string{"aws-ecs.yaml": on, "go-flyio.yaml": off})
+		wrong := workflows(t, map[string]string{"aws-ecs.yaml": off, "go-flyio.yaml": on})
+
+		// when
+		accepted, acceptedErr := wiring(right)
+		refused, refusedErr := wiring(wrong)
+
+		// then
+		require.NoError(t, acceptedErr)
+		assert.Empty(t, accepted)
+		require.NoError(t, refusedErr)
+		assert.Equal(t, []string{
+			"aws-ecs.yaml: no `require_default_branch` input that is a boolean defaulting to true",
+			"go-flyio.yaml: no `require_default_branch` input that is a boolean defaulting to false",
+		}, refused)
+	})
+
+	t.Run("should report a rollback on by default in aws-ecs.yaml too", func(t *testing.T) {
+		t.Parallel()
+		// given
+		root := workflows(t, map[string]string{
+			"aws-ecs.yaml": strings.ReplaceAll(guardedWorkflow(gate), "default: false", "default: true"),
+		})
+
+		// when
+		findings, err := wiring(root)
+
+		// then
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Contains(t, findings[0], "allow_rollback")
+	})
+
 	t.Run("should report a check gate handed anything but the workflow's own rollback input", func(t *testing.T) {
 		t.Parallel()
 		// given

@@ -91,7 +91,7 @@ func setupSteps() []string {
 // reportSteps are the steps that publish what the tests left, which the merge runs as
 // `tests > test:all` does.
 func reportSteps() []string {
-	return []string{"Coverage Report", "Test Results", "Upload Coverage Report"}
+	return []string{"Hand the results over", "Upload Coverage Report"}
 }
 
 // readmeTerms are what the README's section must name for a consumer to keep the contract.

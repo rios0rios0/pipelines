@@ -1,6 +1,6 @@
 // Command workflowcomposition runs the checks `.github/tests/test-workflow-composition.sh` cannot
 // express as line shapes: the fact table its first nine tests look up, and the assertions that
-// read a PARSED pipeline file (Tests 10 to 19). It is test support, built by that suite from this
+// read a PARSED pipeline file (Tests 10 to 20). It is test support, built by that suite from this
 // checkout and never shipped to a consumer.
 //
 // Usage:
@@ -48,6 +48,7 @@ func checks() map[string]check {
 		"packages-grant": checkPackagesGrant, // BAD_PACKAGES_GRANT, Test 17
 		"stage-barrier":  checkStageBarrier,  // BAD_STAGE_BARRIER, Test 18
 		"gate":           checkGates,         // BAD_GATE, Test 19
+		"rights":         checkRights,        // BAD_RIGHTS, Test 20
 	}
 }
 

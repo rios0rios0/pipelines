@@ -36,10 +36,7 @@ func defaultJob(condition string) string {
       - name: 'Type check the end-to-end specs'
         if: 'inputs.e2e_typecheck'
         run: 'yarn e2e:typecheck'
-      - name: 'Coverage Report'
-        if: "always() && hashFiles(env.COVERAGE_SUMMARY_PATH) != ''"
-        uses: 'x/coverage@x'
-      - name: 'Test Results'
+      - name: 'Hand the results over'
         if: "always() && hashFiles(env.JUNIT_REPORT_PATH) != ''"
         uses: 'x/results@x'
       - name: 'Upload Coverage Report'
@@ -147,10 +144,7 @@ jobs:
       - name: 'Type check the end-to-end specs'
         if: 'inputs.e2e_typecheck'
         run: 'yarn e2e:typecheck'
-      - name: 'Coverage Report'
-        if: "always() && hashFiles(env.COVERAGE_SUMMARY_PATH) != ''"
-        uses: 'x/coverage@x'
-      - name: 'Test Results'
+      - name: 'Hand the results over'
         if: "always() && hashFiles(env.JUNIT_REPORT_PATH) != ''"
         uses: 'x/results@x'
       - name: 'Upload Coverage Report'
@@ -566,11 +560,11 @@ func TestRun(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		// when
-		status := run([]string{"script", root, "tests-test_all_merged", "Coverage Report"}, &stdout, &stderr)
+		status := run([]string{"script", root, "tests-test_all_merged", "Hand the results over"}, &stdout, &stderr)
 
 		// then
 		assert.Equal(t, exitFailed, status)
-		assert.Contains(t, stderr.String(), "tests-test_all_merged has no step 'Coverage Report' that runs a script")
+		assert.Contains(t, stderr.String(), "tests-test_all_merged has no step 'Hand the results over' that runs a script")
 	})
 
 	t.Run("should answer usage when the command or its arguments are wrong", func(t *testing.T) {

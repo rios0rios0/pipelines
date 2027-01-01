@@ -64,6 +64,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:

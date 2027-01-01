@@ -542,6 +542,28 @@ ONLY=workflow-composition` (Test 19) holds its shape in every base workflow and 
 own `default.yaml`, holds every gate to one script, and runs that script against the results it must
 pass and refuse.
 
+#### Only One Job of the Checks Can Write
+
+The jobs that build, test and scan a project run its code and its packages, so each of them names
+`permissions: contents: 'read'`. What they found is published by one more job,
+**`management > report:results`**: the `Test Results` check, the coverage comment and the code scanning
+alerts. It takes the files the other jobs hand over and runs no code of the project.
+
+- **Keep the `permissions:` of the caller as the examples below show them.** That job names no rights of
+  its own. It takes what the caller gives and publishes what that allows; a part that is refused turns
+  yellow and blocks nothing. A called workflow can only lower what its caller gives, never raise it.
+- **The files travel as artifacts**, named `publish-tests` and `publish-codeql-<language>`, kept for one
+  day. Without storage for artifacts the results are not published, and the checks still decide.
+- **These jobs still hold the caller's rights**, because they write: the release (`delivery-release`), the
+  image (`delivery-docker`), the binaries of `go-binary.yaml` and the publication of `dart-library.yaml`.
+  None of them runs on a pull request.
+- **Call the workflows, not the CodeQL action by itself.** The action
+  `github/global/stages/20-security/codeql` uploads nothing any more. A workflow of your own that uses it
+  needs a job with `github/global/stages/35-management/publish-results` after it.
+
+`make test ONLY=workflow-composition` (Test 20) reads every workflow and fails when a job can write that
+is not on its list. `make test ONLY=publish-results` holds what is handed over and what is published.
+
 The gate of `default.yaml` needs that file's release and container jobs as well as its checks. None of
 them runs on a pull request, where they reach the gate as skipped; on a push or a dispatch it
 concludes after them and reports them too. No job needs the gate, so no release or image waits for it.
@@ -1602,7 +1624,7 @@ that passes nothing gets an empty variable. Every workflow composed on `dart.yam
 GitLab CI and Azure DevOps need no equivalent: a masked CI/CD or pipeline variable already reaches
 `DART_TEST_BUILD_COMMAND`.
 
-**Coverage on a pull request.** `tests > test:all` posts one sticky comment per pull request --
+**Coverage on a pull request.** `management > report:results` posts one sticky comment per pull request --
 the totals table, the floor it was judged against and the coverage of every source file the change
 touches -- updated in place on every push, and writes the same table to the job summary of every
 run. It is the parity the JavaScript pipelines carry through `vitest-coverage-report-action`. Dart
@@ -1614,10 +1636,10 @@ read-only whatever the caller grants), the posting step is a warning rather than
 table still lands in the job summary. GitLab CI and Azure DevOps need nothing of the kind: their
 merge-request widget and Code Coverage tab read the Cobertura report the same runner writes.
 
-**Test results on the Checks tab.** The same job publishes the suite as a `Test Results` check
+**Test results on the Checks tab.** That job also publishes the suite as a `Test Results` check
 run -- every test listed, every failure annotated at the line its stack trace names, on pushes
 and pull requests alike -- which is what `go.yaml` and `yarn.yaml` have published through
-`dorny/test-reporter` all along. It reads the runner's `test-results.json` through the action's
+`dorny/test-reporter` all along. `tests > test:all` hands over the runner's `test-results.json`, which is read through the action's
 Dart or Flutter parser (`dart-json` or `flutter-json`, picked by the toolchain the test action
 resolves and publishes as its `toolchain` output) rather than the JUnit through its experimental
 `java-junit` one, because `tojunit` records each suite's class name as the runner's absolute path

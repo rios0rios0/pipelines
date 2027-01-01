@@ -1676,28 +1676,23 @@ assert_equals "GitHub: dart.yaml hands the pull request's base SHA to the 30-tes
     'if .jobs["tests-test_all"].steps[0].with.coverage_diff_base // "" | tostring
         | contains("github.event.pull_request.base.sha") then "yes" else "no" end')"
 
-# The comment is the parity the JavaScript pipelines already have, and every
-# clause of the step is load-bearing: `always()` reports on a red suite, which
-# is when the number matters most; the event guard keeps a push from trying to
-# comment on a pull request that does not exist; the `hashFiles` guard keeps a
-# project whose suite produced no tracefile from failing on a missing file
-# rather than on the cause; and `continue-on-error` keeps a refused post -- a
-# caller that granted no `pull-requests: write`, or a pull request from a fork,
-# whose token is read-only whatever the caller grants -- a yellow step rather
-# than a red test job, which is what makes the change additive for every
-# existing consumer. The posting is a THIRD-PARTY action, so it is pinned like
-# every other one -- test-supply-chain.sh holds that edge.
-STICKY='[.jobs["tests-test_all"].steps[] | select(.uses // "" | startswith("marocchino/sticky-pull-request-comment@"))]'
-assert_equals "GitHub: tests-test_all posts the coverage summary as a sticky pull-request comment" \
-  "yes" \
-  "$(yaml_query "$WF_DART" "$STICKY"'
-      | if length == 1 and .[0].with.path == "build/reports/coverage.md"
-           and (.[0].if // "" | contains("always()") and contains($event) and contains($guard))
-        then "yes" else "no" end' \
-    --arg event "github.event_name == 'pull_request'" --arg guard "hashFiles('build/reports/coverage.md')")"
-assert_equals "GitHub: a refused comment (no grant, or a fork's read-only token) never fails tests-test_all" \
-  "yes" \
-  "$(yaml_query "$WF_DART" "$STICKY"' | if length > 0 and .[0]["continue-on-error"] == true then "yes" else "no" end')"
+# The test job only reads, so it publishes nothing itself: it hands the results to
+# `management > report:results`. The suite is the FILTERED stream under the parser of the toolchain that
+# ran, rather than the JUnit, because `tojunit`'s class names are the runner's absolute path with the
+# separators turned into dots. `always()`, because a red suite is when the numbers matter most.
+# `test-publish-results.sh` holds what happens to them afterwards.
+for job in tests-test_all tests-test_all_merged; do
+  assert_equals "GitHub: $job hands the suite and the coverage table over" \
+    "yes" \
+    "$(yaml_query "$WF_DART" \
+      '[.jobs[$job].steps[] | select(.uses // "" | contains("/30-tests/hand-over@"))]
+       | (if length > 0 then .[0].with.reporter // "" else "" end) as $r
+       | if length == 1 and ($r | startswith($open)) and ($r | contains("steps.tests.outputs.toolchain"))
+            and ($r | contains($select)) and .[0].with.test_results == "build/reports/test-results.json"
+            and .[0].with.coverage_markdown == "build/reports/coverage.md" and .[0].if == "always()"
+         then "yes" else "no" end' \
+      --arg job "$job" --arg open '${{' --arg select "== 'flutter' && 'flutter-json' || 'dart-json'")"
+done
 assert_equals "GitHub: tests-test_all writes the same summary to the job summary of every run" \
   "yes" \
   "$(yaml_query "$WF_DART" \
@@ -1706,64 +1701,9 @@ assert_equals "GitHub: tests-test_all writes the same summary to the job summary
           and (.[0].if // "" | contains("always()") and contains($guard))
        then "yes" else "no" end' \
     --arg guard "hashFiles('build/reports/coverage.md')")"
-# A consumer that grants no `pull-requests: write` sees the step fail by name.
-# The footer is where every workflow here records what a caller must grant, so
-# the requirement is asserted there rather than assumed.
-assert_true "GitHub: dart.yaml's permissions note names pull-requests: write for the comment" \
-  "grep -q \"^#   pull-requests: 'write' # tests-test_all\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
-
-# The Test Results check is the parity `go.yaml` and `yarn.yaml` have through the
-# same action. `dart-json` over the FILTERED stream rather than `java-junit` over
-# the JUnit, because `tojunit`'s class names are the runner's absolute path with
-# the separators turned into dots; `always()` and the `hashFiles` guard as on
-# the coverage steps; `continue-on-error` because a fork's token cannot create
-# a check run whatever the caller grants.
-assert_equals "GitHub: tests-test_all publishes the suite as a Test Results check from the filtered stream" \
-  "yes" \
-  "$(yaml_query "$WF_DART" \
-    '[.jobs["tests-test_all"].steps[] | select(.uses // "" | startswith("dorny/test-reporter@"))]
-     | (if length > 0 then .[0].with.reporter // "" else "" end) as $r
-     | if length == 1 and ($r | startswith($open)) and ($r | contains("steps.tests.outputs.toolchain"))
-          and ($r | contains($select)) and .[0].with.path == "build/reports/test-results.json"
-          and (.[0].if // "" | contains("always()") and contains($guard))
-          and .[0]["continue-on-error"] == true
-       then "yes" else "no" end' \
-    --arg open '${{' --arg select "== 'flutter' && 'flutter-json' || 'dart-json'" \
-    --arg guard "hashFiles('build/reports/test-results.json')")"
-assert_true "GitHub: dart.yaml's permissions note names checks: write for the Test Results check" \
-  "grep -q \"^#   checks: 'write' # tests-test_all\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
-
-# THE ENFORCING HALF OF THE SAME CONTRACT. The two assertions above cover the
-# footer NOTE -- what a caller must grant -- and a note is documentation. This
-# covers the block that actually holds a token down.
-#
-# `tests-test_build` resolves and compiles the whole dependency tree, plus
-# whatever a consumer passes as `test_build_command`, so it runs more
-# third-party code than any other job here. Without a `permissions:` block of
-# its own it runs with the CALLING job's scopes: measured on a consumer whose
-# caller grants what `promote_release: true` requires, it held `Contents: write`
-# and `Actions: write` -- a token that can push to the default branch and
-# dispatch a workflow, on `pull_request` runs too.
-#
-# Asserted rather than reviewed because deleting those two lines has NO SYMPTOM:
-# not a syntax error, not a lint failure, no red job. The pipeline stays green
-# and the token silently widens back. That is the same reasoning
-# `test-runner-cache-gating.sh` exists for, and why the rule is a test rather
-# than a review habit. `test-workflow-composition.sh` cannot cover it: it emits
-# `job-has-permissions` but consumes only `needs`, `environment` and `if`.
-assert_equals "GitHub: tests-test_build is narrowed to contents: read" \
-  '{"contents":"read"}' \
-  "$(yaml_query "$WF_DART" '.jobs["tests-test_build"].permissions | tojson')"
-
-# THE CONVERSE, and it is not symmetry for its own sake. `tests-test_all` needs
-# `checks: write` and `pull-requests: write`, and a called workflow's job may
-# never request MORE than its caller granted -- so hardcoding a block there
-# turns every consumer that grants only `contents: read` into a hard
-# permissions error instead of the degraded report that job is written for.
-# The "restore consistency" edit that adds one is exactly what this catches.
-assert_equals "GitHub: tests-test_all deliberately carries no permissions block" \
-  "null" \
-  "$(yaml_query "$WF_DART" '.jobs["tests-test_all"].permissions | tojson')"
+# The footer is where every workflow here records what a caller must grant.
+assert_true "GitHub: dart.yaml's permissions note names both rights the publishing job uses" \
+  "grep -q \"^#   pull-requests: 'write' # management-report_results\" '$SCRIPTS_DIR/.github/workflows/dart.yaml' && grep -q \"^#   checks: 'write' # management-report_results\" '$SCRIPTS_DIR/.github/workflows/dart.yaml'"
 
 # The reporter follows the toolchain the suite RAN under -- `dorny/test-reporter`
 # reads a Flutter failure's real message and stack frame only under

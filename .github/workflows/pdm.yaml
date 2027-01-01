@@ -19,6 +19,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -28,6 +30,8 @@ jobs:
   code_check-style_isort:
     name: 'code-check > style:isort'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/10-code-check/pdm-lint@main'
         with:
@@ -37,6 +41,8 @@ jobs:
   code_check-style_black:
     name: 'code-check > style:black'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/10-code-check/pdm-lint@main'
         with:
@@ -46,6 +52,8 @@ jobs:
   code_check-quality_flake8:
     name: 'code-check > quality:flake8'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/10-code-check/pdm-lint@main'
         with:
@@ -55,6 +63,8 @@ jobs:
   code_check-quality_mypy:
     name: 'code-check > quality:mypy'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/10-code-check/pdm-lint@main'
         with:
@@ -65,6 +75,8 @@ jobs:
   code_check-quality_vulture:
     name: 'code-check > quality:vulture'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/10-code-check/vulture@main'
     continue-on-error: true
@@ -75,6 +87,8 @@ jobs:
   security-sast_codeql:
     name: 'security > sast:codeql'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/codeql@main'
         with:
@@ -86,6 +100,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -96,6 +112,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_isort', 'code_check-style_black', 'code_check-quality_flake8', 'code_check-quality_mypy', 'code_check-quality_vulture' ]
@@ -104,6 +122,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_isort', 'code_check-style_black', 'code_check-quality_flake8', 'code_check-quality_mypy', 'code_check-quality_vulture' ]
@@ -113,6 +133,8 @@ jobs:
   security-sca_safety:
     name: 'security > sca:safety'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/20-security/safety@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_isort', 'code_check-style_black', 'code_check-quality_flake8', 'code_check-quality_mypy', 'code_check-quality_vulture' ]
@@ -124,6 +146,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/python/stages/30-tests/all@main'
     needs: [ 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_safety' ]
@@ -135,6 +159,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -142,6 +168,20 @@ jobs:
     needs: [ 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_safety' ]
     if: "!cancelled() && !failure() && github.event_name == 'pull_request'"
 
+
+  # Writes the checks, the comments and the alerts of the jobs above, which can only read. It runs no
+  # code of the project. It names no rights of its own: GitHub refuses the whole run of a caller that
+  # grants less than a job names, so it takes what the caller gives and publishes what that allows.
+  # Nothing waits for its verdict, and a part that is refused turns yellow.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    needs: [ 'security-sast_codeql', 'tests-test_all', 'tests-test_pyramid' ]
+    if: "!cancelled() && inputs.codeql_upload != 'never' && needs.security-sast_codeql.result != 'skipped' && !startsWith(github.ref, 'refs/tags/')"
+    continue-on-error: true
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/35-management/publish-results@main'
 
   # The pipeline's one required check. It needs every other job of this file, so it concludes last,
   # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
@@ -154,7 +194,7 @@ jobs:
     name: 'gate'
     runs-on: 'ubuntu-latest'
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_isort', 'code_check-style_black', 'code_check-quality_flake8', 'code_check-quality_mypy', 'code_check-quality_vulture', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_safety', 'tests-test_all', 'tests-test_pyramid' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_isort', 'code_check-style_black', 'code_check-quality_flake8', 'code_check-quality_mypy', 'code_check-quality_vulture', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_safety', 'tests-test_all', 'tests-test_pyramid', 'management-report_results' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -204,5 +244,5 @@ jobs:
 #     workflow_dispatch:
 #
 # permissions:
-#   security-events: 'write' # security-sast_codeql
+#   security-events: 'write' # management-report_results (code scanning)
 #   actions: 'read' # security-sast_codeql (required only on a private repository)

@@ -36,8 +36,8 @@ const goodAction = `runs:
       run: '"$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/gate.sh" "$SARIF_DIRECTORY"'
     - if: "always() && inputs.upload == 'always'"
       continue-on-error: true
-      uses: 'github/codeql-action/upload-sarif@x'
-      with: {sarif_file: "${{ steps.analyze.outputs.sarif-output }}"}
+      uses: 'actions/upload-artifact@x'
+      with: {path: "${{ steps.analyze.outputs.sarif-output }}"}
 `
 
 const goodSuppressions = "# header\n\n# 2026-10-20 -- why this one is safe\nabc123:1\n"
@@ -115,10 +115,10 @@ func TestCheckComposite(t *testing.T) {
       if: always()
       continue-on-error: true
       run: '"$GITHUB_ACTION_PATH/../../../../gate.sh" global/scripts/tools/codeql/gate.sh'
-    - uses: 'github/codeql-action/upload-sarif@x'
+    - uses: 'actions/upload-artifact@x'
       continue-on-error: 'true'
       if: success()
-      with: {sarif_file: 'results'}
+      with: {path: 'results'}
     - id: 'analyse'
       uses: 'github/codeql-action/analyze@x'
     - continue-on-error: 1
@@ -148,6 +148,21 @@ func TestCheckComposite(t *testing.T) {
 		}, findings)
 	})
 
+	t.Run("should report an upload to code scanning when the job that compiles the project does it", func(t *testing.T) {
+		t.Parallel()
+		// given
+		root := repository(t, map[string]string{
+			actionPath: goodAction + "    - uses: 'github/codeql-action/upload-sarif@x'\n"})
+
+		// when
+		findings := compositeFindings(t, root)
+
+		// then
+		assert.Equal(t, []string{
+			"the job that compiles the project uploads, which takes the right to write",
+		}, findings)
+	})
+
 	t.Run("should report each missing step when the composite has no steps", func(t *testing.T) {
 		t.Parallel()
 		// given
@@ -163,7 +178,7 @@ func TestCheckComposite(t *testing.T) {
 			"no analyze step",
 			"no step checks that the analysis read code",
 			"no step runs the gate",
-			"no upload-sarif step",
+			"no step hands the results over",
 		}, findings)
 	})
 
@@ -189,8 +204,8 @@ func TestCheckComposite(t *testing.T) {
       with: {upload: 'never'}
     - if: "always() && inputs.upload == 'always'"
       continue-on-error: true
-      uses: 'github/codeql-action/upload-sarif@x'
-      with: {sarif_file: "${{ steps.analyze.outputs.sarif-output }}"}
+      uses: 'actions/upload-artifact@x'
+      with: {path: "${{ steps.analyze.outputs.sarif-output }}"}
 `})
 
 			// when

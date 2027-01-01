@@ -668,6 +668,17 @@ assert_empty "every pipeline ends in a gate that needs every job and fails on a 
   "$BAD_GATE"
 echo ""
 
+echo "Test 20: a job that checks something can only read"
+
+# A job with no `permissions:` of its own holds every right its caller grants, and a caller that cuts
+# releases grants the right to push to `main` and to start workflows. Checks run the project's code and
+# the code of every package it installs. So each job names `contents: 'read'`, and the jobs that write
+# stand in two lists in `rights.go`, each with its reason. In a reusable workflow a writing job names no
+# rights: GitHub refuses the whole run of a caller that grants less than a job names.
+BAD_RIGHTS="$(composition_check rights "$WORKFLOWS_DIR")"
+assert_empty "only the jobs listed with a reason can write" "$BAD_RIGHTS"
+echo ""
+
 echo "================================"
 echo -e "Tests passed: ${GREEN}${TESTS_PASSED}${NC}"
 if [[ $TESTS_FAILED -gt 0 ]]; then

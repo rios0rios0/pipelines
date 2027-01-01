@@ -9,6 +9,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -26,11 +28,6 @@ jobs:
         with:
           node-version: "${{ inputs.node_version }}"
           cache: 'yarn'
-          # Named explicitly because the action only looks for a lockfile in the WORKSPACE
-          # ROOT when this is empty, and fails the job outright with "Dependencies lock file
-          # is not found" for a project one directory down -- on its second step, before
-          # anything has run. With `working_directory` left at `.` these are the same files
-          # it would have found on its own.
           cache-dependency-path: |
             ${{ inputs.working_directory }}/yarn.lock
 
@@ -61,25 +58,13 @@ jobs:
         shell: 'bash'
         working-directory: "${{ inputs.working_directory }}"
 
-      # Every path here is read through `env`, which resolves it against `working_directory`.
-      # A literal `coverage/` would keep the `hashFiles()` guard permanently false for a project
-      # in a subfolder -- so the step would SKIP rather than fail, and the coverage comment would
-      # simply stop appearing with nothing in the log to say why.
-      - name: 'Coverage Report'
-        if: "always() && hashFiles(env.COVERAGE_SUMMARY_PATH) != '' && hashFiles(env.COVERAGE_FINAL_PATH) != ''"
-        uses: 'davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0' # v2.13.2
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          json-summary-path: "${{ env.COVERAGE_SUMMARY_PATH }}"
-          json-final-path: "${{ env.COVERAGE_FINAL_PATH }}"
-          vite-config-path: "${{ env.VITE_CONFIG_PATH }}"
-
-      - name: 'Test Results'
-        if: "always() && hashFiles(env.JUNIT_REPORT_PATH) != ''"
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
-        with:
-          name: 'Test Results'
-          path: "${{ env.JUNIT_REPORT_PATH }}"
-          reporter: 'java-junit'
+          test_results: "${{ env.JUNIT_REPORT_PATH }}"
+          coverage_summary: "${{ env.COVERAGE_SUMMARY_PATH }}"
+          coverage_final: "${{ env.COVERAGE_FINAL_PATH }}"
 
       - name: 'Upload Coverage Report'
         if: "always() && hashFiles(env.COVERAGE_INDEX_PATH) != ''"
@@ -87,11 +72,7 @@ jobs:
         with:
           name: 'coverage-report'
           path: "${{ env.COVERAGE_DIR }}/"
-          # Never past the repository's own retention: a longer request is cut to it anyway, with a
-          # warning on every run (`.github/tests/test-report-uploads.sh`).
           retention-days: "${{ github.retention_days < 30 && github.retention_days || 30 }}"
-        # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job:
-        # the report is evidence, and the step above already decided pass or fail.
         continue-on-error: true
     needs: [ 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_yarn_audit' ]
     if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/')"

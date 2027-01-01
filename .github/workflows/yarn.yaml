@@ -193,6 +193,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -202,6 +204,8 @@ jobs:
   code_check-style_eslint:
     name: 'code-check > style:eslint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -257,6 +261,8 @@ jobs:
   code_check-style_format:
     name: 'code-check > style:format'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/javascript/stages/10-code-check/format@main'
         with:
@@ -270,6 +276,8 @@ jobs:
   code_check-quality_knip:
     name: 'code-check > quality:knip'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/javascript/stages/10-code-check/knip@main'
         with:
@@ -287,6 +295,8 @@ jobs:
     # Its own selector, falling back to the pipeline's: see `codeql_runs_on`. An empty string is
     # falsy in an expression, so the default leaves this job wherever every other job runs.
     runs-on: ${{ fromJSON(inputs.codeql_runs_on || inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/codeql@main'
         with:
@@ -298,6 +308,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       # `$/` resolves this action from the exact commit of this reusable workflow.
       # A consumer pinning yarn.yaml therefore pins the Semgrep composite as well.
@@ -310,6 +322,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_eslint', 'code_check-style_format', 'code_check-quality_knip' ]
@@ -318,6 +332,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_eslint', 'code_check-style_format', 'code_check-quality_knip' ]
@@ -327,6 +343,8 @@ jobs:
   security-sca_yarn_audit:
     name: 'security > sca:yarn-audit'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -367,6 +385,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -419,25 +439,15 @@ jobs:
         shell: 'bash'
         working-directory: "${{ inputs.working_directory }}"
 
-      # Every path here is read through `env`, which resolves it against `working_directory`.
-      # A literal `coverage/` would keep the `hashFiles()` guard permanently false for a project
-      # in a subfolder -- so the step would SKIP rather than fail, and the coverage comment would
-      # simply stop appearing with nothing in the log to say why.
-      - name: 'Coverage Report'
-        if: "always() && hashFiles(env.COVERAGE_SUMMARY_PATH) != '' && hashFiles(env.COVERAGE_FINAL_PATH) != ''"
-        uses: 'davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0' # v2.13.2
+      # Every path is read through `env`, which resolves it against `working_directory`. A literal
+      # `coverage/` finds nothing in a project in a subfolder, and nothing in the log says why.
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          json-summary-path: "${{ env.COVERAGE_SUMMARY_PATH }}"
-          json-final-path: "${{ env.COVERAGE_FINAL_PATH }}"
-          vite-config-path: "${{ env.VITE_CONFIG_PATH }}"
-
-      - name: 'Test Results'
-        if: "always() && hashFiles(env.JUNIT_REPORT_PATH) != ''"
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
-        with:
-          name: 'Test Results'
-          path: "${{ env.JUNIT_REPORT_PATH }}"
-          reporter: 'java-junit'
+          test_results: "${{ env.JUNIT_REPORT_PATH }}"
+          coverage_summary: "${{ env.COVERAGE_SUMMARY_PATH }}"
+          coverage_final: "${{ env.COVERAGE_FINAL_PATH }}"
 
       - name: 'Upload Coverage Report'
         if: "always() && hashFiles(env.COVERAGE_INDEX_PATH) != ''"
@@ -482,6 +492,8 @@ jobs:
   tests-test_all_shards:
     name: 'tests > test:all (shard ${{ matrix.shard }}/${{ inputs.test_shards }})'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     strategy:
       fail-fast: false
       matrix:
@@ -581,6 +593,8 @@ jobs:
   tests-test_all_merged:
     name: 'tests > test:all (merged)'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -716,25 +730,15 @@ jobs:
         shell: 'bash'
         working-directory: "${{ inputs.working_directory }}"
 
-      # Every path here is read through `env`, which resolves it against `working_directory`.
-      # A literal `coverage/` would keep the `hashFiles()` guard permanently false for a project
-      # in a subfolder -- so the step would SKIP rather than fail, and the coverage comment would
-      # simply stop appearing with nothing in the log to say why.
-      - name: 'Coverage Report'
-        if: "always() && hashFiles(env.COVERAGE_SUMMARY_PATH) != '' && hashFiles(env.COVERAGE_FINAL_PATH) != ''"
-        uses: 'davelosert/vitest-coverage-report-action@74c2d9210b4fc44c84d8213f61d7ec99837b7aa0' # v2.13.2
+      # Every path is read through `env`, which resolves it against `working_directory`. A literal
+      # `coverage/` finds nothing in a project in a subfolder, and nothing in the log says why.
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          json-summary-path: "${{ env.COVERAGE_SUMMARY_PATH }}"
-          json-final-path: "${{ env.COVERAGE_FINAL_PATH }}"
-          vite-config-path: "${{ env.VITE_CONFIG_PATH }}"
-
-      - name: 'Test Results'
-        if: "always() && hashFiles(env.JUNIT_REPORT_PATH) != ''"
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
-        with:
-          name: 'Test Results'
-          path: "${{ env.JUNIT_REPORT_PATH }}"
-          reporter: 'java-junit'
+          test_results: "${{ env.JUNIT_REPORT_PATH }}"
+          coverage_summary: "${{ env.COVERAGE_SUMMARY_PATH }}"
+          coverage_final: "${{ env.COVERAGE_FINAL_PATH }}"
 
       - name: 'Upload Coverage Report'
         if: "always() && hashFiles(env.COVERAGE_INDEX_PATH) != ''"
@@ -754,6 +758,8 @@ jobs:
   tests-test_build:
     name: 'tests > test:build'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -808,6 +814,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -820,6 +828,8 @@ jobs:
   management-report_sonarqube:
     name: 'management > report:sonarqube'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     container:
       image: 'sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84'
     needs: [ 'tests-test_all', 'tests-test_build', 'tests-test_pyramid' ]
@@ -861,6 +871,22 @@ jobs:
 
 
 
+  # Writes the checks, the comments and the alerts of the jobs above, which can only read. It runs no
+  # code of the project. It names no rights of its own: GitHub refuses the whole run of a caller that
+  # grants less than a job names, so it takes what the caller gives and publishes what that allows.
+  # Nothing waits for its verdict, and a part that is refused turns yellow.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    needs: [ 'security-sast_codeql', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid' ]
+    if: "!cancelled() && ((inputs.codeql_upload != 'never' && needs.security-sast_codeql.result != 'skipped') || needs.tests-test_all.result != 'skipped' || needs.tests-test_all_merged.result != 'skipped') && !startsWith(github.ref, 'refs/tags/')"
+    continue-on-error: true
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/35-management/publish-results@main'
+        with:
+          vite_config_path: "${{ env.VITE_CONFIG_PATH }}"
+
   # The pipeline's one required check. It needs every other job of this file, so it concludes last,
   # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
   # off a pull request, an opt-in check, every job on a tag) passes. `always()`, never
@@ -872,7 +898,7 @@ jobs:
     name: 'gate'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_eslint', 'code_check-style_format', 'code_check-quality_knip', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_yarn_audit', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid', 'management-report_sonarqube' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_eslint', 'code_check-style_format', 'code_check-quality_knip', 'security-sast_codeql', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_yarn_audit', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid', 'management-report_sonarqube', 'management-report_results' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -922,7 +948,7 @@ jobs:
 #     workflow_dispatch:
 #
 #   permissions:
-#     security-events: 'write' # security-sast_codeql
+#     security-events: 'write' # management-report_results (code scanning)
 #     actions: 'read' # security-sast_codeql (required only on a private repository)
-#     pull-requests: 'write' # tests-test_all (coverage report comment)
-#     checks: 'write' # tests-test_all (test results annotations)
+#     pull-requests: 'write' # management-report_results (coverage report comment)
+#     checks: 'write' # management-report_results (test results annotations)

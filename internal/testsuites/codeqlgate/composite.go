@@ -70,7 +70,8 @@ func runsScript(script string) func(*yamldoc.Node) bool {
 // checkComposite holds the GitHub CodeQL composite at `actionPath` to running
 // the suite `run.sh` runs, building Go in the repository's own workspace,
 // never uploading from the analysis, failing an analysis that read no code,
-// gating on its output unconditionally, and uploading last and at best.
+// gating on its output unconditionally, and handing the results over last and
+// at best, to the job that uploads them.
 func checkComposite(actionPath, root string, output io.Writer) error {
 	document, err := yamldoc.Load(actionPath, yamldoc.Options{})
 	if err != nil {
@@ -81,7 +82,7 @@ func checkComposite(actionPath, root string, output io.Writer) error {
 	c.goWorkspace = c.indexOf(runsScript(workspaceHelper))
 	c.analyze = c.indexOf(usesAction("github/codeql-action/analyze@"))
 	c.extraction = c.indexOf(runsScript(extractionScript))
-	c.upload = c.indexOf(usesAction("github/codeql-action/upload-sarif@"))
+	c.upload = c.indexOf(usesAction("actions/upload-artifact@"))
 	c.gate = c.indexOf(runsScript(gateScript))
 	if c.init == absent || !c.steps[c.init].Get("with").Get("queries").Is("security-and-quality") {
 		c.report("init does not run the security-and-quality suite run.sh runs")
@@ -240,8 +241,11 @@ func (c *composite) checkScriptPath(actionPath, root, run string, want script) {
 }
 
 func (c *composite) checkUpload() {
+	if c.indexOf(usesAction("github/codeql-action/upload-sarif@")) != absent {
+		c.report("the job that compiles the project uploads, which takes the right to write")
+	}
 	if c.upload == absent {
-		c.report("no upload-sarif step")
+		c.report("no step hands the results over")
 		return
 	}
 	step := c.steps[c.upload]
@@ -258,7 +262,7 @@ func (c *composite) checkUpload() {
 	if c.gate != absent && c.upload < c.gate {
 		c.report("the upload runs before the gate has decided")
 	}
-	if !strings.Contains(step.Get("with").Get("sarif_file").StrOr(""), analysisOutput) {
+	if !strings.Contains(step.Get("with").Get("path").StrOr(""), analysisOutput) {
 		c.report("the upload does not publish the analysis output")
 	}
 }

@@ -8,6 +8,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -17,6 +19,8 @@ jobs:
   code_check-style_php_lint:
     name: 'code-check > style:php-lint'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -38,6 +42,8 @@ jobs:
   code_check-quality_phpmd:
     name: 'code-check > quality:phpmd'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -68,6 +74,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -78,6 +86,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_php_lint', 'code_check-quality_phpmd' ]
@@ -86,6 +96,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_php_lint', 'code_check-quality_phpmd' ]
@@ -95,6 +107,8 @@ jobs:
   security-sca_composer_audit:
     name: 'security > sca:composer-audit'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -123,6 +137,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - name: 'Checkout code'
         uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
@@ -147,6 +163,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: 'ubuntu-latest'
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:

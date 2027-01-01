@@ -174,6 +174,8 @@ jobs:
   code_check-basic_checks:
     name: 'code-check > quality:basic-checks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/basic-checks@main'
         with:
@@ -183,6 +185,8 @@ jobs:
   code_check-style_format:
     name: 'code-check > style:format'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/10-code-check/format@main'
         with:
@@ -194,6 +198,8 @@ jobs:
   code_check-quality_analyze:
     name: 'code-check > quality:analyze'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/10-code-check/analyze@main'
         with:
@@ -206,6 +212,8 @@ jobs:
   code_check-quality_unused_code:
     name: 'code-check > quality:unused-code'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/10-code-check/unused@main'
         with:
@@ -220,6 +228,8 @@ jobs:
   security-sast_semgrep:
     name: 'security > sast:semgrep'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/semgrep@main'
         with:
@@ -230,6 +240,8 @@ jobs:
   security-sast_gitleaks:
     name: 'security > sast:gitleaks'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/gitleaks@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code' ]
@@ -238,6 +250,8 @@ jobs:
   security-sast_hadolint:
     name: 'security > sast:hadolint'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/20-security/hadolint@main'
     needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code' ]
@@ -247,6 +261,8 @@ jobs:
   security-sca_osv_scanner:
     name: 'security > sca:osv-scanner'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/dart/stages/20-security/osv-scanner@main'
         with:
@@ -262,6 +278,8 @@ jobs:
   tests-test_all:
     name: 'tests > test:all'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     # Bounded, like `default.yaml`'s CodeQL (30) and the Java dependency checks (45): see the
     # `test_timeout_minutes` input. A timed-out job fails red, with the cancellation as its cause.
     timeout-minutes: ${{ inputs.test_timeout_minutes }}
@@ -300,22 +318,14 @@ jobs:
       # Filtered, because `flutter test --machine` shares
       # stdout with pub's progress lines and flutter_tools' array-shaped events and the parser fails
       # the whole report on the first line it cannot parse -- `filter-test-events.sh` says what it
-      # dropped, and writes nothing when nothing is left, which is what the `hashFiles` guard reads.
-      #
-      # Needs `checks: write` from the CALLER -- see the permissions note at the foot of this file --
-      # and does not fail the job without it, for the reason the coverage comment below gives: a
-      # pull request from a fork has a read-only token whatever the caller grants, and a check that
-      # could not be published is a yellow step, never a red `tests > test:all`. The action's own
-      # `fail-on-error` still marks the check run failed when the suite is, which is the signal a
-      # reader wants; the job's verdict comes from the tests themselves, one step up.
-      - name: 'Test Results'
-        if: "always() && hashFiles('build/reports/test-results.json') != ''"
-        continue-on-error: true
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
+      # dropped, and writes nothing when nothing is left, which hands nothing over.
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          name: 'Test Results'
-          path: 'build/reports/test-results.json'
+          test_results: 'build/reports/test-results.json'
           reporter: "${{ steps.tests.outputs.toolchain == 'flutter' && 'flutter-json' || 'dart-json' }}"
+          coverage_markdown: 'build/reports/coverage.md'
 
       # The coverage table on EVERY run's summary page, pull request or not. The runner writes the
       # Markdown beside its JUnit, Cobertura and LCOV, from the same parse the `coverage_minimum`
@@ -330,31 +340,6 @@ jobs:
         if: "always() && hashFiles('build/reports/coverage.md') != ''"
         run: cat build/reports/coverage.md >> "$GITHUB_STEP_SUMMARY"
         shell: 'bash'
-
-      # The same table as one sticky comment per pull request, updated in place on every push --
-      # the parity `yarn.yaml` and `npm.yaml` have carried through `vitest-coverage-report-action`
-      # since their coverage landed. Dart emits LCOV only, and no LCOV comment action fits this
-      # library (an `lcov` binary the runner cannot `apt-get`, or a Docker action the fleet cannot
-      # start), so the rendering is the runner's and only the posting is a third party's.
-      #
-      # Needs `pull-requests: write` from the CALLER to post -- see the permissions note at the foot
-      # of this file -- and does NOT fail the job without it. Two reasons, and the second is the one
-      # no consumer can fix: `marocchino/sticky-pull-request-comment` turns a refused post into
-      # `setFailed`, where the JavaScript pipelines' `vitest-coverage-report-action` only warns on a
-      # 403, so a hard failure here would not be the parity it looks like; and on a pull request
-      # FROM A FORK GitHub makes `GITHUB_TOKEN` read-only for every scope regardless of what the
-      # caller grants, so the post is refused on a green suite with nothing anyone can change. The
-      # comment is a report, like the summary above it: a refused post is a yellow step with the
-      # cause in its log, never a red `tests > test:all`. That is also what keeps this change
-      # additive -- a consumer that grants nothing sees a warning and no comment, not a failing
-      # required check.
-      - name: 'Coverage Report'
-        if: "always() && github.event_name == 'pull_request' && hashFiles('build/reports/coverage.md') != ''"
-        continue-on-error: true
-        uses: 'marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe' # v4.0.2
-        with:
-          header: 'coverage'
-          path: 'build/reports/coverage.md'
     needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
     if: "!cancelled() && !failure() && !startsWith(github.ref, 'refs/tags/') && inputs.test_shards <= 1"
 
@@ -368,6 +353,8 @@ jobs:
   tests-test_all_shards:
     name: 'tests > test:all (shard ${{ matrix.shard }}/${{ inputs.test_shards }})'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     timeout-minutes: ${{ inputs.test_timeout_minutes }}
     strategy:
       fail-fast: false
@@ -416,6 +403,8 @@ jobs:
   tests-test_all_merged:
     name: 'tests > test:all (merged)'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     timeout-minutes: ${{ inputs.test_timeout_minutes }}
     steps:
       - id: 'tests'
@@ -433,28 +422,18 @@ jobs:
           coverage_exclude: ${{ inputs.coverage_exclude }}
           coverage_diff_base: ${{ github.event.pull_request.base.sha }}
 
-      # The three reports `tests > test:all` publishes, step for step: see the reasons there.
-      - name: 'Test Results'
-        if: "always() && hashFiles('build/reports/test-results.json') != ''"
-        continue-on-error: true
-        uses: 'dorny/test-reporter@14de1c42f731ff496d1e7aab59552145f4d84f13' # v3.3.3
+      - name: 'Hand the results over'
+        if: 'always()'
+        uses: 'rios0rios0/pipelines/github/global/stages/30-tests/hand-over@main'
         with:
-          name: 'Test Results'
-          path: 'build/reports/test-results.json'
+          test_results: 'build/reports/test-results.json'
           reporter: "${{ steps.tests.outputs.toolchain == 'flutter' && 'flutter-json' || 'dart-json' }}"
+          coverage_markdown: 'build/reports/coverage.md'
 
       - name: 'Coverage Summary'
         if: "always() && hashFiles('build/reports/coverage.md') != ''"
         run: cat build/reports/coverage.md >> "$GITHUB_STEP_SUMMARY"
         shell: 'bash'
-
-      - name: 'Coverage Report'
-        if: "always() && github.event_name == 'pull_request' && hashFiles('build/reports/coverage.md') != ''"
-        continue-on-error: true
-        uses: 'marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe' # v4.0.2
-        with:
-          header: 'coverage'
-          path: 'build/reports/coverage.md'
     needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all_shards' ]
     if: "!cancelled() && (!failure() || needs.tests-test_all_shards.result == 'failure' || needs.tests-test_all_shards.result == 'cancelled') && !startsWith(github.ref, 'refs/tags/') && inputs.test_shards > 1"
 
@@ -533,6 +512,8 @@ jobs:
   tests-test_pyramid:
     name: 'tests > test:pyramid'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
+    permissions:
+      contents: 'read'
     steps:
       - uses: 'rios0rios0/pipelines/github/global/stages/30-tests/test-pyramid@main'
         with:
@@ -540,6 +521,20 @@ jobs:
     needs: [ 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner' ]
     if: "!cancelled() && !failure() && github.event_name == 'pull_request'"
 
+
+  # Writes the checks, the comments and the alerts of the jobs above, which can only read. It runs no
+  # code of the project. It names no rights of its own: GitHub refuses the whole run of a caller that
+  # grants less than a job names, so it takes what the caller gives and publishes what that allows.
+  # Nothing waits for its verdict, and a part that is refused turns yellow.
+  management-report_results:
+    name: 'management > report:results'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 10
+    needs: [ 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid' ]
+    if: "!cancelled() && (needs.tests-test_all.result != 'skipped' || needs.tests-test_all_merged.result != 'skipped') && !startsWith(github.ref, 'refs/tags/')"
+    continue-on-error: true
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/35-management/publish-results@main'
 
   # The pipeline's one required check. It needs every other job of this file, so it concludes last,
   # and it fails when any of them failed or was cancelled; a job skipped by design (`basic-checks`
@@ -552,7 +547,7 @@ jobs:
     name: 'gate'
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     permissions: {}
-    needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid' ]
+    needs: [ 'code_check-basic_checks', 'code_check-style_format', 'code_check-quality_analyze', 'code_check-quality_unused_code', 'security-sast_semgrep', 'security-sast_gitleaks', 'security-sast_hadolint', 'security-sca_osv_scanner', 'tests-test_all', 'tests-test_all_shards', 'tests-test_all_merged', 'tests-test_build', 'tests-test_pyramid', 'management-report_results' ]
     if: ${{ always() }}
     steps:
       # The results come through the environment: the context also carries the outputs of every
@@ -603,8 +598,8 @@ jobs:
 #
 # permissions:
 #   contents: 'read'
-#   checks: 'write' # tests-test_all, tests-test_all_merged (test results annotations)
-#   pull-requests: 'write' # tests-test_all, tests-test_all_merged (coverage report comment)
+#   checks: 'write' # management-report_results (test results annotations)
+#   pull-requests: 'write' # management-report_results (coverage report comment)
 #
 # There is no `security-events: write` requirement here, unlike the other
 # language workflows: that permission exists for CodeQL, which does not support

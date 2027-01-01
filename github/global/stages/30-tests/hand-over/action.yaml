@@ -1,0 +1,53 @@
+name: 'Hand the results over'
+description: >-
+  Keep what a test job wants published for `management > report:results`, the one job that may write
+  checks and comments. The job that runs the tests only reads.
+
+inputs:
+  test_results:
+    description: 'Glob of the test reports'
+    required: false
+    default: ''
+  reporter:
+    description: 'Their format: java-junit, dart-json or flutter-json'
+    required: false
+    default: 'java-junit'
+  coverage_summary:
+    description: 'Path of coverage-summary.json; published only together with coverage_final'
+    required: false
+    default: ''
+  coverage_final:
+    description: 'Path of coverage-final.json'
+    required: false
+    default: ''
+  coverage_markdown:
+    description: 'Path of a coverage table that is ready to post as a comment'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 'Collect the results'
+      run: '"$GITHUB_ACTION_PATH/../../../../../global/scripts/shared/hand-over-results.sh" "$RUNNER_TEMP/publish-tests"'
+      shell: 'bash'
+      env:
+        TEST_RESULTS: "${{ inputs.test_results }}"
+        REPORTER: "${{ inputs.reporter }}"
+        COVERAGE_SUMMARY: "${{ inputs.coverage_summary }}"
+        COVERAGE_FINAL: "${{ inputs.coverage_final }}"
+        COVERAGE_MARKDOWN: "${{ inputs.coverage_markdown }}"
+
+    - name: 'Hand them over'
+      if: 'always()'
+      uses: 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' # v7.0.2
+      with:
+        name: 'publish-tests'
+        overwrite: true
+        path: "${{ runner.temp }}/publish-tests/"
+        if-no-files-found: 'ignore'
+        # A day is enough: the job that publishes reads it in the same run.
+        retention-days: "${{ github.retention_days < 1 && github.retention_days || 1 }}"
+      # A refused upload (e.g. `Artifact storage quota has been hit`) must not fail the job: what it
+      # carries is evidence, and the tests have already decided pass or fail.
+      continue-on-error: true

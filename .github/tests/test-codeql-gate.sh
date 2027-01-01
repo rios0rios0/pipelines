@@ -27,7 +27,7 @@
 #     analysis and the gate, `extraction.sh` fails an analysis that read no code, never `--strict`
 #     (`make test ONLY=codeql-extraction` holds what both decide)
 #   * a gate step runs this script on the analysis output, unconditionally fatal
-#   * the SARIF upload is its own step, after the gate, `if: always()` and `continue-on-error`
+#   * the hand-over to the job that uploads is its own step, after the gate, `if: always()` and `continue-on-error`
 #   * GitLab CI and Azure DevOps still reach the same script through `run.sh`
 # and, for this repository's own scan:
 #   * its root `codeql-config.yml` drops `actions/unpinned-tag` and nothing else, its root
@@ -314,9 +314,9 @@ assert_true "run.sh calls the gate and exits with its status" \
 assert_true "run.sh keeps no fingerprint filter of its own" "! grep -q 'partialFingerprints' '$RUN_SH'"
 echo ""
 
-echo "Test 8: the GitHub composite analyses, checks it read code, gates, then uploads at best"
+echo "Test 8: the GitHub composite analyses, checks it read code, gates, then hands the results over at best"
 FINDINGS="$("$CODEQL_CHECKS" composite "$ACTION" "$SCRIPTS_DIR")"
-assert_empty "Go builds in its own workspace, the analysis never uploads, an analysis of nothing fails, the gate is fatal, the upload is best-effort and last" "$FINDINGS"
+assert_empty "Go builds in its own workspace, the analysis never uploads, an analysis of nothing fails, the gate is fatal, the hand-over is best-effort and last" "$FINDINGS"
 echo ""
 
 echo "Test 9: GitLab CI and Azure DevOps reach the same gate through run.sh"

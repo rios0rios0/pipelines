@@ -11,7 +11,7 @@
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS health_builder
 
 COPY health src/health
-RUN cd src/health && go build -o /go/health -ldflags="-w -s"
+RUN go build -C src/health -o /go/health -ldflags="-w -s"
 
 # The SAME failure as the stage above, one layer out: a toolchain older than the
 # module it is asked to compile. `--with github.com/mholt/caddy-l4` carried no
@@ -50,8 +50,8 @@ RUN xcaddy build \
 FROM alpine:edge@sha256:2dea97a48e36f00d50cb2bb9dda99384da355affd1e2041e85dcf20321d9cc83
 
 ENV TOR_HOME /home/tor
-RUN apk add --no-cache tor supervisor
-RUN mkdir -p "$TOR_HOME" && chown -R tor "$TOR_HOME"
+RUN apk add --no-cache tor supervisor \
+	&& mkdir -p "$TOR_HOME" && chown -R tor "$TOR_HOME"
 
 COPY --from=health_builder /go/health /usr/bin/health
 COPY --from=caddy_builder /usr/bin/caddy /usr/bin/caddy

@@ -1,7 +1,7 @@
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 RUN apt-get update && \
-    apt-get install -y curl gnupg2 apt-transport-https ca-certificates && \
+    apt-get install -y apt-transport-https ca-certificates curl gnupg2 && \
     curl -fsSL --proto '=https' --proto-redir '=https' "https://packages.microsoft.com/keys/microsoft.asc" | tee /etc/apt/trusted.gpg.d/microsoft.asc && \
     curl -fsSL --proto '=https' --proto-redir '=https' "https://packages.microsoft.com/config/ubuntu/22.04/prod.list" | tee /etc/apt/sources.list.d/mssql-release.list && \
     apt-get update && \

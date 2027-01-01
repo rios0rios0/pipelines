@@ -4159,6 +4159,30 @@ It asks again until `taskDefinitions` is exactly the new one. Then `check_url` m
 proof: a resolver may remember the old address, and the old copy, which still runs, answers well. Keep
 `address_timeout` shorter than the bake time.
 
+### One Copy and No Balancer: What an Unplanned End Costs
+
+This step covers a release. What happens when the one copy ends by itself is decided in the task definition and in the
+DNS record. Measured on Fargate on 1 January 2027, with test visitors who asked once a second:
+
+| What ends the copy | With | Errors for a visitor |
+|---|---|---|
+| Amazon or a person stops the task | health check every 30 s, 90 s of answering on, a record of 30 s | 3 to 40 s |
+| The same | health check every 10 s, 100 s of answering on, a record of 10 s | none; 2 s for one that keeps the address for a minute |
+| The program ends | nothing set: a new task | not measured; the address is away until the new task is healthy |
+| The program ends | `restartPolicy` on the container | 12 s |
+
+- **The address moves 45 to 67 seconds after a stop**: 2 to 20 until Amazon makes a new task, about 17 until its program
+  runs, 25 to 30 until Amazon calls it healthy. So the old copy must go on answering for longer than that plus the life of
+  the record. Let it answer on after `SIGTERM`, and keep `stopTimeout` (120 at most) above that time plus the stop itself.
+- **`"healthCheck": {"interval": 10, "retries": <as many as the slowest start needs>}`** finds a new copy healthy sooner. `interval`
+  times `retries`, plus `startPeriod`, is the time a start may take, so raise `retries` when you lower `interval`.
+- **`"restartPolicy": {"enabled": true, "restartAttemptPeriod": 60}`** starts a program that ended again in the same task, under the
+  same address. One that ends within its first 60 seconds is not started again, so a broken release still goes back. No event
+  and no change of the task shows such a start: `RestartCount` in the task's metadata counts it, and so does Container Insights,
+  which is billed by the metric.
+- **Amazon's own circuit breaker is slow with a long stop.** It counts a sick copy only once that copy has ended, and wanted
+  three: 20 minutes, with the old copy serving all the time. This step does not wait for it (`address_timeout`).
+
 ### Going Back
 
 Start the workflow by hand **on the older tag**, with that version's image:

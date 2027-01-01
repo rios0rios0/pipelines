@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'fixed the CodeQL job of private repositories, which failed after its analysis with "Resource not accessible by integration" since the checks only read: the analysis is now told its key, so it no longer asks GitHub for the workflow run, and no caller has to grant another right'
+time: '2027-01-01T04:00:00.710999904Z'

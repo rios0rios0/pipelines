@@ -50,8 +50,8 @@ runs:
         case "$reporter" in
           java-junit | dart-json | flutter-json) echo "reporter=$reporter" >> "$GITHUB_OUTPUT" ;;
         esac
-        workflow="${GITHUB_WORKFLOW_REF#"$GITHUB_REPOSITORY/"}"
-        echo "analysis_key=${workflow%%@*}:security-sast_codeql" >> "$GITHUB_OUTPUT"
+        analysis_key="$("$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/analysis-key.sh")"
+        echo "analysis_key=$analysis_key" >> "$GITHUB_OUTPUT"
       shell: 'bash'
 
     - name: 'Test Results'

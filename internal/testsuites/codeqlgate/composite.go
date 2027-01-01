@@ -16,6 +16,7 @@ import (
 const (
 	gateScript       = "global/scripts/tools/codeql/gate.sh"
 	extractionScript = "global/scripts/tools/codeql/extraction.sh"
+	analysisKey      = "global/scripts/tools/codeql/analysis-key.sh"
 	workspaceHelper  = "global/scripts/tools/codeql/go-workspace.sh"
 	analysisOutput   = "steps.analyze.outputs.sarif-output"
 )
@@ -30,11 +31,12 @@ var actionPathReference = regexp.MustCompile(`\$GITHUB_ACTION_PATH/([^"[:space:]
 // executableBits are the permission bits that let a script run.
 const executableBits = 0o111
 
-// composite is the parsed composite action and the positions of its six steps.
+// composite is the parsed composite action and the positions of its seven steps.
 type composite struct {
 	steps       []*yamldoc.Node
 	init        int
 	goWorkspace int
+	analysisKey int
 	analyze     int
 	extraction  int
 	upload      int
@@ -83,6 +85,7 @@ func checkComposite(actionPath, root string, output io.Writer) error {
 	c := &composite{steps: document.Get("runs").Get("steps").Items()}
 	c.init = c.indexOf(usesAction("github/codeql-action/init@"))
 	c.goWorkspace = c.indexOf(runsScript(workspaceHelper))
+	c.analysisKey = c.indexOf(runsScript(analysisKey))
 	c.analyze = c.indexOf(usesAction("github/codeql-action/analyze@"))
 	c.extraction = c.indexOf(runsScript(extractionScript))
 	c.upload = c.indexOf(usesAction("actions/upload-artifact@"))
@@ -91,6 +94,7 @@ func checkComposite(actionPath, root string, output io.Writer) error {
 		c.report("init does not run the security-and-quality suite run.sh runs")
 	}
 	c.checkGoWorkspace(actionPath, root)
+	c.checkAnalysisKey(actionPath, root)
 	c.checkAnalyze()
 	c.checkExtraction(actionPath, root)
 	c.checkGate(actionPath, root)
@@ -167,6 +171,30 @@ func (c *composite) checkGoWorkspace(actionPath, root string) {
 		script{workspaceHelper, "the Go workspace step", "the Go workspace helper", false})
 	if c.init != absent && c.goWorkspace > c.init {
 		c.report("the Go workspace step runs after init, so the autobuild never sees its GOWORK")
+	}
+}
+
+// checkAnalysisKey holds the step that names the analysis to running always,
+// before `init`, and to handing the key to every CodeQL step: without it the
+// action asks GitHub for the workflow run, which a job that only reads the
+// contents may not do in a private repository, and the analysis fails.
+func (c *composite) checkAnalysisKey(actionPath, root string) {
+	if c.analysisKey == absent {
+		c.report("no step names the analysis, so CodeQL asks for a workflow run it may not read")
+		return
+	}
+	step := c.steps[c.analysisKey]
+	run := step.Get("run").StrOr("")
+	if step.Has("if") {
+		c.report("the step that names the analysis carries an if:, so something can skip it")
+	}
+	if !strings.Contains(run, "CODEQL_ACTION_ANALYSIS_KEY=") || !strings.Contains(run, "GITHUB_ENV") {
+		c.report("the analysis key does not reach the CodeQL steps as CODEQL_ACTION_ANALYSIS_KEY through GITHUB_ENV")
+	}
+	c.checkScriptPath(actionPath, root, run,
+		script{analysisKey, "the step that names the analysis", "the analysis key script", true})
+	if c.init != absent && c.analysisKey > c.init {
+		c.report("the analysis is named after init, which has asked for the workflow run by then")
 	}
 }
 

@@ -23,6 +23,10 @@ const goodAction = `runs:
         . "$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/go-workspace.sh"
         codeql_go_workspace "$GITHUB_WORKSPACE"
         echo "GOWORK=$CODEQL_GOWORK" >> "$GITHUB_ENV"
+    - name: 'Name the Analysis'
+      run: |
+        analysis_key="$("$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/analysis-key.sh")"
+        echo "CODEQL_ACTION_ANALYSIS_KEY=$analysis_key" >> "$GITHUB_ENV"
     - uses: 'github/codeql-action/init@x'
       with: {queries: 'security-and-quality'}
     - id: 'analyze'
@@ -58,7 +62,7 @@ func repository(t *testing.T, files map[string]string) string {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
-	for _, executable := range []string{gateScript, extractionScript} {
+	for _, executable := range []string{gateScript, extractionScript, analysisKey} {
 		path := filepath.Join(root, filepath.FromSlash(executable))
 		require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"), 0o700))
 	}
@@ -131,6 +135,7 @@ func TestCheckComposite(t *testing.T) {
 		assert.Equal(t, []string{
 			"init does not run the security-and-quality suite run.sh runs",
 			"no step keeps the Go build in the repository's own workspace",
+			"no step names the analysis, so CodeQL asks for a workflow run it may not read",
 			"the analyze step is not id 'analyze', which the gate and the upload read",
 			"analyze uploads, so code scanning being unavailable can fail the analysis step",
 			"no step checks that the analysis read code",
@@ -175,6 +180,7 @@ func TestCheckComposite(t *testing.T) {
 		assert.Equal(t, []string{
 			"init does not run the security-and-quality suite run.sh runs",
 			"no step keeps the Go build in the repository's own workspace",
+			"no step names the analysis, so CodeQL asks for a workflow run it may not read",
 			"no analyze step",
 			"no step checks that the analysis read code",
 			"no step runs the gate",
@@ -218,6 +224,7 @@ func TestCheckComposite(t *testing.T) {
 				"the Go workspace step path resolves to github/global/stages/20-security/go-workspace.sh, " +
 					"not the Go workspace helper",
 				"the Go workspace step runs after init, so the autobuild never sees its GOWORK",
+				"no step names the analysis, so CodeQL asks for a workflow run it may not read",
 				"the extraction check carries an if:, so something can skip it",
 				"the extraction check does not read the analysis output",
 				"the extraction check is strict, so a language without a lines-of-code metric fails",
@@ -227,6 +234,47 @@ func TestCheckComposite(t *testing.T) {
 				"the gate runs before the analysis",
 			}, findings)
 		})
+
+	t.Run("should report the analysis key when it never reaches the analysis", func(t *testing.T) {
+		t.Parallel()
+		// given
+		named := `    - name: 'Name the Analysis'
+      run: |
+        analysis_key="$("$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/analysis-key.sh")"
+        echo "CODEQL_ACTION_ANALYSIS_KEY=$analysis_key" >> "$GITHUB_ENV"
+`
+		require.Contains(t, goodAction, named)
+		root := repository(t, map[string]string{actionPath: strings.Replace(goodAction, named, "", 1)})
+
+		// when
+		findings := compositeFindings(t, root)
+
+		// then
+		assert.Equal(t, []string{
+			"no step names the analysis, so CodeQL asks for a workflow run it may not read",
+		}, findings)
+	})
+
+	t.Run("should report every rule of the analysis key when its step breaks them all", func(t *testing.T) {
+		t.Parallel()
+		// given
+		unnamed := strings.Replace(goodAction, "analysis-key.sh", "other.sh", 1)
+		root := repository(t, map[string]string{actionPath: unnamed + `    - name: 'Name the Analysis'
+      if: success()
+      run: 'global/scripts/tools/codeql/analysis-key.sh'
+`})
+
+		// when
+		findings := compositeFindings(t, root)
+
+		// then
+		assert.Equal(t, []string{
+			"the step that names the analysis carries an if:, so something can skip it",
+			"the analysis key does not reach the CodeQL steps as CODEQL_ACTION_ANALYSIS_KEY through GITHUB_ENV",
+			"the step that names the analysis is not reached through the action path",
+			"the analysis is named after init, which has asked for the workflow run by then",
+		}, findings)
+	})
 
 	t.Run("should report the extraction script and the Go workspace helper when they are not there to run",
 		func(t *testing.T) {

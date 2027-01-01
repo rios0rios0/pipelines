@@ -101,6 +101,7 @@ read_results() { # read_results <content of `reporter`>
   rm -rf "$WORK_DIR/job" && mkdir -p "$WORK_DIR/job/.publish-results/tests"
   printf '%b' "$1" > "$WORK_DIR/job/.publish-results/tests/reporter"
   (cd "$WORK_DIR/job" && env GITHUB_OUTPUT="$WORK_DIR/job/output" GITHUB_REPOSITORY=example/app \
+    GITHUB_ACTION_PATH="$(dirname "$PUBLISH_ACTION")" \
     GITHUB_WORKFLOW_REF='example/app/.github/workflows/ci.yaml@refs/heads/main' bash -e "$WORK_DIR/read.sh")
   paste -sd ' ' - < "$WORK_DIR/job/output"
 }

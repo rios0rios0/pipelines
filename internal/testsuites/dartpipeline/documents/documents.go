@@ -86,7 +86,7 @@ func runYAML(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func runXML(args []string, _ io.Writer, stderr io.Writer) int {
+func runXML(args []string, _, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage: dartpipeline xml <file>...")
 		return exitUsage

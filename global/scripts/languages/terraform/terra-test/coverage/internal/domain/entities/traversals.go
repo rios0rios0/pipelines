@@ -78,27 +78,33 @@ func traversalAt(expression string, at int) (string, int, bool) {
 		if !strings.HasPrefix(expression[at:], form.keyword) {
 			continue
 		}
-		end := at + len(form.keyword)
-		names := make([]string, 0, form.parts)
-		for part := range form.parts {
-			if part > 0 {
-				if !strings.HasPrefix(expression[end:], ".") {
-					break
-				}
-				end++
-			}
-			nameEnd := identifierEnd(expression, end)
-			if nameEnd == end {
-				break
-			}
-			names = append(names, expression[end:nameEnd])
-			end = nameEnd
-		}
+		names, end := dottedNames(expression, at+len(form.keyword), form.parts)
 		if len(names) == form.parts {
 			return form.keyword + strings.Join(names, "."), end, true
 		}
 	}
 	return resourceTraversal(expression, at)
+}
+
+// dottedNames reads up to `parts` names joined by dots from `at` on, and where they end.
+func dottedNames(expression string, at, parts int) ([]string, int) {
+	names := make([]string, 0, parts)
+	end := at
+	for part := range parts {
+		if part > 0 {
+			if !strings.HasPrefix(expression[end:], ".") {
+				break
+			}
+			end++
+		}
+		nameEnd := identifierEnd(expression, end)
+		if nameEnd == end {
+			break
+		}
+		names = append(names, expression[end:nameEnd])
+		end = nameEnd
+	}
+	return names, end
 }
 
 // resourceTraversal reads `type.name` at `at`, `type` a resource type.

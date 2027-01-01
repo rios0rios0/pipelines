@@ -78,24 +78,13 @@ func AttributeExpression(body, name string) (string, bool) {
 // declaring a variable on one line depends on it.
 func balancedExpression(source string, start int) string {
 	depth := 0
-	inString, quote := false, byte(0)
 	at := start
 	for at < len(source) {
 		current := source[at]
-		if inString {
-			if current == '\\' {
-				at += 2
-				continue
-			}
-			if current == quote {
-				inString = false
-			}
-			at++
-			continue
-		}
 		switch {
 		case current == '"' || current == '\'':
-			inString, quote = true, current
+			at = stringEnd(source, at)
+			continue
 		case strings.IndexByte("([{", current) >= 0:
 			depth++
 		case strings.IndexByte(")]}", current) >= 0:
@@ -111,6 +100,20 @@ func balancedExpression(source string, start int) string {
 		at++
 	}
 	return source[start:min(at, len(source))]
+}
+
+// stringEnd is the position after the string that opens at `start`, a backslash inside it escaping the
+// next character. A string that never closes ends with the source, or one past it.
+func stringEnd(source string, start int) int {
+	quote := source[start]
+	at := start + 1
+	for at < len(source) && source[at] != quote {
+		if source[at] == '\\' {
+			at++
+		}
+		at++
+	}
+	return at + 1
 }
 
 // assignedNameStart walks back from the `=` at `at` over blanks, the name it

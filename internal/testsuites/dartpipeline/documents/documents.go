@@ -238,6 +238,11 @@ func scalar(node *yaml.Node) (any, error) {
 	}
 }
 
+// textOutside reports whether `element` is text, not only blanks, outside every element.
+func textOutside(element xml.CharData, depth int) bool {
+	return depth == 0 && len(bytes.TrimSpace(element)) > 0
+}
+
 // CheckXML returns why data is not a well-formed XML document, or nil.
 func CheckXML(data []byte) error {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
@@ -262,7 +267,7 @@ func CheckXML(data []byte) error {
 		case xml.EndElement:
 			depth--
 		case xml.CharData:
-			if depth == 0 && len(bytes.TrimSpace(element)) > 0 {
+			if textOutside(element, depth) {
 				return ErrTextOutsideRoot
 			}
 		}

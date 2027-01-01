@@ -72,9 +72,9 @@ func (r *FilesystemModulesRepository) Modules() []string {
 	return nil
 }
 
-// Sources walks a module for its `.tf` files, never following a symlink,
-// test code and vendored copies left out.
-func (r *FilesystemModulesRepository) Sources(module string) ([]repositories.Source, []string) {
+// terraformFiles are the `.tf` files below a module, in order, never following a symlink, test code
+// and vendored copies left out.
+func terraformFiles(module string) []string {
 	var files []string
 	pending := []string{module}
 	for len(pending) > 0 {
@@ -96,11 +96,16 @@ func (r *FilesystemModulesRepository) Sources(module string) ([]repositories.Sou
 		}
 	}
 	paths.Sort(files)
+	return files
+}
+
+// Sources reads the `.tf` files of a module.
+func (r *FilesystemModulesRepository) Sources(module string) ([]repositories.Source, []string) {
 	var (
 		sources  []repositories.Source
 		warnings []string
 	)
-	for _, file := range files {
+	for _, file := range terraformFiles(module) {
 		content, warning := read(file)
 		if warning != "" {
 			warnings = append(warnings, warning)

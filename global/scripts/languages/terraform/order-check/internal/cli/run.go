@@ -142,54 +142,64 @@ func loadConfig(root, explicit string) (entities.Config, error) {
 	return entities.ParseConfig([]byte(source))
 }
 
+// tally counts what the results hold.
+type tally struct {
+	errors, warnings, fixed int
+	failing                 map[string]bool
+	catalogFixed            bool
+}
+
+// report prints one file's findings and adds them up.
+func (t *tally) report(result entities.FileResult, stdout, stderr io.Writer) {
+	for _, finding := range result.Findings {
+		line := "  " + strings.ToUpper(string(finding.Severity)) + ": [" + finding.Rule + "] " +
+			finding.Path + ": " + finding.Message
+		if finding.Severity == entities.SeverityError {
+			_, _ = fmt.Fprintln(stderr, line)
+			t.errors++
+			t.failing[result.Path] = true
+		} else {
+			_, _ = fmt.Fprintln(stdout, line)
+			t.warnings++
+		}
+	}
+	if result.Fixed {
+		t.fixed++
+		t.catalogFixed = t.catalogFixed || result.Path == varcatalog.CatalogName
+		_, _ = fmt.Fprintf(stdout, "  FIXED: %s\n", result.Path)
+	}
+}
+
 // summarise prints every finding -- errors on stderr, warnings on stdout --
 // and the verdict.
 func summarise(results []entities.FileResult, fix bool, stdout, stderr io.Writer) int {
-	errorCount, warnings, fixed := 0, 0, 0
-	failing := map[string]bool{}
-	catalogFixed := false
+	total := tally{failing: map[string]bool{}}
 	for _, result := range results {
-		for _, finding := range result.Findings {
-			line := "  " + strings.ToUpper(string(finding.Severity)) + ": [" + finding.Rule + "] " +
-				finding.Path + ": " + finding.Message
-			if finding.Severity == entities.SeverityError {
-				_, _ = fmt.Fprintln(stderr, line)
-				errorCount++
-				failing[result.Path] = true
-			} else {
-				_, _ = fmt.Fprintln(stdout, line)
-				warnings++
-			}
-		}
-		if result.Fixed {
-			fixed++
-			catalogFixed = catalogFixed || result.Path == varcatalog.CatalogName
-			_, _ = fmt.Fprintf(stdout, "  FIXED: %s\n", result.Path)
-		}
+		total.report(result, stdout, stderr)
 	}
 	if fix {
 		_, _ = fmt.Fprintf(stdout, "\norder-check: rewrote %d file(s); %d unfixable error(s), %d warning(s).\n",
-			fixed, errorCount, warnings)
-		if fixed > 0 {
+			total.fixed, total.errors, total.warnings)
+		if total.fixed > 0 {
 			// Reordering `root.hcl` inputs, or a block's arguments around one
 			// that spans lines, changes which attributes `terraform fmt` aligns
 			// together. Alignment is left to the repository's formatter, the one
 			// the code-check stage enforces.
 			_, _ = fmt.Fprintln(stdout, fixTip)
 		}
-		if catalogFixed {
+		if total.catalogFixed {
 			_, _ = fmt.Fprintln(stdout, catalogTip)
 		}
-		if errorCount > 0 {
+		if total.errors > 0 {
 			return exitFailed
 		}
 		return 0
 	}
-	if errorCount > 0 {
+	if total.errors > 0 {
 		_, _ = fmt.Fprintf(stderr, "\norder-check: %d ordering error(s) across %d file(s). "+
-			"Run with --fix to auto-sort. (%d warning(s).)\n", errorCount, len(failing), warnings)
+			"Run with --fix to auto-sort. (%d warning(s).)\n", total.errors, len(total.failing), total.warnings)
 		return exitFailed
 	}
-	_, _ = fmt.Fprintf(stdout, "order-check: no ordering errors. (%d warning(s).)\n", warnings)
+	_, _ = fmt.Fprintf(stdout, "order-check: no ordering errors. (%d warning(s).)\n", total.warnings)
 	return 0
 }

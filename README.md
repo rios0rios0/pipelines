@@ -813,6 +813,8 @@ those only `wrangler` itself runs in the job that holds the token. So:
   without that lock. Node, npm and the other tools are still the runner's: only a runner that is thrown
   away protects those. To take a newer `wrangler`, change the version in `package.json` there and run
   `npm install --package-lock-only --ignore-scripts` in that folder.
+  Look first whether the new `bin/wrangler.js` starts only its own `cli.js`: older versions handed over
+  to another `wrangler` that they found in the `node_modules` of the project.
 
 The build reads the variables of the environment without recording a deployment. An environment with
 required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.

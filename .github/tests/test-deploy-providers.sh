@@ -325,7 +325,7 @@ assert_true "cloudflare: every locked package has a checksum and comes from npm"
   "jq -e '[.packages | to_entries[] | select(.key != \"\") | .value | select(((.integrity // \"\") | startswith(\"sha512-\") | not) or ((.resolved // \"\") | startswith(\"https://registry.npmjs.org/\") | not))] == []' '$LOCKED/package-lock.json' > /dev/null"
 assert_true "cloudflare: the lock file holds the version package.json names, an exact one" \
   "jq -e -s '.[0].dependencies.wrangler as \$v | (\$v | test(\"^[0-9]+[.][0-9]+[.][0-9]+\$\")) and .[1].packages[\"node_modules/wrangler\"].version == \$v' '$LOCKED/package.json' '$LOCKED/package-lock.json' > /dev/null"
-STANDINS="$(mktemp -d)"
+STANDINS="$(mktemp -d)" || exit 1
 mkdir -p "$STANDINS/bin" "$STANDINS/home" "$STANDINS/project"
 cat > "$STANDINS/bin/npm" <<'NPM'
 #!/bin/sh

@@ -2,6 +2,8 @@
 
 # Release one delivered image to services of Amazon ECS on Fargate.
 #
+#   run.sh files    check only the files: every folder in ECS_DIRECTORY, which may name several. For a
+#                   pull request or a developer: it needs no setting but that one, and asks nobody.
 #   run.sh check    refuse an empty setting and a file that may not be released. Asks nobody.
 #   run.sh deploy   the same check, then the release:
 #
@@ -52,7 +54,8 @@
 #   ECS_CHECK_URL                 an https address that must answer 200 after the change, or empty
 #   ECS_CHECK_VERSION             what the field `version` of that answer must be, or empty
 #   ECS_RUN_ONCE_TIMEOUT, ECS_SERVICE_TIMEOUT, ECS_ADDRESS_TIMEOUT, ECS_ROLLBACK_TIMEOUT
-#                                 seconds: 900, 1800, 240, 900
+#                                 seconds: 900, 1200, 240, 600
+#   ECS_SESSION_SECONDS           how long the sign-in is good for (3600). The waits above must fit in it
 #   ECS_POLL_SECONDS              seconds between two questions (10)
 #   DEPLOY_DRY_RUN                `true` ends after the check
 #
@@ -70,9 +73,9 @@ TOOL_NAME="deploy-ecs" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
 
 MODE="${1:-deploy}"
 case "$MODE" in
-  check | deploy) ;;
+  files | check | deploy) ;;
   *)
-    echo "usage: $0 [check|deploy]" >&2
+    echo "usage: $0 [files|check|deploy]" >&2
     exit 2
     ;;
 esac
@@ -89,9 +92,13 @@ ECS_ADDRESS_FUNCTION="${ECS_ADDRESS_FUNCTION:-}"
 ECS_CHECK_URL="${ECS_CHECK_URL:-}"
 ECS_CHECK_VERSION="${ECS_CHECK_VERSION:-}"
 ECS_RUN_ONCE_TIMEOUT="${ECS_RUN_ONCE_TIMEOUT:-900}"
-ECS_SERVICE_TIMEOUT="${ECS_SERVICE_TIMEOUT:-1800}"
+ECS_SERVICE_TIMEOUT="${ECS_SERVICE_TIMEOUT:-1200}"
 ECS_ADDRESS_TIMEOUT="${ECS_ADDRESS_TIMEOUT:-240}"
-ECS_ROLLBACK_TIMEOUT="${ECS_ROLLBACK_TIMEOUT:-900}"
+ECS_ROLLBACK_TIMEOUT="${ECS_ROLLBACK_TIMEOUT:-600}"
+ECS_SESSION_SECONDS="${ECS_SESSION_SECONDS:-3600}"
+# The copy of the image, and everything short: the questions before, the comparison and the report after.
+COPY_TIMEOUT=300
+SHORT_WORK=360
 ECS_POLL_SECONDS="${ECS_POLL_SECONDS:-10}"
 NOTHING_CHANGED='No service was changed.'
 
@@ -173,6 +180,57 @@ check_json() {
   printf '%s' "$_cj_found" | report_findings "$_cj_file"
 }
 
+# check_definition <folder>, check_way <folder>, check_network <folder>: one file each.
+check_definition() {
+  if [ ! -f "$1/task-definition.json" ]; then
+    echo "ERROR: $1/task-definition.json does not exist" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2086  # a list of names
+  check_json "$1/task-definition.json" "$ECS_FILES/check-definition.jq" \
+    --argjson plain "$(jq -nc '$ARGS.positional' --args ${ECS_PLAIN_NAMES:-})"
+}
+
+check_way() {
+  [ ! -f "$1/service.json" ] \
+    || check_json "$1/service.json" "$ECS_FILES/check-service.jq" --argjson limit "$ECS_SERVICE_TIMEOUT"
+}
+
+check_network() {
+  [ ! -f "$1/run-task.json" ] \
+    || jq -e 'type == "object" and keys == ["networkConfiguration"]' "$1/run-task.json" > /dev/null 2>&1 \
+    || { echo "ERROR: $1/run-task.json: it may hold \`networkConfiguration\` and nothing else" >&2; return 1; }
+}
+
+# check_files: every folder of every environment, by the same rules as the release.
+check_files() {
+  command -v jq > /dev/null 2>&1 || fail "'jq' is not installed."
+  require_setting ECS_DIRECTORY 'the folder of the definitions'
+  _cf_bad=0
+  for _cf_directory in $ECS_DIRECTORY; do
+    _cf_any=0
+    for _cf_folder in "$_cf_directory"/*/; do
+      [ -d "$_cf_folder" ] || continue
+      _cf_any=1
+      _cf_folder="${_cf_folder%/}"
+      check_definition "$_cf_folder" || _cf_bad=1
+      check_way "$_cf_folder" || _cf_bad=1
+      check_network "$_cf_folder" || _cf_bad=1
+    done
+    if [ "$_cf_any" -eq 0 ]; then
+      echo "ERROR: there is no folder of a service or a task in '$_cf_directory'" >&2
+      _cf_bad=1
+    fi
+  done
+  [ "$_cf_bad" -eq 0 ] || fail 'these files would not be released; each reason is above.'
+  echo "The files in $(printf '%s' "$ECS_DIRECTORY" | tr -s '[:space:]' ' ') are in order."
+}
+
+if [ "$MODE" = 'files' ]; then
+  check_files
+  exit 0
+fi
+
 check() {
   command -v jq > /dev/null 2>&1 || fail "'jq' is not installed. $NOTHING_CHANGED"
   require_setting AWS_REGION 'the region'
@@ -182,9 +240,14 @@ check() {
   require_setting ECS_DIRECTORY 'the folder of the definitions'
   [ -n "$(printf '%s' "$ECS_SERVICES$ECS_RUN_ONCE$ECS_DEFINITIONS" | tr -d '[:space:]')" ] \
     || fail "the list of services is empty (ECS_SERVICES). $NOTHING_CHANGED"
-  for _ch_name in ECS_RUN_ONCE_TIMEOUT ECS_SERVICE_TIMEOUT ECS_ADDRESS_TIMEOUT ECS_ROLLBACK_TIMEOUT ECS_POLL_SECONDS; do
+  for _ch_name in ECS_RUN_ONCE_TIMEOUT ECS_SERVICE_TIMEOUT ECS_ADDRESS_TIMEOUT ECS_ROLLBACK_TIMEOUT ECS_POLL_SECONDS ECS_SESSION_SECONDS; do
     require_seconds "$_ch_name"
   done
+  # Past the sign-in this could neither go back nor say what runs.
+  _ch_longest=$((COPY_TIMEOUT + ECS_SERVICE_TIMEOUT + ECS_ADDRESS_TIMEOUT + ECS_ROLLBACK_TIMEOUT + SHORT_WORK))
+  [ -z "$ECS_RUN_ONCE" ] || _ch_longest=$((_ch_longest + ECS_RUN_ONCE_TIMEOUT))
+  [ "$_ch_longest" -le "$ECS_SESSION_SECONDS" ] \
+    || fail "the release may take $_ch_longest seconds and its sign-in ends after $ECS_SESSION_SECONDS. Shorten the limits, or raise \`aws_role_duration\` and the role's longest session. $NOTHING_CHANGED"
   case "$ECS_IMAGE" in
     *[!A-Za-z0-9._/:@-]*) fail "ECS_IMAGE is no image reference: '$ECS_IMAGE'. $NOTHING_CHANGED" ;;
   esac
@@ -203,21 +266,11 @@ check() {
       *" $_ch_name "*) fail "'$_ch_name' is named twice. $NOTHING_CHANGED" ;;
     esac
     _ch_seen="$_ch_seen$_ch_name "
-    _ch_file="$ECS_DIRECTORY/$_ch_name/task-definition.json"
-    if [ ! -f "$_ch_file" ]; then
-      echo "ERROR: $_ch_file does not exist" >&2
-      _ch_bad=1
-      continue
-    fi
-    # shellcheck disable=SC2086  # a list of names
-    check_json "$_ch_file" "$ECS_FILES/check-definition.jq" \
-      --argjson plain "$(jq -nc '$ARGS.positional' --args ${ECS_PLAIN_NAMES:-})" || _ch_bad=1
+    check_definition "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
   done
   for _ch_name in $ECS_SERVICES; do
     FIRST_SERVICE="${FIRST_SERVICE:-$_ch_name}"
-    _ch_file="$ECS_DIRECTORY/$_ch_name/service.json"
-    [ ! -f "$_ch_file" ] \
-      || check_json "$_ch_file" "$ECS_FILES/check-service.jq" --argjson limit "$ECS_SERVICE_TIMEOUT" || _ch_bad=1
+    check_way "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
   done
 
   ECS_ADDRESS_SERVICE="${ECS_ADDRESS_SERVICE:-$FIRST_SERVICE}"
@@ -230,11 +283,8 @@ check() {
   if [ -n "$ECS_RUN_ONCE" ]; then
     # Two would run side by side or one after the other, and nobody said which.
     require_name 'the one-time task' "$ECS_RUN_ONCE"
-    _ch_file="$ECS_DIRECTORY/$ECS_RUN_ONCE/run-task.json"
-    if [ -f "$_ch_file" ]; then
-      jq -e 'type == "object" and keys == ["networkConfiguration"]' "$_ch_file" > /dev/null 2>&1 \
-        || { echo "ERROR: $_ch_file: it may hold \`networkConfiguration\` and nothing else" >&2; _ch_bad=1; }
-    elif [ -z "$FIRST_SERVICE" ]; then
+    check_network "$ECS_DIRECTORY/$ECS_RUN_ONCE" || _ch_bad=1
+    if [ ! -f "$ECS_DIRECTORY/$ECS_RUN_ONCE/run-task.json" ] && [ -z "$FIRST_SERVICE" ]; then
       fail "the one-time task '$ECS_RUN_ONCE' has no run-task.json and there is no service whose network it could take. $NOTHING_CHANGED"
     fi
   fi
@@ -401,7 +451,7 @@ copy_image() {
       *) _ci_source="$(printf '%s' "$ECS_IMAGE" | sed 's|:[^:/]*$||')@$DIGEST" ;;
     esac
     echo "Copying $DIGEST to Amazon's store..."
-    timeout 900 crane copy "$_ci_source" "$_ci_store:sha256-${DIGEST#sha256:}" \
+    timeout "$COPY_TIMEOUT" crane copy "$_ci_source" "$_ci_store:sha256-${DIGEST#sha256:}" \
       || fail "could not copy the image to Amazon's store. $NOTHING_CHANGED"
     [ "$(timeout 60 crane digest "$_ci_store@$DIGEST" 2> /dev/null)" = "$DIGEST" ] \
       || fail "the image in Amazon's store is not the one that was copied. $NOTHING_CHANGED"
@@ -582,16 +632,22 @@ look() {
   esac
 }
 
-# go_back <service> <why>: asks Amazon to end our change by going back, and waits for it.
-go_back() {
+# order_back <service> <why>: asks Amazon to end our change by going back.
+order_back() {
   _gb_reason="$2"
   echo "$1: going back: $_gb_reason"
   if ! find_change "$1" \
     || ! amazon ecs stop-service-deployment --stop-type ROLLBACK --service-deployment-arn "$(cat "$WORK/$1.change")" > /dev/null; then
     settle "$1" failed "$_gb_reason; Amazon did not take the order to go back"
-    return 0
   fi
+}
+
+# await_back <service> <why>: waits until Amazon went back, never past the time that all going back may take.
+await_back() {
+  [ "$(state "$1")" = 'changing' ] || return 0
+  _gb_reason="$2"
   _gb_end=$(($(now) + ECS_ROLLBACK_TIMEOUT))
+  [ "$_gb_end" -le "$BACK_END" ] || _gb_end="$BACK_END"
   while [ "$(state "$1")" = 'changing' ] && [ "$(now)" -lt "$_gb_end" ]; do
     sleep "$ECS_POLL_SECONDS"
     look "$1"
@@ -681,6 +737,7 @@ if [ -n "$ECS_ADDRESS_FUNCTION$ECS_CHECK_URL" ] && [ "$(state "$ECS_ADDRESS_SERV
   ADDRESS='waiting'
 fi
 CHANGE_END=$(($(now) + ECS_SERVICE_TIMEOUT))
+BACK_END=$((CHANGE_END + ECS_ADDRESS_TIMEOUT + ECS_ROLLBACK_TIMEOUT))
 while :; do
   CHANGING=''
   for service in $ECS_SERVICES; do
@@ -698,7 +755,8 @@ while :; do
   esac
   if [ "$ADDRESS" = 'bad' ]; then
     if [ "$(state "$ECS_ADDRESS_SERVICE")" = 'changing' ]; then
-      go_back "$ECS_ADDRESS_SERVICE" "$ADDRESS_REASON"
+      order_back "$ECS_ADDRESS_SERVICE" "$ADDRESS_REASON"
+      await_back "$ECS_ADDRESS_SERVICE" "$ADDRESS_REASON"
     else
       settle "$ECS_ADDRESS_SERVICE" failed "$ADDRESS_REASON; the change had ended, so Amazon does not go back by itself"
     fi
@@ -707,8 +765,12 @@ while :; do
   fi
   [ -n "$CHANGING" ] || [ "$ADDRESS" = 'waiting' ] || [ "$ADDRESS" = 'moved' ] || break
   if [ "$(now)" -ge "$CHANGE_END" ] && [ -n "$CHANGING" ]; then
+    # All are told first: they go back side by side, not one after the other.
     for service in $CHANGING; do
-      go_back "$service" "the change did not end in $ECS_SERVICE_TIMEOUT seconds"
+      order_back "$service" "the change did not end in $ECS_SERVICE_TIMEOUT seconds"
+    done
+    for service in $CHANGING; do
+      await_back "$service" "the change did not end in $ECS_SERVICE_TIMEOUT seconds"
     done
     continue
   fi

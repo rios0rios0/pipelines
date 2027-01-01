@@ -3881,6 +3881,33 @@ name are enough, so no account number needs to be in the files. Refused before a
 - a value that is still a mark to fill in, such as `<OPEN>`;
 - blue/green without a bake time, or rolling without its two percentages.
 
+**Check the files before the first release**, in every pull request, by the same rules and without signing in
+anywhere. It names every setting that looks like a secret, so you see at once which ones are missing in
+`plain_names`:
+
+```yaml
+  ecs-files:
+    runs-on: 'ubuntu-latest'
+    permissions: { contents: 'read' }
+    steps:
+      - uses: 'rios0rios0/pipelines/github/global/stages/10-code-check/ecs-files@<commit>'
+        with:
+          directories: |
+            .ci/ecs/staging
+            .ci/ecs/production
+          plain_names: |
+            TOKEN_TTL
+```
+
+On your own machine, with a clone of this repository:
+
+```bash
+ECS_DIRECTORY='.ci/ecs/staging .ci/ecs/production' ECS_PLAIN_NAMES='TOKEN_TTL' \
+  <pipelines>/global/scripts/deploy/ecs/run.sh files
+```
+
+Hand both calls the same `plain_names`. Put a name on that list only after reading what the setting holds.
+
 Each service has its own way of changing:
 
 ```json
@@ -3888,12 +3915,15 @@ Each service has its own way of changing:
 ```
 
 ```json
-{ "deploymentConfiguration": { "strategy": "ROLLING", "minimumHealthyPercent": 0, "maximumPercent": 100, "deploymentCircuitBreaker": { "enable": true, "rollback": true } } }
+{ "deploymentConfiguration": { "strategy": "ROLLING", "bakeTimeInMinutes": 0, "minimumHealthyPercent": 0, "maximumPercent": 100, "deploymentCircuitBreaker": { "enable": true, "rollback": true } } }
 ```
 
 The second one is for a service that may never run twice: the old copy ends before the new one starts. Amazon
 refuses it while the service has Availability Zone rebalancing, so the infrastructure code must turn that off
 (`availability_zone_rebalancing = "DISABLED"`).
+
+Write every field. One that is left out keeps the value the service has: a rolling change without
+`bakeTimeInMinutes` can wait for the minutes of an earlier blue/green setting.
 
 ### Usage
 
@@ -3980,6 +4010,12 @@ address moved, within that time, or the step goes back in the middle of the migr
 **Count three copies.** In a release that goes wrong, three can run at once: the old one, the sick one that is
 still ending, and the next try. Whoever shares a database counts its connections times three.
 
+**All waits fit in one sign-in.** The one-time task (900 seconds), the change (1200), the address (240), going
+back (600), the copy of the image (300) and the short work around them (360) are one hour together, which is how
+long the sign-in to Amazon is good for. Limits that add up to more are refused at the start: past the sign-in the
+step could neither go back nor say what runs. For longer ones raise `aws_role_duration`, and the role's longest
+session with it.
+
 When one of several services fails, the job is red, the others are still followed to their end, and the
 summary says which version each one runs. The outputs `before`, `after` and `definitions` are JSON, without
 the account's number, because GitHub drops an output that holds a masked value.
@@ -4043,6 +4079,12 @@ repository made after 15 July 2026 one with the numbers of owner and repository,
 ```bash
 gh api repos/<owner>/<name>/actions/oidc/customization/sub
 ```
+
+**Where the job runs, and what its keys can do.** By default on one of GitHub's own machines (`ubuntu-latest`),
+which is thrown away after the job. Keep it there: whoever shares a machine of your own with this job could
+use its sign-in to Amazon while it is good. So do not hand `runs_on` a shared runner. GitHub's token in this
+job can only read (`contents`, `checks`, `packages`). `id-token: write` lets the job ask GitHub for its
+identity and writes nothing in the repository. The sign-in to Amazon ends by itself after `aws_role_duration`.
 
 **What may release.** The action refuses, before its checkout, every run that was not started by a push or by
 hand, and every ref that is neither the default branch nor a release tag (`1.2.3`, `v1.2.3-rc.1`). So neither a

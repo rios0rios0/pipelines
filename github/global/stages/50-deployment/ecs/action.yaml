@@ -10,7 +10,7 @@ inputs:
     type: 'string'
     required: true
   aws_role_duration:
-    description: 'Seconds the sign-in is good for. Longer than the release may take, and no longer than the role allows.'
+    description: 'Seconds the sign-in is good for, no longer than the role allows. All limits together must fit in it, or the release is refused.'
     type: 'string'
     required: false
     default: '3600'
@@ -109,7 +109,7 @@ inputs:
     description: 'Seconds the change of the services may take, bake time included.'
     type: 'string'
     required: false
-    default: '1800'
+    default: '1200'
   address_timeout:
     description: 'Seconds for the address to lead to the new copy and to answer. Shorter than the bake time.'
     type: 'string'
@@ -192,6 +192,7 @@ runs:
         ECS_RUN_ONCE_TIMEOUT: '${{ inputs.run_once_timeout }}'
         ECS_SERVICE_TIMEOUT: '${{ inputs.service_timeout }}'
         ECS_ADDRESS_TIMEOUT: '${{ inputs.address_timeout }}'
+        ECS_SESSION_SECONDS: '${{ inputs.aws_role_duration }}'
         DEPLOY_ENVIRONMENT: '${{ inputs.environment }}'
         DEPLOY_DRY_RUN: '${{ inputs.dry_run }}'
 
@@ -232,6 +233,7 @@ runs:
         ECS_RUN_ONCE_TIMEOUT: '${{ inputs.run_once_timeout }}'
         ECS_SERVICE_TIMEOUT: '${{ inputs.service_timeout }}'
         ECS_ADDRESS_TIMEOUT: '${{ inputs.address_timeout }}'
+        ECS_SESSION_SECONDS: '${{ inputs.aws_role_duration }}'
         DEPLOY_ENVIRONMENT: '${{ inputs.environment }}'
         DEPLOY_DRY_RUN: '${{ inputs.dry_run }}'
 

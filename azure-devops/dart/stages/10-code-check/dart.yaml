@@ -34,7 +34,7 @@ stages:
 
           - task: 'PublishPipelineArtifact@1'
             inputs:
-              artifactName: 'dart-analyze'
+              artifactName: 'dart-analyze-$(System.JobAttempt)'
               targetPath: 'build/reports/dart-analyze'
             condition: always()
 
@@ -50,7 +50,7 @@ stages:
 
           - task: 'PublishPipelineArtifact@1'
             inputs:
-              artifactName: 'dart-unused'
+              artifactName: 'dart-unused-$(System.JobAttempt)'
               targetPath: 'build/reports/dart-unused'
             condition: always()
         continueOnError: true

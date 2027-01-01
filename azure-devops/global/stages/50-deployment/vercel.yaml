@@ -67,7 +67,7 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'deploy-vercel'
+          artifactName: 'deploy-vercel-$(System.JobAttempt)'
           targetPath: 'build/reports/deploy-vercel'
         displayName: 'Upload Report'
         condition: succeededOrFailed()

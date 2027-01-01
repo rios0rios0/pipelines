@@ -33,12 +33,12 @@ stages:
             displayName: 'Publish Cobertura XML Results'
             condition: always()
 
-          - task: 'PublishPipelineArtifact@1'
-            inputs:
-              artifactName: 'coverage'
-              targetPath: 'build/reports'
-            displayName: 'Publish Coverage Files'
-            condition: always()
+          - template: '../../../global/abstracts/publish-report-artifact.yaml'
+            parameters:
+              ARTIFACT_NAME: 'coverage'
+              TARGET_PATH: 'build/reports'
+              DISPLAY_NAME: 'Publish Coverage Files'
+              PUBLISH_FAILED_ATTEMPTS: true
         continueOnError: false
 
       # Compiling is a check in its own right: `dart analyze` resolves and type

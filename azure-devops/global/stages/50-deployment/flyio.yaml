@@ -85,7 +85,7 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'deploy-flyio'
+          artifactName: 'deploy-flyio-$(System.JobAttempt)'
           targetPath: 'build/reports/deploy-flyio'
         displayName: 'Upload Report'
         condition: succeededOrFailed()

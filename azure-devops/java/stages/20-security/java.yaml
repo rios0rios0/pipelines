@@ -61,7 +61,7 @@ stages:
                 NVD_API_KEY: $(NVD_API_KEY)
             - task: 'PublishPipelineArtifact@1'
               inputs:
-                artifactName: 'dependency-check'
+                artifactName: 'dependency-check-$(System.JobAttempt)'
                 targetPath: 'build/reports/dependency-check'
               displayName: 'Upload Report'
               condition: always()

@@ -1,0 +1,66 @@
+# Publishes a report that a later job downloads by name, in a way that a re-run of the job survives.
+#
+# Azure DevOps takes an artifact name once per run, and keeps what the first attempt published under
+# it. A report nobody downloads carries `$(System.JobAttempt)` in its name and needs none of this. One
+# that is downloaded by name cannot, so:
+#
+#   <name>                     the first attempt whose steps all passed up to here
+#   <name>-attempt-<n>         a later such attempt, which finds the name taken
+#   <name>-failed-attempt-<n>  an attempt that failed or was cancelled, when PUBLISH_FAILED_ATTEMPTS is set
+#
+# `download-report-artifact.yaml` reads the newest of the first two and never the third. A consumer's
+# own job that downloads `<name>` keeps getting the first one, and the warning below says so.
+parameters:
+  - name: 'ARTIFACT_NAME'
+    type: 'string'
+  - name: 'TARGET_PATH'
+    type: 'string'
+  - name: 'DISPLAY_NAME'
+    type: 'string'
+  # Keep the reports of an attempt that did not pass, for debugging.
+  - name: 'PUBLISH_FAILED_ATTEMPTS'
+    type: 'boolean'
+    default: false
+
+steps:
+  # When the build API cannot answer, the report is published under its own name: if that is taken the
+  # job fails on the upload, which is loud, where a guess could leave a stale report unnoticed.
+  - bash: |
+      set -uo pipefail
+      url="${SYSTEM_COLLECTIONURI}${SYSTEM_TEAMPROJECTID}/_apis/build/builds/${BUILD_BUILDID}/artifacts?artifactName=${REPORT_NAME}&api-version=7.1"
+      # The token reaches curl on stdin, never on its command line.
+      code="$(printf 'Authorization: Bearer %s\n' "${SYSTEM_ACCESSTOKEN}" |
+        curl -sS -o /dev/null -w '%{http_code}' --max-time 30 --retry 2 -H @- "${url}" 2> /dev/null || true)"
+      target="${REPORT_NAME}"
+      case "${code}" in
+        200)
+          target="${REPORT_NAME}-attempt-${SYSTEM_JOBATTEMPT}"
+          echo "##vso[task.logissue type=warning]An earlier attempt already published '${REPORT_NAME}', and a name is taken once per run: this attempt publishes '${target}'. A job that downloads '${REPORT_NAME}' by itself reads the earlier attempt's."
+          ;;
+        404) echo "No '${REPORT_NAME}' in this run yet; publishing it." ;;
+        *) echo "##vso[task.logissue type=warning]Could not tell whether '${REPORT_NAME}' exists in this run (HTTP ${code:-none}); publishing it under that name, which fails if it does." ;;
+      esac
+      echo "##vso[task.setvariable variable=REPORT_ARTIFACT_NAME]${target}"
+    displayName: '${{ parameters.DISPLAY_NAME }}: Choose the Name'
+    condition: succeeded()
+    env:
+      REPORT_NAME: ${{ parameters.ARTIFACT_NAME }}
+      SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: '$(REPORT_ARTIFACT_NAME)'
+      targetPath: "${{ parameters.TARGET_PATH }}"
+    displayName: '${{ parameters.DISPLAY_NAME }}'
+    condition: succeeded()
+
+  # `continueOnError` because an attempt that failed before writing a report has nothing to publish,
+  # and the job has already failed for its own reason.
+  - ${{ if eq(parameters.PUBLISH_FAILED_ATTEMPTS, true) }}:
+      - task: 'PublishPipelineArtifact@1'
+        inputs:
+          artifactName: '${{ parameters.ARTIFACT_NAME }}-failed-attempt-$(System.JobAttempt)'
+          targetPath: "${{ parameters.TARGET_PATH }}"
+        displayName: '${{ parameters.DISPLAY_NAME }} (Failed Attempt)'
+        condition: or(failed(), canceled())
+        continueOnError: true

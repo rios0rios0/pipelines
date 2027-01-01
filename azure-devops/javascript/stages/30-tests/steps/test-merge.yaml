@@ -28,14 +28,14 @@ steps:
       failIfCoverageEmpty: true
     displayName: 'Publish Cobertura XML Results'
 
-  - task: 'PublishPipelineArtifact@1'
-    inputs:
-      artifactName: 'coverage-cobertura'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/cobertura-coverage.xml"
-    displayName: 'Publish Cobertura File'
+  - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+    parameters:
+      ARTIFACT_NAME: 'coverage-cobertura'
+      TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/coverage/cobertura-coverage.xml"
+      DISPLAY_NAME: 'Publish Cobertura File'
 
-  - task: 'PublishPipelineArtifact@1'
-    inputs:
-      artifactName: 'coverage-lcov'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
-    displayName: 'Publish LCOV File'
+  - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+    parameters:
+      ARTIFACT_NAME: 'coverage-lcov'
+      TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
+      DISPLAY_NAME: 'Publish LCOV File'

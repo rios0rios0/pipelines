@@ -32,6 +32,6 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'semgrep'
+          artifactName: 'semgrep-$(System.JobAttempt)'
           targetPath: 'build/reports/semgrep'
         condition: always()

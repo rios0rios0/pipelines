@@ -63,15 +63,15 @@ steps:
       failIfCoverageEmpty: true
     displayName: 'Publish Cobertura XML Results'
 
-  - task: 'PublishPipelineArtifact@1'
-    inputs:
-      artifactName: 'coverage-cobertura'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
-    displayName: 'Publish Cobertura File'
+  - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+    parameters:
+      ARTIFACT_NAME: 'coverage-cobertura'
+      TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.COBERTURA_RELATIVE_PATH }}"
+      DISPLAY_NAME: 'Publish Cobertura File'
 
   - ${{ if ne(parameters.LCOV_RELATIVE_PATH, '') }}:
-    - task: 'PublishPipelineArtifact@1'
-      inputs:
-        artifactName: 'coverage-lcov'
-        targetPath: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_RELATIVE_PATH }}"
-      displayName: 'Publish LCOV File'
+    - template: '../../../../global/abstracts/publish-report-artifact.yaml'
+      parameters:
+        ARTIFACT_NAME: 'coverage-lcov'
+        TARGET_PATH: "${{ parameters.WORKING_DIRECTORY }}/${{ parameters.LCOV_RELATIVE_PATH }}"
+        DISPLAY_NAME: 'Publish LCOV File'

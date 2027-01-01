@@ -36,14 +36,16 @@ steps:
       testRunTitle: 'test:shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase)'
     displayName: 'Publish JUnit XML Results'
 
-  - task: 'PublishPipelineArtifact@1'
-    inputs:
-      artifactName: 'coverage-shard-$(System.JobPositionInPhase)'
-      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
-    displayName: 'Publish the Coverage of the Shard'
-
   - bash: eval "$PIPELINES_HOOK"
     workingDirectory: "${{ parameters.WORKING_DIRECTORY }}"
     displayName: 'Run After'
     env:
       PIPELINES_HOOK: ${{ parameters.RUN_AFTER_TESTS }}
+
+  # Last, after the consumer's hook as in `test-all.yaml`: an artifact name is taken once per run, so an
+  # attempt that published it and then failed could never be retried.
+  - task: 'PublishPipelineArtifact@1'
+    inputs:
+      artifactName: 'coverage-shard-$(System.JobPositionInPhase)'
+      targetPath: "${{ parameters.WORKING_DIRECTORY }}/coverage/lcov.info"
+    displayName: 'Publish the Coverage of the Shard'

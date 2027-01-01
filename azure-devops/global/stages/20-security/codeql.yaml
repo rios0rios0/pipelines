@@ -39,6 +39,6 @@ jobs:
 
       - task: 'PublishPipelineArtifact@1'
         inputs:
-          artifactName: 'codeql'
+          artifactName: 'codeql-$(System.JobAttempt)'
           targetPath: 'build/reports/codeql'
         condition: always()

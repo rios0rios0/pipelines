@@ -1,0 +1,3 @@
+kind: 'Changed'
+body: 'changed the Azure DevOps artifact names that a pipeline of your own may download: `checkov`, `codeql`, `gitleaks`, `hadolint`, `semgrep`, `shellcheck`, `govulncheck`, `dependency-check`, `osv-scanner`, `dart-analyze`, `dart-unused`, `deploy-<provider>`, `coverage-junit`, `terraform-test-smoke-reports` and `terraform-test-e2e-reports` now end in `-<attempt>`, and a failed attempt''s Terraform reports moved from `terra-coverage-attempt-<n>` to `terra-coverage-failed-attempt-<n>`'
+time: '2027-01-01T06:44:00.815930546Z'

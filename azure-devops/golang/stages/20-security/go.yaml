@@ -65,7 +65,7 @@ stages:
 
           - task: 'PublishPipelineArtifact@1'
             inputs:
-              artifactName: 'govulncheck'
+              artifactName: 'govulncheck-$(System.JobAttempt)'
               targetPath: 'build/reports/govulncheck'
             condition: always()
             displayName: 'Publish govulncheck report'

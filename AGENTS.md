@@ -27,6 +27,7 @@ there is no target to add and no list to keep in step.
 | `ansible-lint` | The ansible-lint runner (verified install, the virtualenv's own launcher and ansible-core first on PATH, no schema refresh or release lookup, not offline, the project's configuration, the verdict, the skip without Ansible content, and `make ansible-lint` outside `make sast`) |
 | `argocd-pipeline` | The Argo CD pipeline (template wiring, pins, installers, and the lint, render and schema runners, proven with real helm and kubeconform on neutral fixture charts; SKIPs what it cannot run on a developer's machine with no network, and fails on it under CI) |
 | `azure-devops-rebase-check` | The Azure DevOps rebase check in `quality:basic-checks`: the pull request's source commit judged, not the merge commit the build checks out; the target fetched with the job's token through the environment, never a command line; every path that cannot reach a verdict failing; `REBASE_CHECK` `warn` by default (a branch behind warns and passes), `enforce`, `off` |
+| `azure-report-artifacts` | That a failed Azure DevOps job can be re-run: no step that runs after a failure publishes under a fixed artifact name, a report a later job reads goes through `publish-report-artifact.yaml` and `download-report-artifact.yaml` (both scripts run against a `curl` stand-in: the name each attempt takes, the newest passing one read, the token on stdin), and a test shard publishes last |
 | `azure-secret-env` | That every Azure step consuming a credential maps it through `env:` |
 | `azure-security-gate` | The Azure DevOps security stage's opt-in gate, `ENABLE_SECURITY_GATE`: a boolean, `false` by default, declared and forwarded by every hop from the Docker entry points to the shared SAST templates; each scan step's `continueOnError` its negation, the report published under `always()` |
 | `azure-step-names` | Azure DevOps step-name uniqueness across expanded templates |
@@ -102,7 +103,6 @@ there is no target to add and no list to keep in step.
 | `static-site` | The pipeline of a site of plain files: the guard of its Worker and its API token, the folder and its version file, the Lighthouse floors, tools installed for the platform they run on, the inputs of `static.yaml` and `static-cloudflare.yaml`, the two Workers of `yarn-cloudflare.yaml` and `dart-cloudflare.yaml` and their build in a job without the key, and, in a real Chrome, that a secret header never follows a redirect to another host and never reaches the log |
 | `supply-chain` | The supply-chain pinning contract (actions, images, binaries, packages) |
 | `terra-coverage` | The Terraform generic coverage report generator |
-| `terra-coverage-artifact` | The retry contract of the `terra-coverage` artifact the Azure DevOps Terraform test stage publishes for the SonarQube stage (published once, by a passing attempt; a failed attempt's reports under a name of its own; the job token read from stdin) |
 | `terra-install` | The terra CLI installer (pin check, installs that run together on one HOME, Azure DevOps step stops at a failed install, the job's token on every GitHub step that runs `terra install`, on that step alone, and the GitLab CI and Azure DevOps fallback to the pinned Terragrunt when `terra install` fails) |
 | `terra-pipeline` | The Terraform/terra pipeline's CodeQL tool gap (GitHub, GitLab, Azure, terra.mk, terraform.mk), two parameter chains of its entry point: the coverage hand-off to Sonar and `POOL`, the agent pool every stage it emits runs on; that every GitHub job puts `~/.local/bin` on PATH before it installs terra or TFLint, which a self-hosted runner need not have there; and that no GitHub job installs Terraform through HashiCorp's setup action, which stops when HashiCorp's list of versions is down (KI-12) |
 | `terra-test-roots` | The terra-test tier's opt-in root-module run (`TERRA_TEST_ROOTS`) |
@@ -1505,6 +1505,22 @@ changes where the repository keeps artifacts longer.
 
 `.github/tests/test-report-uploads.sh` holds all four rules; a new stage that is mandatory or a
 deliverable must be added to that test's `MANDATORY` or `DELIVERABLES` set.
+
+### Azure DevOps Artifact Names Survive a Re-run
+
+Azure DevOps takes an artifact name once per run and keeps what the first attempt published. A scan
+that published `semgrep` under `condition: always()` took the name when it failed, and "Rerun failed
+jobs" then failed on `Artifact semgrep already exists` although the scan had passed.
+
+| The artifact | How it is published |
+|--------------|---------------------|
+| **A report nobody downloads by name** (scans, `deploy-<provider>`, `coverage-junit`) | `<name>-$(System.JobAttempt)` |
+| **A report a later job reads** (`coverage-cobertura`, `coverage-lcov`, `terra-coverage`, Dart's `coverage`) | Through `azure-devops/global/abstracts/publish-report-artifact.yaml`: `<name>` for the first passing attempt, `<name>-attempt-<n>` with a warning for a later one, and `<name>-failed-attempt-<n>` for one that did not pass, when asked for. `download-report-artifact.yaml` reads the newest passing attempt's |
+| **What a job hands over or delivers** (test shards, `argocd-render`, Go's and Python's `coverage`, `build-output`, `lambda-*`, `flutter-*`) | A fixed name, after success only. Re-running a job that had PASSED still fails on the upload, on purpose for a deliverable or a shard: two attempts' files are never mixed, and an old one is never deployed unnoticed |
+
+A condition of one's own replaces `succeeded()`, so `eq(variables['X'], 'y')` also runs after a
+failure: write `and(succeeded(), ...)` beside a fixed name. `.github/tests/test-azure-report-artifacts.sh`
+fails on a fixed name that a failed attempt can take.
 
 ### Sharded `test:all` on the Yarn Workflows
 

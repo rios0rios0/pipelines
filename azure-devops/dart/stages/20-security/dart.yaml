@@ -44,7 +44,7 @@ stages:
 
           - task: 'PublishPipelineArtifact@1'
             inputs:
-              artifactName: 'osv-scanner'
+              artifactName: 'osv-scanner-$(System.JobAttempt)'
               targetPath: 'build/reports/osv-scanner'
             condition: always()
         continueOnError: true

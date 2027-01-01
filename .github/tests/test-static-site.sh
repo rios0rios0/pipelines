@@ -405,6 +405,10 @@ while IFS= read -r name; do
   grep -qF "      $name: \${{ inputs.$name }}" "$WORKFLOWS/static-cloudflare.yaml" || missing="$missing $name"
 done < <(inputs_of "$WORKFLOWS/static.yaml")
 holds "static-cloudflare.yaml passes every input of static.yaml on (missing:$missing)" "[ -z '$missing' ]"
+holds "static-cloudflare.yaml: only the job with the key can go to a runner of its own, and by default it does not" \
+  "[ \"\$('$YQ' -o json . '$WORKFLOWS/static-cloudflare.yaml' | jq -c '[(.on.workflow_call.inputs.deployment_runs_on | .required, .default), (.jobs | to_entries[] | select(tojson | contains(\"deployment_runs_on\")) | .key, .value[\"runs-on\"])]')\" = '[false,\"\",\"deployment-cloudflare\",\"\${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}\"]' ]"
+holds "static-cloudflare.yaml: no other job reads the API token or the key of the firewall" \
+  "[ \"\$('$YQ' -o json . '$WORKFLOWS/static-cloudflare.yaml' | jq -c '[.jobs | to_entries[] | select((tojson | test(\"secrets[.]\")) or (.value | has(\"secrets\"))) | .key]')\" = '[\"deployment-cloudflare\"]' ]"
 
 unknown=''
 while IFS= read -r name; do

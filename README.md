@@ -714,6 +714,20 @@ the `Cache-Control` of a page keeps Cloudflare from changing it, and from compre
 The secrets are repository secrets: those of an environment never reach a workflow of another
 owner's repository.
 
+**A runner of its own for the job with the key.** `deployment > cloudflare` holds the API token. On a
+runner that is kept between jobs, a process that an earlier job left behind could see it. Name a runner
+that is thrown away after each job, and the other jobs stay on `runs_on`:
+
+```yaml
+    runs_on: '["self-hosted"]'
+    deployment_runs_on: '["ubuntu-latest"]'
+```
+
+Empty, the default, publishes where everything else runs. When one token covers both Workers, do not
+make this depend on the tag: the publication to staging then holds the key of production too. The job
+also checks the published site, so a firewall has to let that runner in: see `smoke_user_agent` and
+`smoke_headers`.
+
 **Going back.** `rollback_on_failure: true` makes the version that was live before live again when
 the check after a release fails, runs out of its 30 minutes or is cancelled, and when the
 publication itself fails or is cancelled halfway; the run stays red. It goes back only from the

@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added the input `deployment_runs_on` to `static-cloudflare.yaml`, which sends the job that holds the API token, `deployment > cloudflare`, to a runner of its own, for example one that is thrown away after the job; empty, the default, leaves it on `runs_on`'
+time: '2027-01-01T01:17:32.287798953Z'

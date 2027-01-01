@@ -19,13 +19,22 @@ inputs:
     type: 'string'
     required: true
   ecr_repository:
-    description: 'The name of the ECR repository the image is copied to.'
+    description: 'The name of the ECR repository the image is copied to. Not needed with `before`.'
     type: 'string'
-    required: true
+    required: false
+    default: ''
   image:
-    description: 'The delivered image, best by digest. It is copied, never built again.'
+    description: 'The delivered image, best by digest. It is copied, never built again. This or `before`.'
     type: 'string'
-    required: true
+    required: false
+    default: ''
+  before:
+    description: |
+      Goes back instead of releasing: the output `before` of the release that is taken back. It names
+      the services, and no image, file or one-time task is used.
+    type: 'string'
+    required: false
+    default: ''
   image_registry_username:
     description: 'User for the registry holding `image`. The default is the one `ghcr.io` expects with the job token.'
     type: 'string'
@@ -44,9 +53,10 @@ inputs:
     required: false
     default: ''
   directory:
-    description: 'The folder with one folder for each service or task, e.g. `.ci/ecs/staging`.'
+    description: 'The folder with one folder for each service or task, e.g. `.ci/ecs/staging`. Not needed with `before`.'
     type: 'string'
-    required: true
+    required: false
+    default: ''
   services:
     description: 'The services to change, one a line.'
     type: 'string'
@@ -77,6 +87,21 @@ inputs:
     default: ''
   check_stopped:
     description: '`true` starts one copy of a service that has none, for the check only, and goes back to zero.'
+    type: 'string'
+    required: false
+    default: 'false'
+  show_log:
+    description: |
+      `true` shows the log of the one-time task in the run. By default the run has only its exit code,
+      Amazon's reason and the command that reads the log: an error can carry a person's data. Needs
+      `logs:GetLogEvents`.
+    type: 'string'
+    required: false
+    default: 'false'
+  allow_other_version:
+    description: |
+      `true` releases, on a release tag, an image that was not published under that version. By default
+      the image's registry must have the same digest under the tag `<version>`.
     type: 'string'
     required: false
     default: 'false'
@@ -177,6 +202,7 @@ runs:
         ECS_CLUSTER: '${{ inputs.ecs_cluster }}'
         ECR_REPOSITORY: '${{ inputs.ecr_repository }}'
         ECS_IMAGE: '${{ inputs.image }}'
+        ECS_BEFORE: '${{ inputs.before }}'
         ECS_PLATFORM: '${{ inputs.image_platform }}'
         ECS_DIRECTORY: '${{ inputs.directory }}'
         ECS_SERVICES: '${{ inputs.services }}'
@@ -185,6 +211,8 @@ runs:
         ECS_PLAIN_NAMES: '${{ inputs.plain_names }}'
         ECS_DESIRED_COUNT: '${{ inputs.desired_count }}'
         ECS_CHECK_STOPPED: '${{ inputs.check_stopped }}'
+        ECS_SHOW_LOG: '${{ inputs.show_log }}'
+        ECS_ALLOW_OTHER_VERSION: '${{ inputs.allow_other_version }}'
         ECS_ADDRESS_FUNCTION: '${{ inputs.address_function }}'
         ECS_ADDRESS_SERVICE: '${{ inputs.address_service }}'
         ECS_CHECK_URL: '${{ inputs.check_url }}'
@@ -218,6 +246,7 @@ runs:
         ECS_CLUSTER: '${{ inputs.ecs_cluster }}'
         ECR_REPOSITORY: '${{ inputs.ecr_repository }}'
         ECS_IMAGE: '${{ inputs.image }}'
+        ECS_BEFORE: '${{ inputs.before }}'
         ECS_PLATFORM: '${{ inputs.image_platform }}'
         ECS_DIRECTORY: '${{ inputs.directory }}'
         ECS_SERVICES: '${{ inputs.services }}'
@@ -226,6 +255,8 @@ runs:
         ECS_PLAIN_NAMES: '${{ inputs.plain_names }}'
         ECS_DESIRED_COUNT: '${{ inputs.desired_count }}'
         ECS_CHECK_STOPPED: '${{ inputs.check_stopped }}'
+        ECS_SHOW_LOG: '${{ inputs.show_log }}'
+        ECS_ALLOW_OTHER_VERSION: '${{ inputs.allow_other_version }}'
         ECS_ADDRESS_FUNCTION: '${{ inputs.address_function }}'
         ECS_ADDRESS_SERVICE: '${{ inputs.address_service }}'
         ECS_CHECK_URL: '${{ inputs.check_url }}'

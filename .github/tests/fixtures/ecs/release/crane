@@ -9,6 +9,7 @@ case "$1" in
   auth) cat >> "$FAKE/stdin" ;;
   digest)
     for reference in "$@"; do :; done
+    version="$(sed -n 's/^[^@]*:\([^:/@]*\)$/\1/p' <<< "$reference")"
     if [[ "$reference" == *.amazonaws.com/* ]]; then
       grep -qxF "${reference##*@}" "$FAKE/store" 2> /dev/null || exit 1
       echo "${reference##*@}"
@@ -16,6 +17,8 @@ case "$1" in
       exit 1
     elif [[ "$*" == *--platform* ]]; then
       echo "$ARM"
+    elif [[ -n "$version" && "$version" != '1.0.0' ]]; then
+      exit 1 # the registry has one version, 1.0.0
     else
       echo "$INDEX"
     fi ;;

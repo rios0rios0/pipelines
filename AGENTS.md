@@ -256,6 +256,7 @@ pin, from its diff — see Verifying a Dependency Pull Request below.
 | Surface | Question asked | Discovered from | `--apply` writes |
 |---------|----------------|-----------------|------------------|
 | Actions | is there a newer release for `owner/repo`? | `uses: '…@<sha>' # vX.Y.Z` in every YAML | the commit the new tag points at (annotated tags dereferenced) and its comment |
+| The lock of `wrangler` | does one of its packages have a known advisory? is there a newer `wrangler`? | `global/scripts/deploy/cloudflare/wrangler/package-lock.json`, when the repository has it (`entities.LockedPath`) | nothing: an advisory is red, a newer release is only named. A lock that cannot be read, or a package from outside the registry or without its checksum, is red too; `verify` judges a pull request that changes the file |
 | Images | does the pinned tag still resolve to this digest? | `image:` -- a scalar, the `name:` of a block mapping, a flow mapping, each also a list item -- and Dockerfile `FROM` | the digest the tag resolves to now, at every copy of the reference, once a scan shows the rebuild introduces no known vulnerability |
 | Binaries / packages | is there a newer version upstream? | `# upstream:` annotations in `pinned-versions.sh` | the version, and every `*_SHA256*` from the new release's assets |
 | Vendored files | is there a newer upstream release of a copied file? | `# vendored:` annotations (the golden golangci-lint config) | the file re-merged three-way onto this repository's adjustments, and its base digest |
@@ -1139,9 +1140,14 @@ Covered by `.github/tests/test-deploy-providers.sh` (418 assertions): the cross-
 | **`refuse-ref.sh` is the action's first step, before its checkout** | The job can change production. It takes the default branch or a release tag only, started by a push or by hand, so neither a pull request nor an unmerged branch is ever checked out, also when a caller's `if:` is wrong. There is no input for another ref, on purpose: going back starts on the older tag |
 | **The limits are added up and compared with the sign-in** | Past it the script could neither go back nor say what runs. The defaults use the hour to the second, so a longer one is refused until `aws_role_duration` is raised too |
 | **`run.sh files` and the action `10-code-check/ecs-files`** | The same rules over every folder, for a pull request: no setting but the folder, no sign-in |
+| **The log of the one-time task is not shown, only the command that reads it** | An error of a database can carry a person's data. The same holds for the answers of the function and the public address. `show_log` is for a product without any |
+| **Definitions without a service are registered last, and not after a failure** | Whoever starts the newest revision would get the version of a release that failed |
+| **On a tag, the registry must have the image's digest under that version** | A stale or hand-typed reference would put another version out under this one's name. Only by hand, with the registry gone and the image in the store, it is a warning: going back must still work |
+| **The step for a cancelled run goes back by itself for nothing** | Amazon's guard is still at work, and two orders at once help nobody. It is a step of the workflow, where GitHub promises `cancelled()`, and reads `$RUNNER_TEMP/ecs-release`, because the script may have been killed |
+| **Going back with `before` never orders a second way back** | That would be the version that was just taken away. It leaves out the changes it found at the start, because an older one had the same aim |
 | **Outputs hold `family:revision`, never an ARN** | The sign-in masks the account's number, and GitHub drops an output that holds a masked value |
 
-Covered by `.github/tests/test-ecs-release.sh` (265 assertions). The stand-in for `aws` in `.github/tests/fixtures/ecs/` has the shapes of answers recorded from real releases, with made-up names.
+Covered by `.github/tests/test-ecs-release.sh` (379 assertions). The stand-in for `aws` in `.github/tests/fixtures/ecs/` has the shapes of answers recorded from real releases, with made-up names.
 
 ### A Tag Older Than the Newest Release Is Not Deployed
 

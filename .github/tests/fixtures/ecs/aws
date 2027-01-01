@@ -14,6 +14,8 @@
 set -u
 printf '%s\n' "aws $*" >> "$FAKE/argv"
 
+ARN='arn:aws:ecs:eu-west-1:111122223333'
+
 arg() { # arg <option> <arguments...>: the value after the option
   local wanted="$1"
   shift
@@ -25,8 +27,9 @@ arg() { # arg <option> <arguments...>: the value after the option
     shift
   done
 }
+# `<service>.now` is the definition that runs before anything is changed (default: the first one).
+first() { echo "$ARN:task-definition/$(cat "$FAKE/$1.now" 2> /dev/null || echo "shop-$1:1")"; }
 plan() { cat "$FAKE/$1.plan" 2> /dev/null || echo "$2"; }
-ARN='arn:aws:ecs:eu-west-1:111122223333'
 
 revisions() { # revisions <service>: the currentServiceRevisions of the service
   local desired new=0 old plan
@@ -66,14 +69,17 @@ case "${1:-} ${2:-}" in
       echo '{"services": [], "failures": [{"reason": "MISSING"}]}'
       exit 0
     fi
-    jq -nc --argjson desired "$(cat "$FAKE/$service.desired")" --argjson revisions "$(revisions "$service")" '
-      {services: [{status: "ACTIVE", desiredCount: $desired, currentServiceRevisions: $revisions, deploymentController: {type: "ECS"},
+    definition="$(first "$service")"
+    [[ ! -f "$FAKE/$service.new" || "$(plan "$service" good)" == 'rolled-back' ]] || definition="$(cat "$FAKE/$service.new")"
+    jq -nc --arg definition "$definition" --argjson desired "$(cat "$FAKE/$service.desired")" --argjson revisions "$(revisions "$service")" '
+      {services: [{status: "ACTIVE", taskDefinition: $definition, desiredCount: $desired, currentServiceRevisions: $revisions, deploymentController: {type: "ECS"},
         networkConfiguration: {awsvpcConfiguration: {subnets: ["subnet-fixture"], assignPublicIp: "ENABLED"}}}], failures: []}' ;;
   'ecs describe-service-revisions')
     shift 3
     for revision in "$@"; do
       service="$(cut -d/ -f3 <<< "$revision")"
-      definition="$ARN:task-definition/shop-$service:1"
+      definition="$(first "$service")"
+      [[ "$revision" == */earlier ]] && definition="$ARN:task-definition/shop-$service:1"
       [[ "$revision" == */new ]] && definition="$(cat "$FAKE/$service.new")"
       jq -nc --arg arn "$revision" --arg definition "$definition" \
         '{serviceRevisionArn: $arn, taskDefinition: $definition, containerImages: [{containerName: "app", image: "store/shop", imageDigest: "sha256:\($definition | split(":") | last)"}]}'
@@ -82,7 +88,7 @@ case "${1:-} ${2:-}" in
     file="$(arg --cli-input-json "$@")"
     family="$(jq -r .family "${file#file://}")"
     cp "${file#file://}" "$FAKE/registered-$family.json"
-    [[ "$(plan register good)" != 'refused' ]] || exit 254
+    [[ "$(plan register good)" != 'refused' && "$(plan register good)" != "$family" ]] || exit 254
     jq -nc --arg arn "$ARN:task-definition/$family:7" '{taskDefinition: {taskDefinitionArn: $arn}}' ;;
   'ecs update-service')
     if [[ "$*" == *--generate-cli-skeleton* ]]; then
@@ -100,8 +106,15 @@ case "${1:-} ${2:-}" in
     echo '{"service": {}}' ;;
   'ecs list-service-deployments')
     service="$(arg --service "$@")"
-    jq -nc --arg arn "$ARN:service-deployment/shop/$service" --arg revision "$ARN:service-revision/shop/$service" '
-      {serviceDeployments: [{serviceDeploymentArn: "\($arn)/new", targetServiceRevisionArn: "\($revision)/new", status: "IN_PROGRESS"},
+    if [[ "$*" == *'--status PENDING IN_PROGRESS'* && ( ! -f "$FAKE/$service.new" || -f "$FAKE/$service.ended" ) ]]; then
+      echo '{"serviceDeployments": []}'
+      exit 0
+    fi
+    jq -nc --arg arn "$ARN:service-deployment/shop/$service" --arg revision "$ARN:service-revision/shop/$service" \
+      --argjson started "$([[ -f "$FAKE/$service.new" ]] && echo true || echo false)" \
+      --argjson again "$([[ -f "$FAKE/$service.now" ]] && echo true || echo false)" '
+      {serviceDeployments: [(select($again) | {serviceDeploymentArn: "\($arn)/earlier", targetServiceRevisionArn: "\($revision)/earlier", status: "SUCCESSFUL"}),
+                            (select($started) | {serviceDeploymentArn: "\($arn)/new", targetServiceRevisionArn: "\($revision)/new", status: "IN_PROGRESS"}),
                             {serviceDeploymentArn: "\($arn)/old", targetServiceRevisionArn: "\($revision)/old", status: "SUCCESSFUL"}]}' ;;
   'ecs describe-service-deployments')
     change="$(arg --service-deployment-arns "$@")"
@@ -148,7 +161,7 @@ case "${1:-} ${2:-}" in
       never-started) echo '{"tasks": [{"lastStatus": "STOPPED", "stopCode": "TaskFailedToStart", "stoppedReason": "CannotPullContainerError", "containers": [{"name": "app"}]}]}' ;;
       *) jq -nc --argjson code "$(plan once 0)" '{tasks: [{lastStatus: "STOPPED", stopCode: "EssentialContainerExited", stoppedReason: "Essential container in task exited", containers: [{name: "app", exitCode: $code}]}]}' ;;
     esac ;;
-  'logs get-log-events') echo '{"events": [{"message": "schema is at version 12"}, {"message": "::set-output name=x::y"}]}' ;;
+  'logs get-log-events') echo '{"events": [{"message": "schema is at version 12"}, {"message": "duplicate key: Maria da Silva"}, {"message": "::set-output name=x::y"}]}' ;;
   'lambda invoke')
     for answer in "${words[@]}"; do :; done
     event="$(arg --payload "$@")"
@@ -158,7 +171,7 @@ case "${1:-} ${2:-}" in
       good) jq -nc --arg arn "$(cat "$FAKE/$service.new")" '{taskDefinitions: [$arn], addresses: ["192.0.2.10"]}' > "$answer"; echo '{"StatusCode": 200}' ;;
       without-addresses) jq -nc --arg arn "$(cat "$FAKE/$service.new")" '{taskDefinitions: [$arn]}' > "$answer"; echo '{"StatusCode": 200}' ;;
       old) jq -nc --arg arn "$ARN:task-definition/shop-$service:1" '{taskDefinitions: [$arn], addresses: ["192.0.2.9"]}' > "$answer"; echo '{"StatusCode": 200}' ;;
-      error) echo '{"errorMessage": "no healthy task"}' > "$answer"; echo '{"StatusCode": 200, "FunctionError": "Unhandled"}' ;;
+      error) echo '{"errorMessage": "no healthy task for Maria da Silva"}' > "$answer"; echo '{"StatusCode": 200, "FunctionError": "Unhandled"}' ;;
     esac ;;
   *)
     echo "the stand-in knows no 'aws ${1:-} ${2:-}'" >&2

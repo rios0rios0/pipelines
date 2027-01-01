@@ -43,6 +43,19 @@ SENTINEL='s3nt1nel-must-never-be-shown'
 IMAGE="ghcr.io/fixture/shop@sha256:$(printf 'a%.0s' {1..64})"
 STORE='111122223333.dkr.ecr.eu-west-1.amazonaws.com/shop'
 
+# crane arrives in a release archive, as the real one. Another one waits on the runner and must never be called.
+CRANE_ARCHIVE="$WORK_DIR/crane.tar.gz"
+tar -czf "$CRANE_ARCHIVE" -C "$SCRIPTS_DIR/.github/tests/fixtures/ecs/release" crane || exit 1
+mkdir -p "$WORK_DIR/runner"
+printf '#!/bin/sh\necho "of the runner: crane $*" >> "$FAKE/argv"\n' > "$WORK_DIR/runner/crane"
+chmod +x "$WORK_DIR/runner/crane"
+SETTINGS=(HOME="$WORK_DIR/home" CRANE_ARCHIVE="$CRANE_ARCHIVE"
+  CRANE_SHA256_OVERRIDE="$(sha256sum "$CRANE_ARCHIVE" | cut -d ' ' -f 1)" RUNNER_TEMP="$WORK_DIR/temp"
+  AWS_REGION=eu-west-1 ECS_CLUSTER=shop ECR_REPOSITORY=shop ECS_IMAGE="$IMAGE" ECS_DIRECTORY=ecs
+  ECS_SERVICES=$'web\nworker' ECS_POLL_SECONDS=0
+  ECS_IMAGE_REGISTRY_USERNAME=fixture ECS_IMAGE_REGISTRY_PASSWORD="$SENTINEL")
+STAND_INS="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$WORK_DIR/runner:$PATH"
+
 # definition <name> [jq filter]: a good definition of one container, changed by the filter.
 definition() {
   mkdir -p "$PROJECT/ecs/$1"
@@ -60,8 +73,8 @@ definition() {
 fresh() {
   PROJECT="$WORK_DIR/project"
   FAKE="$WORK_DIR/fake"
-  rm -rf "$PROJECT" "$FAKE"
-  mkdir -p "$PROJECT" "$FAKE" "$WORK_DIR/home"
+  rm -rf "$PROJECT" "$FAKE" "$WORK_DIR/temp"
+  mkdir -p "$PROJECT" "$FAKE" "$WORK_DIR/home" "$WORK_DIR/temp"
   export FAKE
   definition web
   definition worker
@@ -77,12 +90,8 @@ run() {
   STATUS=0
   OUT="$(
     cd "$PROJECT" || exit 1
-    env -i PATH="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$PATH" HOME="$WORK_DIR/home" \
-      FAKE="$FAKE" GITHUB_OUTPUT="$FAKE/output" GITHUB_STEP_SUMMARY="$FAKE/summary" \
-      AWS_REGION=eu-west-1 ECS_CLUSTER=shop ECR_REPOSITORY=shop ECS_IMAGE="$IMAGE" ECS_DIRECTORY=ecs \
-      ECS_SERVICES=$'web\nworker' ECS_POLL_SECONDS=0 \
-      ECS_IMAGE_REGISTRY_USERNAME=fixture ECS_IMAGE_REGISTRY_PASSWORD="$SENTINEL" \
-      "$@" timeout 60 "$RUN_SH" "$mode" 2>&1
+    env -i PATH="$STAND_INS" FAKE="$FAKE" GITHUB_OUTPUT="$FAKE/output" GITHUB_STEP_SUMMARY="$FAKE/summary" \
+      "${SETTINGS[@]}" "$@" timeout 60 "$RUN_SH" "$mode" 2>&1
   )" || STATUS=$?
   ARGV="$(cat "$FAKE/argv" 2> /dev/null || true)"
 }
@@ -149,14 +158,25 @@ assert 'exit code 0 lets the release go on' passed
 assert 'the task runs its exact new revision' asked 'run-task .*--task-definition [^ ]*/shop-migrate:7'
 assert 'it runs before the first change' test "$(grep -nE 'run-task' <<< "$ARGV" | cut -d: -f1)" -lt "$(grep -nE 'update-service .*--service web' <<< "$ARGV" | cut -d: -f1)"
 assert 'it takes the network of the first service' grep -q subnet-fixture "$FAKE/network"
-assert 'its log is in the run' says 'schema is at version 12'
+assert 'nothing of its log is in the run' not says 'schema is at version 12'
+assert '  nor asked for' not asked 'logs '
+assert '  but the exact command that reads it' says "aws logs tail '/shop' --region eu-west-1 --since 1d --log-stream-names 'once/app/0123abc'"
+assert 'its definition is registered first, and nothing else before it ends' \
+  test "$(grep -oE 'register-task-definition|run-task|update-service .*--service web' <<< "$ARGV" | cut -d' ' -f1 | head -3 | paste -sd ' ')" = 'register-task-definition run-task register-task-definition'
+fresh; run deploy ECS_RUN_ONCE=migrate ECS_SHOW_LOG=true
+assert 'asked for, its log is in the run' says 'schema is at version 12'
 guarded() { [[ "$OUT" == *"::stop-commands::log-0123abc"$'\n'*'::set-output'*$'\n'"::log-0123abc::"* ]]; }
 assert 'a line of the log is no command for GitHub' guarded
 for plan in 1 never-started no-start endless; do
   fresh; echo "$plan" > "$FAKE/once.plan"; run deploy ECS_RUN_ONCE=migrate ECS_RUN_ONCE_TIMEOUT=1
   assert "a one-time task that ends with '$plan' ends the release red" failed
   assert '  and replaces nothing' changed_nothing
+  assert '  and nothing of its log is shown' not says 'Maria'
+  assert '  and no other definition has a new revision' test "$(find "$FAKE" -name 'registered-*' ! -name 'registered-shop-migrate.json' | wc -l)" -eq 0
 done
+fresh; echo 3 > "$FAKE/once.plan"; run deploy ECS_RUN_ONCE=migrate
+assert 'a failure gives the exit code and the reason of Amazon' says 'failed with exit code 3 (Essential container in task exited; EssentialContainerExited)'
+assert '  and where its log is' says 'aws logs tail'
 fresh; echo never-started > "$FAKE/once.plan"; run deploy ECS_RUN_ONCE=migrate
 assert 'a task that never started is named as that, with the reason' says 'never ran: it has no exit code (CannotPullContainerError; TaskFailedToStart)'
 fresh; echo endless > "$FAKE/once.plan"; run deploy ECS_RUN_ONCE=migrate ECS_RUN_ONCE_TIMEOUT=1
@@ -176,6 +196,15 @@ fresh; definition report; run deploy ECS_DEFINITIONS=report
 assert 'it is registered' test -f "$FAKE/registered-shop-report.json"
 assert 'the output gives its exact revision' test "$(output definitions | jq -r .report)" = 'shop-report:7'
 assert 'nothing is started for it' not asked '(run-task|update-service).*shop-report'
+assert 'it is registered after the services were followed to their end' \
+  test "$(grep -n 'register-task-definition' <<< "$ARGV" | tail -1 | cut -d: -f1)" -gt "$(grep -n 'describe-service-deployments' <<< "$ARGV" | tail -1 | cut -d: -f1)"
+fresh; definition report; echo rolled-back > "$FAKE/web.plan"; run deploy ECS_DEFINITIONS=report
+assert 'after a release that failed it gets no new revision' not test -f "$FAKE/registered-shop-report.json"
+assert '  and the run says so' says 'Not registered, because a service was not released: report'
+assert '  and so does the output' test "$(output definitions | jq -r 'has("report")')" = false
+fresh; definition report; echo shop-report > "$FAKE/register.plan"; run deploy ECS_DEFINITIONS=report
+assert 'one that Amazon refuses ends the release red' failed
+assert '  and says that the services run the new version' says 'the services run the new version, but Amazon did not take the definition of: report'
 
 echo 'Test 6: a service with zero copies'
 fresh; echo 0 > "$FAKE/worker.desired"; run deploy
@@ -241,6 +270,42 @@ for broken in source.gone copy.fails; do
   assert '  and changes nothing' changed_nothing
 done
 
+fresh; run deploy
+assert 'crane is always the checked download, never the one of the runner' not asked 'of the runner'
+for broken in crane.refused crane.replaced; do
+  fresh; touch "$FAKE/$broken"; run deploy
+  assert "a crane that is not the expected one ($broken) ends red" failed
+  assert '  and changes nothing' changed_nothing
+  assert '  and no crane runs' not asked '(^|: )crane '
+done
+
+echo '  On a release tag the image is the one of that version'
+TAG=(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=1.0.0 GITHUB_EVENT_NAME=push)
+for image in "$IMAGE" ghcr.io/fixture/shop:1.0.0; do
+  for tag in 1.0.0 v1.0.0; do
+    fresh; run deploy "${TAG[@]}" GITHUB_REF_NAME="$tag" ECS_IMAGE="$image"
+    assert "$tag with its own image ${image:0:30} is released" passed
+  done
+done
+for image in "$IMAGE" ghcr.io/fixture/shop:1.0.0 "ghcr.io/fixture/shop:1.1.0@${IMAGE##*@}"; do
+  fresh; run deploy "${TAG[@]}" GITHUB_REF_NAME=1.1.0 ECS_IMAGE="$image"
+  assert "1.1.0 with the image of 1.0.0 is refused (${image:0:30})" failed
+  assert '  and changes nothing' changed_nothing
+  assert '  and nothing is registered' not asked 'register-task-definition'
+  assert '  with the version in the sentence' says 'not the one published as version 1.1.0'
+done
+fresh; run deploy "${TAG[@]}" GITHUB_REF_NAME=1.1.0 ECS_ALLOW_OTHER_VERSION=true
+assert 'allowed on purpose, it is released' passed
+fresh; run deploy GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main
+assert 'a branch has no version to compare' passed
+fresh; echo "${IMAGE##*@}" > "$FAKE/store"; touch "$FAKE/source.gone"; run deploy "${TAG[@]}" GITHUB_EVENT_NAME=workflow_dispatch
+assert 'by hand, with the registry gone and the image in the store: going back works' passed
+assert '  with a warning' says 'nobody could confirm that it is version 1.0.0'
+fresh; echo "${IMAGE##*@}" > "$FAKE/store"; touch "$FAKE/source.gone"; run deploy "${TAG[@]}"
+assert '  but not for a push' failed
+fresh; echo "${IMAGE##*@}" > "$FAKE/store"; run deploy "${TAG[@]}" GITHUB_REF_NAME=1.1.0 GITHUB_EVENT_NAME=workflow_dispatch
+assert '  nor when the registry answers that it is another version' failed
+
 echo 'Test 9: secrets'
 refused() { # refused <description> <jq filter> <sentence>
   fresh
@@ -263,6 +328,17 @@ assert 'no credential is an argument' not asked "$SENTINEL|fixture-store-login"
 assert 'the credentials reach crane on stdin' grep -q "$SENTINEL" "$FAKE/stdin"
 assert 'no credential is in the log or the report' not grep -rq "$SENTINEL" "$PROJECT/build" <(echo "$OUT")
 assert 'no setting of a definition is in the log' not says 'LOG_LEVEL'
+
+echo '  Nothing that a program said is in the run'
+for plan in good error; do
+  fresh; echo "$plan" > "$FAKE/function.plan"; echo 1 > "$FAKE/once.plan"
+  [[ "$plan" == 'error' ]] || echo 0 > "$FAKE/once.plan"
+  run deploy ECS_RUN_ONCE=migrate "${ADDRESS[@]}" ECS_CHECK_VERSION=9 ECS_ADDRESS_TIMEOUT=1
+  assert "the answers of the address and the function, and the log ($plan): not in the log, the outputs or the report" \
+    not grep -rq 'Maria' "$PROJECT/build" "$FAKE/output" "$FAKE/summary" <(echo "$OUT")
+done
+fresh; echo error > "$FAKE/function.plan"; run deploy "${ADDRESS[@]}" ECS_ADDRESS_TIMEOUT=1
+assert 'nor what the function says when it fails' not grep -rq 'Maria' "$PROJECT/build" "$FAKE/output" "$FAKE/summary" <(echo "$OUT")
 
 echo 'Test 10: files that may not be released'
 refused 'more than 120 seconds to stop' '.containerDefinitions[0].stopTimeout = 121' '120 seconds'
@@ -291,6 +367,16 @@ fresh; rm "$FAKE/web.desired"; run deploy
 assert 'a service that does not exist is refused by name' says "no active service 'web'"
 fresh; echo old > "$FAKE/cli.plan"; run deploy
 assert 'a command line that knows no blue/green is refused' says 'too old'
+fresh; echo old > "$FAKE/cli.plan"; run check
+assert '  already by the check, before the sign-in' says 'too old'
+mkdir -p "$WORK_DIR/without-aws"
+for tool in sh env sed dirname realpath rm mkdir cat tr jq grep timeout date cp mktemp; do
+  ln -sf "$(command -v "$tool")" "$WORK_DIR/without-aws/$tool"
+done
+fresh; run check PATH="$WORK_DIR/without-aws"
+assert 'a runner without the command line is refused by the check, before the sign-in' says "('aws', version 2) is not installed on this runner. No service was changed."
+fresh; run check PATH="$WORK_DIR/without-aws" DEPLOY_DRY_RUN=true
+assert '  but not a dry run, which needs none' passed
 fresh; run deploy DEPLOY_DRY_RUN=true
 assert 'a dry run asks nobody' test -z "$ARGV"
 fresh; echo refused > "$FAKE/register.plan"; run deploy
@@ -298,7 +384,7 @@ assert 'a definition that Amazon refuses changes nothing' changed_nothing
 assert '  and ends red' failed
 
 echo 'Test 12: every order has a limit in time and its target as an argument'
-assert 'aws is called with a limit, always' test -z "$(grep -vE '^[[:space:]]*#' "$RUN_SH" | grep -E '(^|[ (|])aws (--region|ecr|logs|lambda)' | grep -v timeout)"
+assert 'aws is called with a limit, always' test -z "$(grep -vE '^[[:space:]]*#' "$RUN_SH" | grep -E '(^|[ (|])aws (--region|ecr|logs|lambda)' | grep -vE 'timeout|^ +echo ')"
 fresh; run deploy ECS_RUN_ONCE=migrate "${ADDRESS[@]}"
 assert 'every order about a service or a task names the cluster' test -z "$(grep -E 'aws .* ecs (describe-services|update-service|list-|run-task|describe-tasks)' <<< "$ARGV" | grep -v -- '--cluster shop')"
 assert 'every call names the region' test -z "$(grep '^aws ' <<< "$ARGV" | grep -v -- '--generate-cli-skeleton' | grep -v -- '--region eu-west-1')"
@@ -345,11 +431,21 @@ assert 'an older tag that waited for its turn is refused' test "$(grep -n "still
 assert 'no other reusable workflow asks for the identity: it would stop its callers' test "$(grep -lE "^ +id-token: 'write'" "$SCRIPTS_DIR"/.github/workflows/{go,yarn,npm,dart,static}*.yaml | wc -l)" -eq 0
 assert 'the Fly.io workflow hands the image to a second host' grep -q 'jobs.go-docker.outputs.image' "$SCRIPTS_DIR/.github/workflows/go-flyio.yaml"
 
+assert 'only merged commits are released when nobody says otherwise' grep -qE '^ +default: true$' <(grep -A4 '^      require_default_branch:$' "$WORKFLOW")
+for name in show_log allow_other_version; do
+  for file in "$ACTION" "$WORKFLOW"; do
+    assert "$name is off when nobody says otherwise (${file##*/})" grep -qE "^ +default: '?false'?\$" <(grep -A9 "^ *$name:\$" "$file")
+  done
+done
+cancel_step="$(sed -n "/name: 'Say what a cancelled/,/^    needs:/p" "$WORKFLOW")"
+assert 'a cancelled run says what it left behind' grep -q 'run.sh" cancelled' <<< "$cancel_step"
+assert '  and only a cancelled one' grep -qx "        if: 'cancelled()'" <<< "$cancel_step"
+
 echo '  The files alone, in a pull request'
 files() { # files [VARIABLE=value...]: only the folder is given, as the action does
   STATUS=0
   OUT="$(cd "$PROJECT" || exit 1
-    env -i PATH="$SCRIPTS_DIR/.github/tests/fixtures/ecs:$PATH" HOME="$WORK_DIR/home" FAKE="$FAKE" ECS_DIRECTORY=ecs "$@" "$RUN_SH" files 2>&1)" || STATUS=$?
+    env -i PATH="$STAND_INS" HOME="$WORK_DIR/home" FAKE="$FAKE" ECS_DIRECTORY=ecs "$@" "$RUN_SH" files 2>&1)" || STATUS=$?
   ARGV="$(cat "$FAKE/argv" 2> /dev/null || true)"
 }
 fresh; files
@@ -371,7 +467,98 @@ assert 'a folder of an environment that is missing is red' failed
 FILES_ACTION="$SCRIPTS_DIR/github/global/stages/10-code-check/ecs-files/action.yaml"
 assert 'the action for pull requests runs this, and signs in nowhere' test "$(grep -c 'deploy/ecs/run.sh files' "$FILES_ACTION")$(grep -ciE 'uses:.*aws|role|secrets\.' "$FILES_ACTION")" = 10
 
-echo 'Test 14: only merged code or a release tag is ever checked out'
+echo 'Test 14: a release that is cut off'
+# cut_off <signal> <file> [VARIABLE=value...]: starts the release, and ends it when the file is there.
+cut_off() {
+  local signal="$1" file="$2" tries=600
+  shift 2
+  (
+    cd "$PROJECT" || exit 1
+    exec env -i PATH="$STAND_INS" FAKE="$FAKE" GITHUB_OUTPUT="$FAKE/output" "${SETTINGS[@]}" ECS_POLL_SECONDS=1 "$@" \
+      setsid "$RUN_SH" deploy
+  ) > "$FAKE/first" 2>&1 &
+  local process=$!
+  until [[ -f "$file" || "$tries" -eq 0 ]]; do
+    sleep 0.1
+    tries=$((tries - 1))
+  done
+  kill "-$signal" "$process" 2> /dev/null
+  STATUS=0
+  wait "$process" 2> /dev/null || STATUS=$?
+  : > "$FAKE/argv"
+}
+for signal in TERM KILL; do
+  fresh; echo 0 > "$FAKE/worker.desired"; echo endless > "$FAKE/web.plan"; echo endless > "$FAKE/worker.plan"
+  cut_off "$signal" "$FAKE/worker.looks" ECS_CHECK_STOPPED=true ECS_RUN_ONCE=migrate
+  assert "$signal: the release ends red" failed
+  run cancelled
+  assert '  what runs is said' says '| web | shop-web:1 |'
+  assert '  a service that ran for the check only has zero copies again' test "$(cat "$FAKE/worker.desired")" = 0
+  assert '  Amazon is not told to go back' not asked 'stop-service-deployment|update-service .*--service web'
+  assert '  the command to go back is there, whole, without an account number' \
+    says "aws ecs stop-service-deployment --region eu-west-1 --stop-type ROLLBACK --service-deployment-arn \"\$(aws ecs list-service-deployments --region eu-west-1 --cluster shop --service web --status PENDING IN_PROGRESS --query 'serviceDeployments[0].serviceDeploymentArn' --output text)\""
+  assert '  and no account number anywhere' not says 111122223333
+  assert '  and the same is in the summary' grep -q 'stop-service-deployment' "$FAKE/summary"
+  assert '  and what was kept for it is gone' not test -e "$WORK_DIR/temp/ecs-release"
+done
+fresh; echo endless > "$FAKE/worker.plan"; echo at-once > "$FAKE/web.plan"
+cut_off KILL "$FAKE/worker.looks"; touch "$FAKE/web.ended"; run cancelled
+assert 'a change that ended already is taken back with the older definition and number' \
+  says 'aws ecs update-service --region eu-west-1 --cluster shop --service web --task-definition shop-web:1 --desired-count 2'
+fresh; echo endless > "$FAKE/once.plan"; cut_off TERM "$WORK_DIR/temp/ecs-release/once" ECS_RUN_ONCE=migrate; run cancelled
+assert 'cut off during the one-time task: it is named' says 'The one-time task migrate (0123abc) was started'
+assert '  no service was changed' says '| web | shop-web:1 | shop-web:1 | no |'
+assert '  and there is nothing to take back' not says 'To go back'
+fresh; run cancelled
+assert 'cut off before it began: nothing was changed' says 'before it changed anything'
+assert '  and nobody is asked' test -z "$ARGV"
+fresh; run deploy
+assert 'a release that ended leaves nothing behind' not test -e "$WORK_DIR/temp/ecs-release"
+
+echo 'Test 15: a check of the caller failed after the release, and it goes back'
+BACK='{"web":[{"definition":"shop-web:1","image":"sha256:1"}],"worker":[{"definition":"shop-worker:1","image":"sha256:1"}]}'
+go_back() { # go_back [VARIABLE=value...]: after a release of the seventh revisions
+  echo shop-web:7 > "$FAKE/web.now"; echo shop-worker:7 > "$FAKE/worker.now"
+  rm -rf "$PROJECT/ecs"
+  run deploy ECS_BEFORE="$BACK" ECS_IMAGE= ECR_REPOSITORY= ECS_DIRECTORY= ECS_SERVICES= "$@"
+}
+fresh; go_back
+assert 'every service goes back to the definition from before' passed
+assert '  web' asked 'update-service .*--service web --task-definition arn:aws:ecs:eu-west-1:111122223333:task-definition/shop-web:1$'
+assert '  worker' asked 'update-service .*--service worker --task-definition arn:aws:ecs:eu-west-1:111122223333:task-definition/shop-worker:1$'
+assert '  and the output says what runs' test "$(output after | jq -r '.web[0].definition')" = 'shop-web:1'
+assert 'no image, no new revision and no task' not asked '^crane|register-task-definition|run-task'
+assert 'its own change is followed, not the older one with the same aim' asked 'describe-service-deployments --service-deployment-arns [^ ]*/web/new'
+assert '  nor is that one taken for an answer' not asked 'describe-service-deployments --service-deployment-arns [^ ]*/web/(old|earlier)'
+fresh; echo rolled-back > "$FAKE/web.plan"; go_back
+assert 'when Amazon does not take it, it ends red' failed
+assert '  and says which one did not go back' says 'these did not go back: web.'
+for reason in time address; do
+  fresh; echo endless > "$FAKE/web.plan"; echo bad > "$FAKE/public.plan"
+  if [[ "$reason" == 'time' ]]; then go_back ECS_SERVICE_TIMEOUT=1; else go_back "${ADDRESS[@]}" ECS_ADDRESS_TIMEOUT=1; fi
+  assert "a way back that does not work in time ($reason) ends red" failed
+  assert '  and never orders the bad version again' not asked 'stop-service-deployment'
+done
+fresh; go_back "${ADDRESS[@]}"
+assert 'the address is moved and asked on the way back too' asked 'curl .*--resolve'
+fresh; go_back; echo shop-web:1 > "$FAKE/web.now"; rm "$FAKE"/*.new "$FAKE"/*.ended "$FAKE"/*.looks "$FAKE/argv"
+run deploy ECS_BEFORE="$BACK" ECS_IMAGE=
+assert 'a service that runs the older version already is left alone' not asked 'update-service .*--service web'
+assert '  and the other one goes back' asked 'update-service .*--service worker'
+fresh; BACK='{"web":[],"worker":[{"definition":"shop-worker:1","image":"x"}]}' go_back
+assert 'a service that ran nothing before ends it red' says 'there is none to go back to'
+assert '  after the others went back' says '| worker | shop-worker:7 | shop-worker:1 | released |'
+fresh; run deploy ECS_BEFORE="$BACK"
+assert 'an image and a way back together are refused' failed
+assert '  before anybody is asked' test -z "$ARGV"
+fresh; run deploy ECS_IMAGE= ECS_BEFORE=
+assert 'an output that got lost is no release' says '(ECS_IMAGE)'
+for wrong in '{}' '[]' 'x' '{"web":[{"definition":"shop-web"}]}' '{"web":[{"definition":"a/b:1"}]}' '{"we b":[]}' '{"web":[{}]}' '{"web":[]} {"web":[]}'; do
+  fresh; run check ECS_IMAGE= ECS_BEFORE="$wrong"
+  assert "'$wrong' is no way back" says 'not the output `before` of a release'
+done
+
+echo 'Test 16: only merged code or a release tag is ever checked out'
 REFUSE="$SCRIPTS_DIR/github/global/stages/50-deployment/ecs/refuse-ref.sh"
 OUT=''
 may_release() { # may_release <event> <ref> [default branch]

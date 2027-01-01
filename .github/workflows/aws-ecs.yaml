@@ -4,7 +4,8 @@
 #
 #   1. The normal release, after `go-docker.yaml` or any other workflow that hands on an image.
 #   2. A move between two hosts: beside `go-flyio.yaml`, which deploys the same image in the same run.
-#   3. Going back: an older image and the files of its version, in some minutes.
+#   3. Going back: an older image and the files of its version, in some minutes, or, right after a release,
+#      its output `before`.
 #
 # It is a job of its own in the caller, not a job inside the toolchain's workflow, for one reason: only
 # it needs `id-token: write`. A called workflow can never hold more than its caller grants, and GitHub
@@ -44,10 +45,20 @@ on:
           line, version 2, and `jq`; GitHub's own have both.
       image:
         type: 'string'
-        required: true
+        required: false
+        default: ''
         description: |
+          Required, unless `before` is given.
           The delivered image, best by digest: the `image` output of the workflow that pushed it, or,
           to go back, the older version's tag (`ghcr.io/<owner>/<repository>:<version>`).
+      before:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Goes back instead of releasing: the output `before` of the release that is taken back, for a
+          caller whose own check after the release failed. It names the services; of the other inputs only
+          those of the sign-in, the cluster, the address and the time limits are used.
       image_platform:
         type: 'string'
         required: false
@@ -55,8 +66,9 @@ on:
         description: 'Copy only this platform (`linux/arm64`). Empty copies all, and the definition picks one.'
       directory:
         type: 'string'
-        required: true
-        description: 'The folder of the files, one for each environment, e.g. `.ci/ecs/staging`.'
+        required: false
+        default: ''
+        description: 'Required, unless `before` is given. The folder of the files, one for each environment, e.g. `.ci/ecs/staging`.'
       services:
         type: 'string'
         required: false
@@ -68,7 +80,9 @@ on:
         default: ''
         description: |
           A task that runs once before the change, with the new image (a database migration, a check
-          of the settings). Nothing is changed unless it ends with exit code 0.
+          of the settings). Nothing is changed unless it ends with exit code 0. It runs before the
+          services' definitions are registered: if Amazon refuses one of those, a migration has already
+          run, and the old version goes on running.
       definitions:
         type: 'string'
         required: false
@@ -92,6 +106,21 @@ on:
         required: false
         default: false
         description: 'Start one copy of a service that has none, for the check only, and go back to zero.'
+      show_log:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Show the log of the one-time task in the run. By default the run has only its exit code,
+          Amazon's reason and the command that reads the log, because an error can carry a person's
+          data. Switch it on only for a product without any. Needs `logs:GetLogEvents`.
+      allow_other_version:
+        type: 'boolean'
+        required: false
+        default: false
+        description: |
+          Release, on a release tag, an image that was not published under that version. By default the
+          image's registry must have the same digest under the tag `<version>`.
       aws_region:
         type: 'string'
         required: false
@@ -202,7 +231,9 @@ on:
         description: |
           Newline-separated check names that must have SUCCEEDED on the commit before a TAG is
           released, as in `go-flyio.yaml`. On a branch this workflow cannot see the caller's other
-          jobs; there the caller's `needs:` and the image they hand on are the proof.
+          jobs; there the caller's `needs:` and the image they hand on are the proof. Leave it empty on a
+          run that goes back: GitHub deletes the checks of a commit after the repository's retention, and
+          going back would then be refused.
       allow_rollback:
         type: 'boolean'
         required: false
@@ -213,10 +244,11 @@ on:
       require_default_branch:
         type: 'boolean'
         required: false
-        default: false
+        default: true
         description: |
           Release a tag only when its commit is in the repository's default branch. It stops
-          mistakes, not a person who means to get around it. See `go-flyio.yaml`.
+          mistakes, not a person who means to get around it. `go-flyio.yaml` has the same input and
+          leaves it off.
     outputs:
       image:
         description: 'The digest that was released.'
@@ -317,6 +349,7 @@ jobs:
           ecs_cluster: "${{ inputs.ecs_cluster != '' && inputs.ecs_cluster || vars[inputs.ecs_cluster_var] }}"
           ecr_repository: "${{ inputs.ecr_repository != '' && inputs.ecr_repository || vars[inputs.ecr_repository_var] }}"
           image: "${{ inputs.image }}"
+          before: "${{ inputs.before }}"
           image_platform: "${{ inputs.image_platform }}"
           directory: "${{ inputs.directory }}"
           services: "${{ inputs.services }}"
@@ -325,6 +358,8 @@ jobs:
           plain_names: "${{ inputs.plain_names }}"
           desired_count: "${{ inputs.desired_count }}"
           check_stopped: "${{ inputs.check_stopped }}"
+          show_log: "${{ inputs.show_log }}"
+          allow_other_version: "${{ inputs.allow_other_version }}"
           address_function: "${{ inputs.address_function != '' && inputs.address_function || vars[inputs.address_function_var] }}"
           address_service: "${{ inputs.address_service }}"
           check_url: "${{ inputs.check_url != '' && inputs.check_url || vars[inputs.check_url_var] }}"
@@ -333,5 +368,18 @@ jobs:
           service_timeout: "${{ inputs.service_timeout }}"
           address_timeout: "${{ inputs.address_timeout }}"
           environment: ${{ inputs.deployment_environment != '' && inputs.deployment_environment || (github.ref_type == 'tag' && 'production' || 'staging') }}
+
+      # A cancelled run says what it left behind. It orders nothing but the zero copies of a service that
+      # ran for the check only: Amazon goes on with the change, and its own guard decides how that ends.
+      # A step of the job, not of the action: GitHub promises `cancelled()` for these.
+      - name: 'Say what a cancelled release left behind'
+        if: 'cancelled()'
+        run: |
+          if [ -z "${SCRIPTS_DIR:-}" ] || [ ! -d "$RUNNER_TEMP/ecs-release" ]; then
+            echo 'The release was cancelled before it changed anything.'
+            exit 0
+          fi
+          "$SCRIPTS_DIR/global/scripts/deploy/ecs/run.sh" cancelled
+        shell: 'bash'
     needs: [ 'deployment-release-guard' ]
     if: "!cancelled() && !failure() && needs.deployment-release-guard.outputs.deploy == 'true' && github.event_name != 'pull_request' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"

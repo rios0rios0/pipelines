@@ -9,14 +9,26 @@
 #
 #     1. read what each service runs now
 #     2. copy the image into Amazon's store (ECR), by digest, unless it is there
-#     3. register every task definition; those without a service are only registered
-#     4. run the one-time task, if there is one, and read its exit code
+#     3. register the definition of the one-time task, if there is one, run it, and read its exit code
+#     4. register the definitions of the services
 #     5. change all services, and wait until Amazon says how each change ended
 #     6. as soon as the new copy of the service with an address runs: have the function move the
 #        address, and ask the public address
-#     7. compare what runs with what step 3 registered
+#     7. compare what runs with what step 4 registered
+#     8. register the definitions without a service, only when every service was released: whoever starts
+#        the newest one must never get the version of a release that failed
+#
+#                   With ECS_BEFORE it goes BACK instead: steps 1 and 5 to 7, with the definitions that ran before
+#                   and that Amazon still has. No image, no file, no one-time task, no new revision.
+#   run.sh cancelled  after `deploy` was cut off: says what runs, gives a service that was started for the
+#                   check only its zero copies back, and prints the commands to go back. It does not go back:
+#                   Amazon's own guard goes on deciding.
 #
 # Until step 5 nothing that runs is touched, so a failure before it replaces nothing.
+#
+# NOTHING THAT A PROGRAM SAID IS SHOWN: not the log of the one-time task, unless ECS_SHOW_LOG asks for it,
+# nor the answer of the function or of the public address. An error of a database can carry a person's data,
+# and more people read the log of a run than the log at Amazon.
 #
 # "STABLE" IS NOT "RELEASED". After a failed change Amazon goes back to the old version and calls the
 # service stable, and `aws ecs wait services-stable` ends well. So this script never asks for
@@ -49,6 +61,10 @@
 #                                 `<service>=<number>` a line; empty leaves every number alone
 #   ECS_CHECK_STOPPED             `true` starts one copy of a service that has none, for the check only,
 #                                 and goes back to zero
+#   ECS_BEFORE                    go back: the output `before` of the release that is taken back. It names the
+#                                 services too. Not together with ECS_IMAGE
+#   ECS_SHOW_LOG                  `true` shows the log of the one-time task in the run
+#   ECS_ALLOW_OTHER_VERSION       `true` releases, on a release tag, an image that was not published under it
 #   ECS_ADDRESS_FUNCTION          the function that moves the address, or empty
 #   ECS_ADDRESS_SERVICE           the service it moves it for (default: the first)
 #   ECS_CHECK_URL                 an https address that must answer 200 after the change, or empty
@@ -69,13 +85,13 @@ if [ -z "$SCRIPTS_DIR" ]; then
 fi
 TOOL_NAME="deploy-ecs" . "$SCRIPTS_DIR/global/scripts/shared/cleanup.sh"
 . "$SCRIPTS_DIR/global/scripts/deploy/common.sh"
-. "$SCRIPTS_DIR/global/scripts/shared/install-crane.sh"
+. "$SCRIPTS_DIR/global/scripts/shared/install-release-tool.sh"
 
 MODE="${1:-deploy}"
 case "$MODE" in
-  files | check | deploy) ;;
+  files | check | deploy | cancelled) ;;
   *)
-    echo "usage: $0 [files|check|deploy]" >&2
+    echo "usage: $0 [files|check|deploy|cancelled]" >&2
     exit 2
     ;;
 esac
@@ -88,6 +104,9 @@ ECS_DEFINITIONS="${ECS_DEFINITIONS:-}"
 ECS_PLATFORM="${ECS_PLATFORM:-}"
 ECS_DESIRED_COUNT="${ECS_DESIRED_COUNT:-}"
 ECS_CHECK_STOPPED="${ECS_CHECK_STOPPED:-false}"
+ECS_BEFORE="${ECS_BEFORE:-}"
+ECS_SHOW_LOG="${ECS_SHOW_LOG:-false}"
+ECS_ALLOW_OTHER_VERSION="${ECS_ALLOW_OTHER_VERSION:-false}"
 ECS_ADDRESS_FUNCTION="${ECS_ADDRESS_FUNCTION:-}"
 ECS_CHECK_URL="${ECS_CHECK_URL:-}"
 ECS_CHECK_VERSION="${ECS_CHECK_VERSION:-}"
@@ -231,13 +250,34 @@ if [ "$MODE" = 'files' ]; then
   exit 0
 fi
 
+# going_back: whether this run takes a release back.
+going_back() {
+  [ -n "$ECS_BEFORE" ]
+}
+
+# check_before: what ECS_BEFORE must look like. Its services take the place of the list.
+check_before() {
+  [ -z "${ECS_IMAGE:-}" ] || fail "an image and ECS_BEFORE were given. One releases and the other goes back: give one. $NOTHING_CHANGED"
+  printf '%s' "$ECS_BEFORE" | jq -es 'length == 1 and (.[0] | type == "object" and length > 0 and all(to_entries[];
+      (.key | test("^[A-Za-z0-9_][A-Za-z0-9_-]*$")) and (.value | type == "array"
+        and all(.[]; .definition | type == "string" and test("^[A-Za-z0-9_-]+:[0-9]+$")))))' > /dev/null 2>&1 \
+    || fail "ECS_BEFORE is not the output \`before\` of a release. $NOTHING_CHANGED"
+  ECS_SERVICES="$(printf '%s' "$ECS_BEFORE" | jq -r 'keys[]')"
+  ECS_RUN_ONCE=''
+  ECS_DEFINITIONS=''
+}
+
 check() {
   command -v jq > /dev/null 2>&1 || fail "'jq' is not installed. $NOTHING_CHANGED"
   require_setting AWS_REGION 'the region'
   require_setting ECS_CLUSTER 'the cluster'
-  require_setting ECR_REPOSITORY "the name of Amazon's image store"
-  require_setting ECS_IMAGE 'the image'
-  require_setting ECS_DIRECTORY 'the folder of the definitions'
+  if going_back; then
+    check_before
+  else
+    require_setting ECR_REPOSITORY "the name of Amazon's image store"
+    require_setting ECS_IMAGE 'the image'
+    require_setting ECS_DIRECTORY 'the folder of the definitions'
+  fi
   [ -n "$(printf '%s' "$ECS_SERVICES$ECS_RUN_ONCE$ECS_DEFINITIONS" | tr -d '[:space:]')" ] \
     || fail "the list of services is empty (ECS_SERVICES). $NOTHING_CHANGED"
   for _ch_name in ECS_RUN_ONCE_TIMEOUT ECS_SERVICE_TIMEOUT ECS_ADDRESS_TIMEOUT ECS_ROLLBACK_TIMEOUT ECS_POLL_SECONDS ECS_SESSION_SECONDS; do
@@ -248,7 +288,7 @@ check() {
   [ -z "$ECS_RUN_ONCE" ] || _ch_longest=$((_ch_longest + ECS_RUN_ONCE_TIMEOUT))
   [ "$_ch_longest" -le "$ECS_SESSION_SECONDS" ] \
     || fail "the release may take $_ch_longest seconds and its sign-in ends after $ECS_SESSION_SECONDS. Shorten the limits, or raise \`aws_role_duration\` and the role's longest session. $NOTHING_CHANGED"
-  case "$ECS_IMAGE" in
+  case "${ECS_IMAGE:-}" in
     *[!A-Za-z0-9._/:@-]*) fail "ECS_IMAGE is no image reference: '$ECS_IMAGE'. $NOTHING_CHANGED" ;;
   esac
   case "$ECS_CHECK_URL" in
@@ -266,11 +306,11 @@ check() {
       *" $_ch_name "*) fail "'$_ch_name' is named twice. $NOTHING_CHANGED" ;;
     esac
     _ch_seen="$_ch_seen$_ch_name "
-    check_definition "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
+    going_back || check_definition "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
   done
   for _ch_name in $ECS_SERVICES; do
     FIRST_SERVICE="${FIRST_SERVICE:-$_ch_name}"
-    check_way "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
+    going_back || check_way "$ECS_DIRECTORY/$_ch_name" || _ch_bad=1
   done
 
   ECS_ADDRESS_SERVICE="${ECS_ADDRESS_SERVICE:-$FIRST_SERVICE}"
@@ -305,29 +345,53 @@ check() {
     esac
   done
   [ "$_ch_bad" -eq 0 ] || fail "the files in '$ECS_DIRECTORY' may not be released; each reason is above. $NOTHING_CHANGED"
-  echo "The settings and the files in '$ECS_DIRECTORY' are in order."
+  if going_back; then
+    echo "The settings are in order. This run goes back."
+  else
+    echo "The settings and the files in '$ECS_DIRECTORY' are in order."
+  fi
 }
 
-check
-if [ "$MODE" = 'check' ]; then
-  exit 0
-fi
-if deploy_is_dry_run; then
-  echo "DRY RUN: nothing was asked and nothing was changed."
-  exit 0
+# need_aws: the command line is there and knows blue/green. It asks nobody and needs no sign-in, so `check`
+# says it too, before there is anything to sign in with.
+need_aws() {
+  command -v aws > /dev/null 2>&1 \
+    || fail "the AWS command line ('aws', version 2) is not installed on this runner. $NOTHING_CHANGED"
+  # An older command line knows no blue/green and refuses the file with a page of parameter names.
+  aws ecs update-service --generate-cli-skeleton input 2> /dev/null | grep -q 'bakeTimeInMinutes' \
+    || fail "the AWS command line on this runner is too old: it does not know blue/green changes. $NOTHING_CHANGED"
+}
+
+# What `cancelled` needs to know, kept outside the folder that `deploy` removes: it may be killed at any moment.
+# The names of services and definitions only.
+# Without RUNNER_TEMP, on somebody's own machine, it goes with the rest and there is no `cancelled`.
+STATE="${RUNNER_TEMP:+$RUNNER_TEMP/ecs-release}"
+
+if [ "$MODE" = 'cancelled' ]; then
+  if [ -z "$STATE" ] || [ ! -f "$STATE/services" ]; then
+    echo "The release was cancelled before it changed anything. $NOTHING_CHANGED"
+    exit 0
+  fi
+  AWS_REGION="$(cat "$STATE/region")"
+  ECS_CLUSTER="$(cat "$STATE/cluster")"
+else
+  check
+  if deploy_is_dry_run; then
+    echo "DRY RUN: nothing was asked and nothing was changed."
+    exit 0
+  fi
+  need_aws
+  if [ "$MODE" = 'check' ]; then
+    exit 0
+  fi
 fi
 
 # ---------------------------------------------------------------------------
 # Asking Amazon
 # ---------------------------------------------------------------------------
 
-command -v aws > /dev/null 2>&1 \
-  || fail "the AWS command line ('aws', version 2) is not installed on this runner. $NOTHING_CHANGED"
-# An older command line knows no blue/green and refuses the file with a page of parameter names.
-aws ecs update-service --generate-cli-skeleton input 2> /dev/null | grep -q 'bakeTimeInMinutes' \
-  || fail "the AWS command line on this runner is too old: it does not know blue/green changes. $NOTHING_CHANGED"
-
 WORK="$(mktemp -d)" || exit 1
+STATE="${STATE:-$WORK/state}"
 RESTORE_TO_ZERO=''
 
 # amazon <arguments>: one question or one order, with a limit in time. JSON on stdout.
@@ -338,14 +402,17 @@ amazon() {
 
 # restore_zero: the services that only ran for the check have zero copies again, however this ends.
 restore_zero() {
+  _rz_left=''
   for _rz_service in $RESTORE_TO_ZERO; do
     if amazon ecs update-service --cluster "$ECS_CLUSTER" --service "$_rz_service" --desired-count 0 > /dev/null; then
       echo "$_rz_service has zero copies again."
     else
       warn "$_rz_service ran for the check only and could not be set back to zero copies. Do it by hand."
+      _rz_left="$_rz_left $_rz_service"
     fi
   done
   RESTORE_TO_ZERO=''
+  [ ! -d "$STATE" ] || printf '%s' "$_rz_left" > "$STATE/zero"
 }
 
 finish() {
@@ -353,6 +420,8 @@ finish() {
   trap - EXIT
   restore_zero
   rm -rf "$WORK"
+  # After a cancelled run `cancelled` still has to read it.
+  [ "$_fi_status" -eq 143 ] || rm -rf "$STATE"
   exit "$_fi_status"
 }
 trap finish EXIT
@@ -385,6 +454,71 @@ running() {
        | select(.running > 0 or .requested > 0)]' "$WORK/$1.described"
 }
 
+# definitions_of <file of running>: their names, for a person.
+definitions_of() {
+  jq -r 'map(.definition) | join(", ")' "$1"
+}
+
+# how_to_go_back <service>: the exact command, or nothing when there is nothing to take back. No account number
+# is in it: GitHub would print `***` in its place, and the command would be worth nothing.
+how_to_go_back() {
+  _hb_name="--region $AWS_REGION --cluster $ECS_CLUSTER --service $1"
+  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --status PENDING IN_PROGRESS > "$WORK/$1.going" || return 1
+  if [ "$(jq -r '.serviceDeployments | length' "$WORK/$1.going")" -gt 0 ]; then
+    echo "aws ecs stop-service-deployment --region $AWS_REGION --stop-type ROLLBACK --service-deployment-arn \"\$(aws ecs list-service-deployments $_hb_name --status PENDING IN_PROGRESS --query 'serviceDeployments[0].serviceDeploymentArn' --output text)\""
+  elif [ "$(definitions_of "$WORK/$1.after")" != "$(definitions_of "$STATE/$1.before")" ] \
+    || [ "$(jq -r '.services[0].taskDefinition // "" | split("/") | last // ""' "$WORK/$1.service")" != "$(cat "$STATE/$1.was")" ]; then
+    echo "aws ecs update-service $_hb_name --task-definition $(cat "$STATE/$1.was") --desired-count $(cat "$STATE/$1.copies")"
+  fi
+}
+
+# report_cancelled: what runs after the release was cut off.
+report_cancelled() {
+  RESTORE_TO_ZERO="$(cat "$STATE/zero" 2> /dev/null)"
+  restore_zero
+  {
+    echo "**The release was cancelled.** What Amazon was asked to do goes on there, and its own guard decides how it ends."
+    if [ -s "$STATE/once" ]; then
+      echo
+      echo "The one-time task $(cat "$STATE/once") was started. It is not stopped, and the next release waits for it."
+    fi
+    echo
+    echo "| Service | Before | Now | Changed by this release |"
+    echo "|---|---|---|---|"
+    # shellcheck disable=SC2013  # a list of names, separated by blanks or lines
+    for service in $(cat "$STATE/services"); do
+      _rc_now='could not be read'
+      running "$service" > "$WORK/$service.after" && _rc_now="$(definitions_of "$WORK/$service.after")"
+      _rc_changed='no'
+      if grep -qxF "$service" "$STATE/changed" 2> /dev/null; then
+        _rc_changed='yes'
+        how_to_go_back "$service" >> "$WORK/commands" || echo "# $service could not be read: look at it at Amazon" >> "$WORK/commands"
+      fi
+      printf '| %s | %s | %s | %s |\n' "$service" "$(definitions_of "$STATE/$service.before")" "$_rc_now" "$_rc_changed"
+    done
+    if [ -s "$WORK/commands" ]; then
+      echo
+      echo "To go back, which nobody has ordered:"
+      echo
+      echo '```bash'
+      cat "$WORK/commands"
+      echo '```'
+    fi
+  } > "$WORK/summary"
+  cat "$WORK/summary"
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$WORK/summary" >> "$GITHUB_STEP_SUMMARY"
+}
+
+if [ "$MODE" = 'cancelled' ]; then
+  report_cancelled
+  exit 0
+fi
+
+rm -rf "$STATE"
+mkdir -p "$STATE" || exit 1
+printf '%s' "$AWS_REGION" > "$STATE/region"
+printf '%s' "$ECS_CLUSTER" > "$STATE/cluster"
+
 for service in $ECS_SERVICES; do
   running "$service" > "$WORK/$service.before" \
     || fail "could not read the service '$service' in the cluster '$ECS_CLUSTER'. $NOTHING_CHANGED"
@@ -396,12 +530,18 @@ for service in $ECS_SERVICES; do
   esac
   jq -r '.services[0].desiredCount' "$WORK/$service.service" > "$WORK/$service.copies"
   cp "$WORK/$service.service" "$WORK/$service.found"
+  cp "$WORK/$service.before" "$WORK/$service.copies" "$STATE/"
+  # The one that runs; a service that runs none, or two, is asked which one it should run.
+  jq -r --slurpfile service "$WORK/$service.service" \
+    'if length == 1 then .[0].definition else $service[0].services[0].taskDefinition // "" | split("/") | last // "" end' \
+    "$WORK/$service.before" > "$STATE/$service.was"
   echo "$service runs $(jq -r 'map(.definition) | join(", ") | if . == "" then "nothing" else . end' "$WORK/$service.before"), $(cat "$WORK/$service.copies") copies."
   # Amazon calls a service without copies stable at once, whatever the new version is worth.
   if [ "$(cat "$WORK/$service.copies")" -eq 0 ] && [ -z "$(wanted_copies "$service")" ] && ! deploy_is_truthy "$ECS_CHECK_STOPPED"; then
     fail "'$service' has zero copies, so a release would start nothing and prove nothing. Give the number of copies (ECS_DESIRED_COUNT), or have one started for the check only (ECS_CHECK_STOPPED). $NOTHING_CHANGED"
   fi
 done
+printf '%s' "$ECS_SERVICES" > "$STATE/services"
 
 # ---------------------------------------------------------------------------
 # The image
@@ -409,6 +549,38 @@ done
 
 is_digest() {
   printf '%s' "$1" | grep -Eqx 'sha256:[0-9a-f]{64}'
+}
+
+# check_version_of_image <store>: on a release tag, the image must be the one that was published under that
+# very version. Otherwise a hand-typed or stale reference would put another version out under this one's name,
+# with this one's definitions. The registry is the witness: its tag `<version>` has the same digest.
+check_version_of_image() {
+  [ "${GITHUB_REF_TYPE:-}" = 'tag' ] || return 0
+  ! deploy_is_truthy "$ECS_ALLOW_OTHER_VERSION" || return 0
+  # A `+` cannot stand in the tag of an image, and the delivery writes `-` there.
+  _cv_version="$(printf '%s' "${GITHUB_REF_NAME:-}" | tr '+' '-')"
+  _cv_name="${ECS_IMAGE%%@*}"
+  case "${_cv_name##*/}" in
+    *:*) _cv_name="${_cv_name%:*}" ;;
+  esac
+  # A digest wins over a tag that stands beside it.
+  case "$ECS_IMAGE" in
+    *@*) _cv_given="${ECS_IMAGE##*@}" ;;
+    "$_cv_name:$_cv_version" | "$_cv_name:${_cv_version#v}") return 0 ;;
+    *) _cv_given="$(timeout 60 crane digest "$ECS_IMAGE" 2> /dev/null)" ;;
+  esac
+  for _cv_tag in "$_cv_version" "${_cv_version#v}"; do
+    [ -z "$_cv_given" ] || [ "$(timeout 60 crane digest "$_cv_name:$_cv_tag" 2> /dev/null)" != "$_cv_given" ] || return 0
+  done
+  # The registry cannot be asked at all. That must not keep somebody from going back to an image that an
+  # earlier release put into the store.
+  if [ "${GITHUB_EVENT_NAME:-}" = 'workflow_dispatch' ] && is_digest "$_cv_given" \
+    && ! timeout 60 crane digest "$_cv_name@$_cv_given" > /dev/null 2>&1 \
+    && [ "$(timeout 60 crane digest "$1@$_cv_given" 2> /dev/null)" = "$_cv_given" ]; then
+    warn "the registry of the image does not answer, so nobody could confirm that it is version $_cv_version. It goes on, because the image was released before."
+    return 0
+  fi
+  fail "the image is not the one published as version $_cv_version: '$_cv_name:${_cv_version#v}' is missing or has another digest. Give that version's image, or allow another one on purpose (allow_other_version). $NOTHING_CHANGED"
 }
 
 # copy_image: leaves the image's digest in DIGEST and its reference in Amazon's store in IMAGE.
@@ -420,13 +592,26 @@ is_digest() {
 copy_image() {
   _ci_store="$(amazon ecr describe-repositories --repository-names "$ECR_REPOSITORY" | jq -r '.repositories[0].repositoryUri // empty')"
   [ -n "$_ci_store" ] || fail "could not read the image store '$ECR_REPOSITORY'. $NOTHING_CHANGED"
-  install_crane || fail "crane could not be installed. $NOTHING_CHANGED"
-  mkdir -p "$WORK/docker"
+  mkdir -p "$WORK/docker" "$WORK/tools"
+  install_crane "$WORK/tools" || fail "crane could not be installed. $NOTHING_CHANGED"
+  PATH="$WORK/tools:$PATH"
+  export PATH
   DOCKER_CONFIG="$WORK/docker"
   export DOCKER_CONFIG
   timeout 60 aws --region "$AWS_REGION" ecr get-login-password \
     | crane auth login "${_ci_store%%/*}" --username AWS --password-stdin > /dev/null \
     || fail "could not sign in to Amazon's image store. $NOTHING_CHANGED"
+
+  if [ -n "${ECS_IMAGE_REGISTRY_PASSWORD:-}" ]; then
+    case "${ECS_IMAGE%%/*}" in
+      *.* | *:* | localhost) _ci_registry="${ECS_IMAGE%%/*}" ;;
+      *) _ci_registry='index.docker.io' ;;
+    esac
+    printf '%s' "$ECS_IMAGE_REGISTRY_PASSWORD" \
+      | crane auth login "$_ci_registry" --username "${ECS_IMAGE_REGISTRY_USERNAME:-}" --password-stdin > /dev/null \
+      || fail "could not store the credentials for '$_ci_registry'. $NOTHING_CHANGED"
+  fi
+  check_version_of_image "$_ci_store"
 
   # Going back must not depend on the registry the image came from.
   DIGEST="${ECS_IMAGE##*@}"
@@ -434,15 +619,6 @@ copy_image() {
     && [ "$(timeout 60 crane digest "$_ci_store@$DIGEST" 2> /dev/null)" = "$DIGEST" ]; then
     echo "The image $DIGEST is in Amazon's store already."
   else
-    if [ -n "${ECS_IMAGE_REGISTRY_PASSWORD:-}" ]; then
-      case "${ECS_IMAGE%%/*}" in
-        *.* | *:* | localhost) _ci_registry="${ECS_IMAGE%%/*}" ;;
-        *) _ci_registry='index.docker.io' ;;
-      esac
-      printf '%s' "$ECS_IMAGE_REGISTRY_PASSWORD" \
-        | crane auth login "$_ci_registry" --username "${ECS_IMAGE_REGISTRY_USERNAME:-}" --password-stdin > /dev/null \
-        || fail "could not store the credentials for '$_ci_registry'. $NOTHING_CHANGED"
-    fi
     DIGEST="$(timeout 60 crane digest ${ECS_PLATFORM:+--platform "$ECS_PLATFORM"} "$ECS_IMAGE")"
     is_digest "$DIGEST" \
       || fail "could not read the image '$ECS_IMAGE'${ECS_PLATFORM:+ for $ECS_PLATFORM}. Was it pushed, and may this job read it ('packages: read')? $NOTHING_CHANGED"
@@ -460,32 +636,43 @@ copy_image() {
   unset DOCKER_CONFIG ECS_IMAGE_REGISTRY_PASSWORD
   IMAGE="$_ci_store@$DIGEST"
 }
-copy_image
+if going_back; then
+  DIGEST=''
+else
+  copy_image
+fi
 
 # ---------------------------------------------------------------------------
 # The definitions. Amazon gives each one a new revision, which is how this release knows its own.
 # ---------------------------------------------------------------------------
 
-for name in $ECS_SERVICES $ECS_RUN_ONCE $ECS_DEFINITIONS; do
+# register <name>: leaves the ARN of the new revision in $WORK/<name>.arn.
+register() {
   jq --arg image "$IMAGE" '(.containerDefinitions[] | select(.image == "<IMAGE>") | .image) = $image' \
-    "$ECS_DIRECTORY/$name/task-definition.json" > "$WORK/$name.definition"
-  amazon ecs register-task-definition --cli-input-json "file://$WORK/$name.definition" \
-    | jq -r '.taskDefinition.taskDefinitionArn // empty' > "$WORK/$name.arn"
-  [ -s "$WORK/$name.arn" ] || fail "Amazon did not take the definition of '$name'. $NOTHING_CHANGED"
-  echo "Registered $(without_account "$(cat "$WORK/$name.arn")") for $name."
-done
+    "$ECS_DIRECTORY/$1/task-definition.json" > "$WORK/$1.definition"
+  amazon ecs register-task-definition --cli-input-json "file://$WORK/$1.definition" \
+    | jq -r '.taskDefinition.taskDefinitionArn // empty' > "$WORK/$1.arn"
+  [ -s "$WORK/$1.arn" ] || return 1
+  echo "Registered $(without_account "$(cat "$WORK/$1.arn")") for $1."
+}
 
 # ---------------------------------------------------------------------------
 # The task that runs once
 # ---------------------------------------------------------------------------
 
-# show_log <task id>: the log of the one-time task. Its lines are not commands for GitHub.
+# show_log <task id>: where the log of the one-time task is, and the log itself only when asked for. Its lines
+# are not commands for GitHub.
 show_log() {
   _sl_container="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .name' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
   _sl_group="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .logConfiguration | select(.logDriver == "awslogs") | .options["awslogs-group"] // empty' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
   _sl_prefix="$(jq -r 'first(.containerDefinitions[] | select(.image == "<IMAGE>")) | .logConfiguration.options["awslogs-stream-prefix"] // empty' "$ECS_DIRECTORY/$ECS_RUN_ONCE/task-definition.json")"
   if [ -z "$_sl_group" ] || [ -z "$_sl_prefix" ]; then
-    echo "The log of '$ECS_RUN_ONCE' cannot be shown: its container names no awslogs-group and awslogs-stream-prefix."
+    echo "The log of '$ECS_RUN_ONCE' cannot be named: its container names no awslogs-group and awslogs-stream-prefix."
+    return 0
+  fi
+  if ! deploy_is_truthy "$ECS_SHOW_LOG"; then
+    echo "The log of '$ECS_RUN_ONCE' is not shown here. To read it at Amazon:"
+    echo "  aws logs tail '$_sl_group' --region $AWS_REGION --since 1d --log-stream-names '$_sl_prefix/$_sl_container/$1'"
     return 0
   fi
   if ! amazon logs get-log-events --log-group-name "$_sl_group" --start-from-head --limit 2000 \
@@ -533,6 +720,7 @@ run_once() {
   _ro_task="$(jq -r '.tasks[0].taskArn // empty' "$WORK/task")"
   [ -n "$_ro_task" ] \
     || fail "Amazon did not start '$ECS_RUN_ONCE': $(jq -r '[.failures[]?.reason] | join("; ")' "$WORK/task"). $NOTHING_CHANGED"
+  printf '%s' "$ECS_RUN_ONCE (${_ro_task##*/})" > "$STATE/once"
   echo "$ECS_RUN_ONCE runs once, as the task ${_ro_task##*/}..."
 
   while :; do
@@ -555,12 +743,24 @@ run_once() {
     | if length == ($ours | length) then unique | join(" ") else "none" end' "$WORK/task")"
   _ro_reason="$(jq -r '[.tasks[0].stopCode, .tasks[0].stoppedReason, (.tasks[0].containers[]?.reason)] | map(select(. != null)) | unique | join("; ")' "$WORK/task")"
   case "$_ro_codes" in
-    0) echo "$ECS_RUN_ONCE ended with exit code 0." ;;
+    0)
+      rm -f "$STATE/once"
+      echo "$ECS_RUN_ONCE ended with exit code 0."
+      ;;
     *none* | '') fail "'$ECS_RUN_ONCE' never ran: it has no exit code ($_ro_reason). $NOTHING_CHANGED" ;;
     *) fail "'$ECS_RUN_ONCE' failed with exit code $_ro_codes ($_ro_reason). $NOTHING_CHANGED" ;;
   esac
 }
-[ -z "$ECS_RUN_ONCE" ] || run_once
+if [ -n "$ECS_RUN_ONCE" ]; then
+  register "$ECS_RUN_ONCE" || fail "Amazon did not take the definition of '$ECS_RUN_ONCE'. $NOTHING_CHANGED"
+  run_once
+fi
+for name in $ECS_SERVICES; do
+  # Going back registers nothing: change() names the definition that Amazon has.
+  going_back && break
+  register "$name" \
+    || fail "Amazon did not take the definition of '$name'. ${ECS_RUN_ONCE:+The one-time task has done its work already. }$NOTHING_CHANGED"
+done
 
 # ---------------------------------------------------------------------------
 # The change. Each service has a state in $WORK/<service>.state:
@@ -580,11 +780,37 @@ settle() {
   echo "$1: $2${3:+ ($3)}"
 }
 
+# take_older <service>: leaves the ARN of the definition to go back to, as register() does for a new one. Fails
+# when there is nothing to order, and has settled the service then.
+take_older() {
+  _to_older="$(printf '%s' "$ECS_BEFORE" | jq -r --arg service "$1" '.[$service] | if length == 1 then .[0].definition else empty end')"
+  if [ -z "$_to_older" ]; then
+    settle "$1" failed 'before the release it ran no version, or two, so there is none to go back to'
+    return 1
+  fi
+  # The output has no account number, so the rest of the name comes from the service itself.
+  _to_arn="$(jq -r '.services[0].taskDefinition // empty' "$WORK/$1.found")"
+  printf '%s' "${_to_arn%/*}/$_to_older" > "$WORK/$1.arn"
+  if ! amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --max-results 100 > "$WORK/$1.known"; then
+    settle "$1" failed 'Amazon did not say which changes it had before'
+    return 1
+  fi
+  if jq -e --arg arn "${_to_arn%/*}/$_to_older" 'length == 1 and .[0].arn == $arn' "$WORK/$1.before" > /dev/null \
+    && jq -e 'all(.serviceDeployments[]?; .status != "PENDING" and .status != "IN_PROGRESS")' "$WORK/$1.known" > /dev/null; then
+    echo "$1 runs $_to_older already."
+    settle "$1" released
+    return 1
+  fi
+}
+
 # change <service>: orders the change. Nothing is forced.
 change() {
   _cg_service="$1"
+  if going_back; then
+    take_older "$1" || return 0
+  fi
   set -- --cluster "$ECS_CLUSTER" --service "$_cg_service" --task-definition "$(cat "$WORK/$_cg_service.arn")"
-  if [ -f "$ECS_DIRECTORY/$_cg_service/service.json" ]; then
+  if ! going_back && [ -f "$ECS_DIRECTORY/$_cg_service/service.json" ]; then
     jq -c '.deploymentConfiguration' "$ECS_DIRECTORY/$_cg_service/service.json" > "$WORK/$_cg_service.way"
     set -- "$@" --deployment-configuration "file://$WORK/$_cg_service.way"
   fi
@@ -594,7 +820,10 @@ change() {
   elif [ "$(cat "$WORK/$_cg_service.copies")" -eq 0 ]; then
     set -- "$@" --desired-count 1
     RESTORE_TO_ZERO="$RESTORE_TO_ZERO $_cg_service"
+    printf '%s' "$RESTORE_TO_ZERO" > "$STATE/zero"
   fi
+  # Before the order: a run that is cut off in the middle of it may have given it.
+  echo "$_cg_service" >> "$STATE/changed"
   if ! amazon ecs update-service "$@" > "$WORK/$_cg_service.update"; then
     settle "$_cg_service" failed 'Amazon refused the change'
   else
@@ -603,10 +832,15 @@ change() {
 }
 
 # find_change <service>: the ARN of OUR change, in $WORK/<service>.change. Amazon lists the changes by the
-# revision of the service they lead to, and only ours leads to the definition registered above.
+# revision of the service they lead to, and only ours leads to the definition registered above. An older
+# definition was the aim of an older change too, so going back leaves out the changes it found.
 find_change() {
   [ -s "$WORK/$1.change" ] && return 0
-  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --max-results 10 > "$WORK/$1.changes" || return 1
+  amazon ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$1" --max-results 10 > "$WORK/$1.listed" || return 1
+  [ -f "$WORK/$1.known" ] || echo '{}' > "$WORK/$1.known"
+  jq --slurpfile known "$WORK/$1.known" '[$known[0].serviceDeployments[]?.serviceDeploymentArn] as $old
+    | {serviceDeployments: [.serviceDeployments[]? | select(.serviceDeploymentArn as $arn | $old | index($arn) == null)]}' \
+    "$WORK/$1.listed" > "$WORK/$1.changes"
   _fc_revisions="$(jq -r '[.serviceDeployments[]?.targetServiceRevisionArn // empty] | unique | .[]' "$WORK/$1.changes")"
   [ -n "$_fc_revisions" ] || return 1
   # shellcheck disable=SC2086  # a list of ARNs, which hold no blank
@@ -635,6 +869,11 @@ look() {
 # order_back <service> <why>: asks Amazon to end our change by going back.
 order_back() {
   _gb_reason="$2"
+  if going_back; then
+    # Back from going back is the version that was taken away.
+    settle "$1" failed "$_gb_reason; this was the way back, so nothing else is ordered"
+    return 0
+  fi
   echo "$1: going back: $_gb_reason"
   if ! find_change "$1" \
     || ! amazon ecs stop-service-deployment --stop-type ROLLBACK --service-deployment-arn "$(cat "$WORK/$1.change")" > /dev/null; then
@@ -813,6 +1052,16 @@ for service in $ECS_SERVICES; do
   [ -s "$WORK/$service.after" ] || echo '[]' > "$WORK/$service.after"
 done
 
+# Last, and only after a good release. A release that failed must not leave its version as the newest one.
+NOT_TAKEN=''
+if [ -z "$FAILED" ]; then
+  for name in $ECS_DEFINITIONS; do
+    register "$name" || NOT_TAKEN="$NOT_TAKEN $name"
+  done
+elif [ -n "$ECS_DEFINITIONS" ]; then
+  echo "Not registered, because a service was not released: $(printf '%s' "$ECS_DEFINITIONS" | tr -s '[:space:]' ' ')."
+fi
+
 # by_service <suffix>: {service: [{definition, image}]}
 by_service() {
   for _bs_service in $ECS_SERVICES; do
@@ -822,10 +1071,11 @@ by_service() {
 BEFORE="$(by_service before)"
 AFTER="$(by_service after)"
 DEFINITIONS="$(for name in $ECS_SERVICES $ECS_RUN_ONCE $ECS_DEFINITIONS; do
+  [ -s "$WORK/$name.arn" ] || continue
   jq -nc --arg name "$name" --arg definition "$(without_account "$(cat "$WORK/$name.arn")")" '{($name): $definition}'
-done | jq -sc 'add')"
+done | jq -sc 'add // {}')"
 
-jq -n --arg environment "${DEPLOY_ENVIRONMENT:-production}" --arg image "$DIGEST" --arg failed "$FAILED" \
+jq -n --arg environment "${DEPLOY_ENVIRONMENT:-production}" --arg image "$DIGEST" --arg failed "$FAILED$NOT_TAKEN" \
   --argjson definitions "$DEFINITIONS" --argjson before "$BEFORE" --argjson after "$AFTER" \
   '{provider: "ecs", environment: $environment, image: $image, definitions: $definitions, before: $before, after: $after,
     failed: ($failed | split(" ") | map(select(. != "")))}' > "$REPORT_PATH/deployment.json"
@@ -847,6 +1097,13 @@ cat "$WORK/summary"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || cat "$WORK/summary" >> "$GITHUB_STEP_SUMMARY"
 
 if [ -n "$FAILED" ]; then
+  ! going_back || fail "these did not go back:$FAILED. The table above says which version each service runs."
   fail "not released:$FAILED. The table above says which version each service runs. To go back with all of them, run this step with the image and the files of the older version."
 fi
-echo "Released $DIGEST."
+[ -z "$NOT_TAKEN" ] \
+  || fail "the services run the new version, but Amazon did not take the definition of:$NOT_TAKEN. Whoever starts one of these still gets the version before."
+if going_back; then
+  echo "Every service runs the version from before."
+else
+  echo "Released $DIGEST."
+fi

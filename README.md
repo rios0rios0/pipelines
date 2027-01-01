@@ -832,6 +832,10 @@ those only `wrangler` itself runs in the job that holds the token. So:
   `npm install --package-lock-only --ignore-scripts` in that folder.
   Look first whether the new `bin/wrangler.js` starts only its own `cli.js`: older versions handed over
   to another `wrangler` that they found in the `node_modules` of the project.
+  `dependency-updates.yaml` asks OSV.dev about every package in that lock. A known vulnerability turns it
+  red, and a newer `wrangler` is only named in its report. `overrides` in `package.json` takes the fixed
+  version of a package that `wrangler` itself still pins to an older one, as it does for `ws`; remove such
+  an entry when `wrangler` names that version or a newer one.
 
 The build reads the variables of the environment without recording a deployment. An environment with
 required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.
@@ -2438,6 +2442,7 @@ merged for you: the pull request is how you see the updates and decide.
 | Container images | does the pinned tag still resolve to the digest we pinned? | the digest the same tag resolves to now, once a scan shows the rebuild brings no new known vulnerability |
 | Binaries and packages | is there a newer version upstream? | the version, and every SHA-256 of the new release's assets |
 | Vendored files | is there a newer upstream release of a file copied here? | the file, upstream's change re-merged onto this repository's adjustments |
+| The lock file of `wrangler` | does any package in it have a known vulnerability? is there a newer `wrangler`? | nothing: a person takes it, because only npm can write the file |
 | Inline copies | do the two copies of a value still agree? | every copy, so a template that cannot read the manifest is not left behind |
 | Go toolchain | is there a newer patch of the pinned Go line, and is the Go in use vulnerable? | the pin, every `go-version:` and `GoTool@0` input, and every `golang:<release>` image -- moved to the new release's tag at its digest, after a scan against the old image |
 | Image tags a pin names | is there a newer release of an image whose tag names one exact build, such as the SonarQube scanner? | the pin, and every copy of the image -- moved to the new release's tag at its digest, after a scan against the old image |
@@ -4046,13 +4051,14 @@ jobs:
       ecs_cluster_var: 'ECS_CLUSTER'
       ecr_repository_var: 'ECR_REPOSITORY'
       check_url_var: 'ECS_CHECK_URL'
-      require_default_branch: true
       allow_rollback: ${{ inputs.ecs_image != '' }}
 ```
 
 A name ending in `_var` is the name of a variable of the GitHub environment (`production` on a tag,
 `staging` otherwise). An input that is empty, or a named variable that is not set, ends the job with a
 sentence that names it.
+
+A tag is released only when its commit is in the default branch (`require_default_branch`, on by default here).
 
 Use `go-docker.yaml` in place of `go-flyio.yaml` when there is one host. Any other workflow that hands on a
 pushed image works the same way.
@@ -4062,14 +4068,31 @@ pushed image works the same way.
 1. The files are checked, before the sign-in.
 2. The image is copied to ECR with `crane`, by digest and never rebuilt, all its platforms or the one in
    `image_platform`. Nothing is copied when the digest is already there.
-3. Every definition is registered, also those in `definitions`, which have no service and are not started.
-4. The one-time task runs, and its **exit code** decides. "Stopped" alone is no success, and a task that never
-   started is a failure. Its log is in the run. Nothing is replaced when it fails. Past
+3. The one-time task runs, and its **exit code** decides. "Stopped" alone is no success, and a task that never
+   started is a failure. Nothing is replaced when it fails, and no other definition was registered yet. Past
    `run_once_timeout` the release is red and the task is **not** stopped; the next release waits for it.
+4. The definitions of the services are registered. This has a price for a one-time task that is a database
+   migration: if Amazon refuses a service's definition, the migration has already run. The old version goes on
+   running, so a migration must leave a database that both versions can read.
 5. All services change. Nothing is forced.
 6. With `address_function` or `check_url`, the public address is checked as soon as the new copy runs,
    while the old one still does. When it does not answer in time, the step asks Amazon to go back.
 7. What runs is compared with what was registered.
+8. Only when every service was released, the ones in `definitions` are registered, which have no service and are
+   not started. Whoever starts the newest one never gets the version of a release that failed.
+
+**Nothing that a program said is in the run.** Of the one-time task it has the exit code, Amazon's reason and the
+exact command that reads the log at Amazon; of the public address and the function, whether they agreed. An error
+of a database can carry a person's data. `show_log: true` shows the log, for a product without any, and only then
+the role needs `logs:GetLogEvents`.
+
+**On a release tag, the image is the one of that version.** Its registry must have the same digest under the tag
+`<version>`, as `go-docker.yaml` pushes it, or nothing is changed. `allow_other_version: true` is for an image that
+is published under another name.
+
+**A cancelled run orders nothing.** Amazon goes on with the change, and its own guard decides how it ends. The last
+step says what runs, gives a service that was started for the check only its zero copies back, and prints the exact
+commands to go back. Amazon does not know your `check_url`: after a cancelled run nobody has asked it.
 
 **How long a start may take.** `address_timeout` (240 seconds) counts from the moment the new copy *runs*, not
 from the moment it is healthy. A program that migrates its database when it starts must be healthy, and the
@@ -4125,6 +4148,28 @@ nothing and repeats no check. The workflow file of that tag is the one that runs
 made after the call above was added. The one-time task of an older version must be able to run against the
 newer database, or end well without doing anything.
 
+A caller that uses `deployment_required_checks` leaves it empty for such a run. GitHub deletes the checks of a commit
+after the repository's retention, a run that skips the pipeline records none of them again, and the way back
+would be refused for that.
+
+**When your own check after the release fails**, call the workflow again with the release's output `before`:
+
+```yaml
+  ecs-back:
+    needs: ['ecs', 'my-check']
+    if: "!cancelled() && needs.ecs.result == 'success' && needs.my-check.result == 'failure'"
+    permissions: { contents: 'read', checks: 'read', packages: 'read', id-token: 'write' }
+    uses: 'rios0rios0/pipelines/.github/workflows/aws-ecs.yaml@<commit>'
+    with:
+      before: ${{ needs.ecs.outputs.before }}
+      # and the same `aws_*`, `ecs_cluster*`, `address_*` and `check_url*` as above
+```
+
+Every service goes back to the definition it ran before, which Amazon still has, and is followed to its end in the
+same way. No image, file or one-time task is used. A way back that fails ends red and orders nothing more. Two
+things stay as the release left them: the number of copies, and the newest revision of the `definitions` without a
+service. Keep the `concurrency:` of the example above, so that no other release comes in between.
+
 ### The Role
 
 One role for each environment, trusted only for that environment of that repository:
@@ -4178,7 +4223,7 @@ seconds). Its permissions, with `R` the region, `A` the account and `C` the clus
 | `ecs:RunTask`, with `run_once` | `arn:aws:ecs:R:A:task-definition/<its family>:*`, when `ecs:cluster` is the cluster |
 | `ecs:ListTasks`, with `run_once` | `*`, when `ecs:cluster` is the cluster |
 | `ecs:DescribeTasks`, with `run_once` | `arn:aws:ecs:R:A:task/C/*` |
-| `logs:GetLogEvents`, with `run_once` | `arn:aws:logs:R:A:log-group:<group>:log-stream:*` |
+| `logs:GetLogEvents`, only with `show_log` | `arn:aws:logs:R:A:log-group:<group>:log-stream:*` |
 
 `ecs:DescribeTaskDefinition` is not needed: it cannot be limited to one family, and it shows every setting.
 

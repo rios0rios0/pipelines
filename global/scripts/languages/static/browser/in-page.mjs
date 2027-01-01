@@ -33,7 +33,9 @@ export const findLayoutFaults = async () => {
   const nameOf = (element) => {
     const text = (element.textContent ?? '').trim().replace(/\s+/gu, ' ').slice(0, 40);
     const classes = [...element.classList].map((name) => `.${name}`).join('');
-    return `<${element.localName}${element.id ? `#${element.id}` : ''}${classes}>${text ? ` "${text}"` : ''}`;
+    const id = element.id ? `#${element.id}` : '';
+    const quoted = text ? ` "${text}"` : '';
+    return `<${element.localName}${id}${classes}>${quoted}`;
   };
   const width = document.documentElement.clientWidth;
   if (document.documentElement.scrollWidth > width || document.body.scrollWidth > width) {

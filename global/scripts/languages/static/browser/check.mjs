@@ -338,12 +338,8 @@ const compareContent = async (page, where, refusedScripts) => {
   return excused;
 };
 
-const judgePage = async (context, path, width, theme, where) => {
-  const isMissing = path === missingPath;
-  const page = await context.newPage();
-  const url = `${base}${path}`;
-  await page.addInitScript(watchPolicy);
-
+/** Reports script errors, requests to other hosts and broken answers, and collects what the console says. */
+const watchPage = (page, url, where) => {
   const messages = [];
   page.on('console', (message) => messages.push(message));
   page.on('pageerror', (error) => fail(where, `script error: ${error.message}`));
@@ -358,14 +354,46 @@ const judgePage = async (context, path, width, theme, where) => {
       fail(where, `${new URL(response.url()).pathname} answers HTTP ${response.status()}`);
     }
   });
+  return messages;
+};
+
+const judgeAccessibility = async (page, where) => {
+  await page.evaluate(axeSource);
+  const { violations } = await page.evaluate(() => globalThis.axe.run(document, { resultTypes: ['violations'] }));
+  for (const { id, help, nodes } of violations) {
+    fail(where, `accessibility, ${id}: ${help}, at ${nodes.map((node) => node.target.join(' ')).join(', ')}`);
+  }
+};
+
+const judgeConsole = (messages, url, isMissing, hasExcused, where) => {
+  for (const message of messages) {
+    const text = message.text();
+    // The browser itself notes the 404 this visit asks for, and the refusal of an excused script. Any
+    // other refusal is a fault of the page, which is reported where the refusals are read.
+    const isExpected = isMissing && message.location().url === url &&
+      (text.startsWith('Failed to load resource') || (hasExcused && text.includes('Content Security Policy')));
+    if (!isExpected) {
+      fail(where, `console ${message.type()}: ${text}`);
+    }
+  }
+};
+
+const judgePage = async (context, path, width, theme, where) => {
+  const isMissing = path === missingPath;
+  const pageName = isMissing ? '404.html' : path;
+  const wantedStatus = isMissing ? 404 : 200;
+  const page = await context.newPage();
+  const url = `${base}${path}`;
+  await page.addInitScript(watchPolicy);
+  const messages = watchPage(page, url, where);
 
   const response = await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
-  if (response.status() !== (isMissing ? 404 : 200)) {
-    fail(where, `answers ${describe(response)}, not HTTP ${isMissing ? 404 : 200}`);
+  if (response.status() !== wantedStatus) {
+    fail(where, `answers ${describe(response)}, not HTTP ${wantedStatus}`);
     return;
   }
   const headers = await response.allHeaders();
-  checkIndexing(isMissing ? '404.html' : path, headers['x-robots-tag'], noindexHere);
+  checkIndexing(pageName, headers['x-robots-tag'], noindexHere);
   if (!headers['content-security-policy']) {
     fail(path, 'answers without a Content-Security-Policy header');
   }
@@ -381,15 +409,11 @@ const judgePage = async (context, path, width, theme, where) => {
     fail(where, fault);
   }
   if (accessibilityWidths.has(width)) {
-    await page.evaluate(axeSource);
-    const { violations } = await page.evaluate(() => globalThis.axe.run(document, { resultTypes: ['violations'] }));
-    for (const { id, help, nodes } of violations) {
-      fail(where, `accessibility, ${id}: ${help}, at ${nodes.map((node) => node.target.join(' ')).join(', ')}`);
-    }
+    await judgeAccessibility(page, where);
   }
   const refusals = await page.evaluate(() => globalThis.__refused);
   const excused = deployed
-    ? await compareContent(page, isMissing ? '404.html' : path, refusals.map(({ script }) => script)) : new Set();
+    ? await compareContent(page, pageName, refusals.map(({ script }) => script)) : new Set();
   excused.forEach((script) => notices.add(`404.html: the network added a script, and the page's policy refused it: ${script}`));
   const { addresses, metaRobots, badData } = await page.evaluate(collectReferences, production);
   addresses.forEach((address) => references.add(address));
@@ -403,22 +427,13 @@ const judgePage = async (context, path, width, theme, where) => {
       fail(where, `the page's policy blocked ${what}`);
     }
   }
-  for (const message of messages) {
-    const text = message.text();
-    // The browser itself notes the 404 this visit asks for, and the refusal of an excused script. Any
-    // other refusal is a fault above.
-    const isExpected = isMissing && message.location().url === url &&
-      (text.startsWith('Failed to load resource') || (excused.size > 0 && text.includes('Content Security Policy')));
-    if (!isExpected) {
-      fail(where, `console ${message.type()}: ${text}`);
-    }
-  }
+  judgeConsole(messages, url, isMissing, excused.size > 0, where);
   for (const { name, domain } of await context.cookies()) {
     if (!allowedCookies.has(name)) {
       fail(where, `cookie ${name} (${domain})`);
     }
   }
-  const name = `${path.split('/').join('_')}-${width}-${theme}.png`;
+  const name = `${path.replaceAll('/', '_')}-${width}-${theme}.png`;
   await page.screenshot({ path: join(screenshots, name), fullPage: true });
 };
 
@@ -470,7 +485,7 @@ const readRules = (text) => {
       rules.at(-1)?.names.push(name.toLowerCase());
     } else if (/^\S/u.test(line) && !line.startsWith('#')) {
       const path = line.startsWith('/') ? encodeURI(decodeURI(line.trim())) : undefined;
-      const pattern = path?.replace(/[.+?^${}()|[\]\\]/gu, '\\$&').replace(/:[A-Za-z]\w*/gu, '[^/]+').replaceAll('*', '.*');
+      const pattern = path?.replace(/[.+?^${}()|[\]\\]/gu, String.raw`\$&`).replace(/:[A-Za-z]\w*/gu, '[^/]+').replaceAll('*', '.*');
       rules.push({ pattern: path && new RegExp(`^${pattern}$`, 'u'), names: [] });
     }
   }
@@ -532,7 +547,7 @@ const checkRedirects = async () => {
 
 /** Rules of `_headers` also apply to a name that is missing, so a browser could keep that answer. */
 const checkMissingFiles = async () => {
-  const kinds = new Set(files.map((file) => `/${file}`.replace(/[^/.]*(?:\.[^/]*)?$/u, `no-such-file${extname(file)}`)));
+  const kinds = new Set(files.map((file) => `/${file.slice(0, file.lastIndexOf('/') + 1)}no-such-file${extname(file)}`));
   for (const address of kinds) {
     const response = await getOrFail(address, `${base}${encodeURI(address)}`);
     if (!response) {

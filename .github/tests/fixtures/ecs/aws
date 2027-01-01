@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Stands in for the AWS command line in test-ecs-release.sh. It answers in the shapes that Amazon ECS
+# gave to a real blue/green release, a real failed one and a real going back, with made-up names.
+#
+# $FAKE holds the state: `argv` (every call), `<service>.desired` and, from the test, `<service>.plan`:
+#   good (default)     IN_PROGRESS twice, then SUCCESSFUL with the new definition
+#   at-once            SUCCESSFUL at the first look
+#   rolled-back        ROLLBACK_SUCCESSFUL, the old definition runs
+#   stable-but-old     SUCCESSFUL, and the old definition runs all the same
+#   partly             SUCCESSFUL, and a copy of the old definition still runs
+#   endless            IN_PROGRESS until somebody stops it
+#   refused            update-service fails
+# and `once.plan` for the one-time task: an exit code (default 0), `never-started`, `endless`, `no-start`.
+set -u
+printf '%s\n' "aws $*" >> "$FAKE/argv"
+
+arg() { # arg <option> <arguments...>: the value after the option
+  local wanted="$1"
+  shift
+  while [[ $# -gt 0 ]]; do
+    if [[ "$1" == "$wanted" ]]; then
+      printf '%s' "$2"
+      return
+    fi
+    shift
+  done
+}
+plan() { cat "$FAKE/$1.plan" 2> /dev/null || echo "$2"; }
+ARN='arn:aws:ecs:eu-west-1:111122223333'
+
+revisions() { # revisions <service>: the currentServiceRevisions of the service
+  local desired new=0 old plan
+  desired="$(cat "$FAKE/$1.desired")"
+  plan="$(plan "$1" good)"
+  old="$desired"
+  if [[ -f "$FAKE/$1.ended" ]]; then
+    case "$plan" in
+      good | at-once) new="$desired" old=0 ;;
+      partly) new="$desired" old=1 ;;
+    esac
+  elif [[ -f "$FAKE/$1.new" ]]; then
+    new="$desired"
+  fi
+  jq -nc --arg arn "$ARN:service-revision/shop/$1" --argjson new "$new" --argjson old "$old" --argjson started "$([[ -f "$FAKE/$1.new" ]] && echo true || echo false)" '
+    [if $started then {arn: "\($arn)/new", requestedTaskCount: $new, runningTaskCount: $new, pendingTaskCount: 0} else empty end,
+     {arn: "\($arn)/old", requestedTaskCount: $old, runningTaskCount: $old, pendingTaskCount: 0}]'
+}
+
+words=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --region | --output | --cli-connect-timeout | --cli-read-timeout) shift 2 ;;
+    --no-cli-pager) shift ;;
+    *) break ;;
+  esac
+done
+words=("$@")
+
+case "${1:-} ${2:-}" in
+  'ecr describe-repositories')
+    jq -nc --arg name "$(arg --repository-names "$@")" '{repositories: [{repositoryUri: "111122223333.dkr.ecr.eu-west-1.amazonaws.com/\($name)"}]}' ;;
+  'ecr get-login-password') echo 'fixture-store-login' ;;
+  'ecs describe-services')
+    service="$(arg --services "$@")"
+    if [[ ! -f "$FAKE/$service.desired" ]]; then
+      echo '{"services": [], "failures": [{"reason": "MISSING"}]}'
+      exit 0
+    fi
+    jq -nc --argjson desired "$(cat "$FAKE/$service.desired")" --argjson revisions "$(revisions "$service")" '
+      {services: [{status: "ACTIVE", desiredCount: $desired, currentServiceRevisions: $revisions, deploymentController: {type: "ECS"},
+        networkConfiguration: {awsvpcConfiguration: {subnets: ["subnet-fixture"], assignPublicIp: "ENABLED"}}}], failures: []}' ;;
+  'ecs describe-service-revisions')
+    shift 3
+    for revision in "$@"; do
+      service="$(cut -d/ -f3 <<< "$revision")"
+      definition="$ARN:task-definition/shop-$service:1"
+      [[ "$revision" == */new ]] && definition="$(cat "$FAKE/$service.new")"
+      jq -nc --arg arn "$revision" --arg definition "$definition" \
+        '{serviceRevisionArn: $arn, taskDefinition: $definition, containerImages: [{containerName: "app", image: "store/shop", imageDigest: "sha256:\($definition | split(":") | last)"}]}'
+    done | jq -sc '{serviceRevisions: .}' ;;
+  'ecs register-task-definition')
+    file="$(arg --cli-input-json "$@")"
+    family="$(jq -r .family "${file#file://}")"
+    cp "${file#file://}" "$FAKE/registered-$family.json"
+    [[ "$(plan register good)" != 'refused' ]] || exit 254
+    jq -nc --arg arn "$ARN:task-definition/$family:7" '{taskDefinition: {taskDefinitionArn: $arn}}' ;;
+  'ecs update-service')
+    if [[ "$*" == *--generate-cli-skeleton* ]]; then
+      [[ "$(plan cli new)" == 'old' ]] || echo '{"deploymentConfiguration": {"bakeTimeInMinutes": 0}}'
+      exit 0
+    fi
+    service="$(arg --service "$@")"
+    [[ "$(plan "$service" good)" != 'refused' ]] || { echo 'refused' >&2; exit 254; }
+    definition="$(arg --task-definition "$@")"
+    desired="$(arg --desired-count "$@")"
+    way="$(arg --deployment-configuration "$@")"
+    [[ -z "$definition" ]] || echo "$definition" > "$FAKE/$service.new"
+    [[ -z "$desired" ]] || echo "$desired" > "$FAKE/$service.desired"
+    [[ -z "$way" ]] || cp "${way#file://}" "$FAKE/$service.way"
+    echo '{"service": {}}' ;;
+  'ecs list-service-deployments')
+    service="$(arg --service "$@")"
+    jq -nc --arg arn "$ARN:service-deployment/shop/$service" --arg revision "$ARN:service-revision/shop/$service" '
+      {serviceDeployments: [{serviceDeploymentArn: "\($arn)/new", targetServiceRevisionArn: "\($revision)/new", status: "IN_PROGRESS"},
+                            {serviceDeploymentArn: "\($arn)/old", targetServiceRevisionArn: "\($revision)/old", status: "SUCCESSFUL"}]}' ;;
+  'ecs describe-service-deployments')
+    change="$(arg --service-deployment-arns "$@")"
+    service="$(cut -d/ -f3 <<< "$change")"
+    looks=$(($(cat "$FAKE/$service.looks" 2> /dev/null || echo 0) + 1))
+    echo "$looks" > "$FAKE/$service.looks"
+    status='IN_PROGRESS' reason='null'
+    if [[ "$change" != */new ]]; then
+      status='SUCCESSFUL'
+    elif [[ -f "$FAKE/$service.stopped" ]]; then
+      status='ROLLBACK_SUCCESSFUL' reason='"stopped by a person"'
+    elif [[ "$(plan "$service" good)" == 'at-once' ]]; then
+      status='SUCCESSFUL'
+    elif [[ $looks -ge 3 ]]; then
+      case "$(plan "$service" good)" in
+        good | stable-but-old | partly) status='SUCCESSFUL' ;;
+        rolled-back) status='ROLLBACK_SUCCESSFUL' reason='"the circuit breaker was triggered"' ;;
+      esac
+    fi
+    [[ "$status" == 'IN_PROGRESS' ]] || touch "$FAKE/$service.ended"
+    jq -nc --arg status "$status" --argjson reason "$reason" --argjson running "$([[ $looks -ge 2 ]] && echo 1 || echo 0)" '
+      {serviceDeployments: [{status: $status, statusReason: $reason, targetServiceRevision: {runningTaskCount: $running},
+        lifecycleStage: (if $status == "IN_PROGRESS" and $running == 1 then "BAKE_TIME" else "SCALE_UP" end)}]}' ;;
+  'ecs stop-service-deployment')
+    service="$(arg --service-deployment-arn "$@" | cut -d/ -f3)"
+    touch "$FAKE/$service.stopped"
+    echo rolled-back > "$FAKE/$service.plan"
+    echo '{}' ;;
+  'ecs list-tasks')
+    left="$(cat "$FAKE/others" 2> /dev/null || echo 0)"
+    [[ "$left" -eq 0 ]] || echo $((left - 1)) > "$FAKE/others"
+    [[ "$left" -eq 0 ]] && echo '{"taskArns": []}' || echo '{"taskArns": ["earlier"]}' ;;
+  'ecs run-task')
+    network="$(arg --network-configuration "$@")"
+    cp "${network#file://}" "$FAKE/network"
+    if [[ "$(plan once 0)" == 'no-start' ]]; then
+      echo '{"tasks": [], "failures": [{"reason": "no room"}]}'
+    else
+      jq -nc --arg arn "$ARN:task/shop/0123abc" '{tasks: [{taskArn: $arn, lastStatus: "PROVISIONING"}], failures: []}'
+    fi ;;
+  'ecs describe-tasks')
+    case "$(plan once 0)" in
+      endless) echo '{"tasks": [{"lastStatus": "RUNNING", "containers": [{"name": "app"}]}]}' ;;
+      never-started) echo '{"tasks": [{"lastStatus": "STOPPED", "stopCode": "TaskFailedToStart", "stoppedReason": "CannotPullContainerError", "containers": [{"name": "app"}]}]}' ;;
+      *) jq -nc --argjson code "$(plan once 0)" '{tasks: [{lastStatus: "STOPPED", stopCode: "EssentialContainerExited", stoppedReason: "Essential container in task exited", containers: [{name: "app", exitCode: $code}]}]}' ;;
+    esac ;;
+  'logs get-log-events') echo '{"events": [{"message": "schema is at version 12"}, {"message": "::set-output name=x::y"}]}' ;;
+  'lambda invoke')
+    for answer in "${words[@]}"; do :; done
+    event="$(arg --payload "$@")"
+    cp "${event#file://}" "$FAKE/event"
+    service="$(jq -r .service "$FAKE/event")"
+    case "$(plan function good)" in
+      good) jq -nc --arg arn "$(cat "$FAKE/$service.new")" '{taskDefinitions: [$arn], addresses: ["192.0.2.10"]}' > "$answer"; echo '{"StatusCode": 200}' ;;
+      without-addresses) jq -nc --arg arn "$(cat "$FAKE/$service.new")" '{taskDefinitions: [$arn]}' > "$answer"; echo '{"StatusCode": 200}' ;;
+      old) jq -nc --arg arn "$ARN:task-definition/shop-$service:1" '{taskDefinitions: [$arn], addresses: ["192.0.2.9"]}' > "$answer"; echo '{"StatusCode": 200}' ;;
+      error) echo '{"errorMessage": "no healthy task"}' > "$answer"; echo '{"StatusCode": 200, "FunctionError": "Unhandled"}' ;;
+    esac ;;
+  *)
+    echo "the stand-in knows no 'aws ${1:-} ${2:-}'" >&2
+    exit 252 ;;
+esac

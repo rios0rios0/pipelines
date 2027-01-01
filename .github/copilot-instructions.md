@@ -340,6 +340,7 @@ pipelines/
 │   │   │   ├── render/        # Render (REST API, polled to a terminal state)
 │   │   │   ├── netlify/       # Netlify (netlify-cli)
 │   │   │   ├── flyio/         # Fly.io (flyctl; a delivered image copied with crane, or a remote build)
+│   │   │   ├── ecs/           # Amazon ECS on Fargate (GitHub only; compares what runs with what was registered)
 │   │   │   ├── require-checks/ # Gate: the checks a tag deploy requires (GitHub only)
 │   │   │   └── release-guard/ # Gate: a tag older than the newest SemVer release is not deployed
 │   │   └── shared/            # Common utilities

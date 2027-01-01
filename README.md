@@ -51,6 +51,7 @@ pipelines/
 │   ├── go-docker.yaml         # Go with Docker delivery
 │   ├── go-render.yaml         # Go with Docker delivery + Render deployment
 │   ├── go-flyio.yaml          # Go with Docker delivery + Fly.io deployment
+│   ├── aws-ecs.yaml           # A delivered image released to Amazon ECS on Fargate
 │   ├── go-binary.yaml         # Go binary compilation
 │   ├── pdm-docker.yaml        # Python/PDM with Docker
 │   ├── gradle-docker.yaml     # Java/Gradle with Docker delivery
@@ -108,7 +109,8 @@ pipelines/
 │   │   │   ├── vercel/        # Vercel
 │   │   │   ├── render/        # Render
 │   │   │   ├── netlify/       # Netlify
-│   │   │   └── flyio/         # Fly.io
+│   │   │   ├── flyio/         # Fly.io
+│   │   │   └── ecs/           # Amazon ECS on Fargate (GitHub Actions only)
 │   │   └── shared/            # Common utilities
 │   ├── containers/            # Custom Docker images
 │   │   ├── golang.*/          # Go development images
@@ -193,6 +195,7 @@ GitHub Actions workflows are located in `.github/workflows/` and can be used as 
 | `go-docker.yaml`             | Go with Docker image delivery              | Go            |
 | `go-render.yaml`             | Go with Docker delivery + Render deployment | Go            |
 | `go-flyio.yaml`              | Go with Docker delivery + Fly.io deployment | Go            |
+| `aws-ecs.yaml`               | A delivered image released to [Amazon ECS on Fargate](#amazon-ecs-on-fargate-aws-ecsyaml) | any |
 | `go-library.yaml`            | Go module tagged for the proxy             | Go            |
 | `go-binary.yaml`             | Go binary compilation and release          | Go            |
 | `pdm.yaml`                   | Python/PDM testing and quality checks      | Python        |
@@ -3810,6 +3813,257 @@ an API key the script polls the deploy to a terminal state, and the job's status
 Set `DEPLOY_ENVIRONMENT` to anything other than `production` to get a preview/draft deploy where the
 provider supports one. Set `DEPLOY_DRY_RUN=true` to resolve and record the deploy command without
 performing it — this is how `make test ONLY=deploy-providers` exercises all five offline.
+
+## Amazon ECS on Fargate (`aws-ecs.yaml`)
+
+Releases an image that is already delivered to one or more services of Amazon ECS, and is red unless
+each service really runs what was released. GitHub Actions only: the sign-in is GitHub's short-lived
+identity, and there is no input for an access key.
+
+**Amazon's "stable" is not "released".** When a new version does not start, Amazon goes back to the old
+one and calls the service stable, so a step that waits for "stable" ends green with the old version
+running. This one follows its own deployment to the end and then compares the definition that runs with
+the one it registered. Something else than that is red, with the reason Amazon gave.
+
+### Who Owns What
+
+| The infrastructure code makes | This step changes |
+|---|---|
+| Cluster, network, roles, secrets, log groups, ECR repository | Images in the repository: one tag for each digest |
+| The service | Only its task definition, its way of changing when a `service.json` gives one, and its number of copies when `desired_count` gives one |
+| The function that moves the address, when there is no balancer | Nothing: it calls the function |
+
+The infrastructure code must therefore **ignore changes of `task_definition` and `desired_count`** of the
+service, and of `deployment_configuration` when there is a `service.json`. Without that, its next run puts
+an old version back. The repository's clean-up rule must keep the images of the versions you may go back to.
+
+### The Files
+
+One folder for each environment, and in it one folder for each service or task, in the project's own
+repository:
+
+```
+.ci/ecs/staging/
+├── web/                      # the exact name of the ECS service
+│   ├── task-definition.json  # what `aws ecs register-task-definition --cli-input-json` reads
+│   └── service.json          # optional: {"deploymentConfiguration": {...}} and nothing else
+└── migrate/                  # a task that runs once before the change
+    ├── task-definition.json  # with its own command and its own secrets
+    └── run-task.json         # optional: {"networkConfiguration": {...}}; else the first service's
+```
+
+```json
+{
+  "family": "shop-web",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": { "cpuArchitecture": "ARM64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "shop-execution",
+  "containerDefinitions": [{
+    "name": "web",
+    "image": "<IMAGE>",
+    "stopTimeout": 90,
+    "environment": [{ "name": "LOG_LEVEL", "value": "info" }],
+    "secrets": [{ "name": "DATABASE_URL", "valueFrom": "/shop/DATABASE_URL" }]
+  }]
+}
+```
+
+`<IMAGE>` is the only place-holder, and it stands as the whole value. A role's short name and a parameter's
+name are enough, so no account number needs to be in the files. Refused before anything is asked:
+
+- a plain `environment` value under a name that looks like a secret, and a password inside an address. A
+  harmless name (`TOKEN_TTL`) goes on `plain_names`. The value is never shown, and neither is the definition;
+- a `stopTimeout` over 120 seconds, which is Fargate's limit;
+- another image without `@sha256:`;
+- a value that is still a mark to fill in, such as `<OPEN>`;
+- blue/green without a bake time, or rolling without its two percentages.
+
+Each service has its own way of changing:
+
+```json
+{ "deploymentConfiguration": { "strategy": "BLUE_GREEN", "bakeTimeInMinutes": 5, "minimumHealthyPercent": 100, "maximumPercent": 200 } }
+```
+
+```json
+{ "deploymentConfiguration": { "strategy": "ROLLING", "minimumHealthyPercent": 0, "maximumPercent": 100, "deploymentCircuitBreaker": { "enable": true, "rollback": true } } }
+```
+
+The second one is for a service that may never run twice: the old copy ends before the new one starts. Amazon
+refuses it while the service has Availability Zone rebalancing, so the infrastructure code must turn that off
+(`availability_zone_rebalancing = "DISABLED"`).
+
+### Usage
+
+It builds nothing and repeats no check, so it is a job of its own beside the workflow that delivers the
+image. With `go-flyio.yaml`, one run releases the same image to both hosts, which is what a move needs:
+
+```yaml
+on:
+  push:
+    branches: ['main']
+    tags: ['*']
+  workflow_dispatch:
+    inputs:
+      ecs_image:
+        description: 'Go back: the older image. Start the run on the older tag.'
+        required: false
+
+# Never cancel a run of `main`, of a tag or of a dispatch: a one-time task may be changing the database.
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pipeline:
+    if: "!inputs.ecs_image"
+    uses: 'rios0rios0/pipelines/.github/workflows/go-flyio.yaml@<commit>'
+    # ... as before
+
+  ecs:
+    needs: ['pipeline']
+    # Also after a failed deployment to the other host: a called workflow that failed still hands its image
+    # on, and it has one only when every check before the delivery passed. The run stays red, and each
+    # job says what it did.
+    if: "!cancelled() && (needs.pipeline.outputs.image != '' || inputs.ecs_image != '')"
+    permissions:
+      contents: 'read'
+      checks: 'read'
+      packages: 'read'
+      id-token: 'write'
+    uses: 'rios0rios0/pipelines/.github/workflows/aws-ecs.yaml@<commit>'
+    with:
+      image: ${{ inputs.ecs_image || needs.pipeline.outputs.image }}
+      directory: ${{ github.ref_type == 'tag' && '.ci/ecs/production' || '.ci/ecs/staging' }}
+      services: |
+        web
+        worker
+      run_once: 'migrate'
+      desired_count: '1'
+      aws_region_var: 'AWS_REGION'
+      aws_role_var: 'AWS_RELEASE_ROLE'
+      ecs_cluster_var: 'ECS_CLUSTER'
+      ecr_repository_var: 'ECR_REPOSITORY'
+      check_url_var: 'ECS_CHECK_URL'
+      require_default_branch: true
+      allow_rollback: ${{ inputs.ecs_image != '' }}
+```
+
+A name ending in `_var` is the name of a variable of the GitHub environment (`production` on a tag,
+`staging` otherwise). An input that is empty, or a named variable that is not set, ends the job with a
+sentence that names it.
+
+Use `go-docker.yaml` in place of `go-flyio.yaml` when there is one host. Any other workflow that hands on a
+pushed image works the same way.
+
+**What runs, in order:**
+
+1. The files are checked, before the sign-in.
+2. The image is copied to ECR with `crane`, by digest and never rebuilt, all its platforms or the one in
+   `image_platform`. Nothing is copied when the digest is already there.
+3. Every definition is registered, also those in `definitions`, which have no service and are not started.
+4. The one-time task runs, and its **exit code** decides. "Stopped" alone is no success, and a task that never
+   started is a failure. Its log is in the run. Nothing is replaced when it fails. Past
+   `run_once_timeout` the release is red and the task is **not** stopped; the next release waits for it.
+5. All services change. Nothing is forced.
+6. With `address_function` or `check_url`, the public address is checked as soon as the new copy runs,
+   while the old one still does. When it does not answer in time, the step asks Amazon to go back.
+7. What runs is compared with what was registered.
+
+**How long a start may take.** `address_timeout` (240 seconds) counts from the moment the new copy *runs*, not
+from the moment it is healthy. A program that migrates its database when it starts must be healthy, and the
+address moved, within that time, or the step goes back in the middle of the migration. Raise it together with
+`startPeriod` of the container's health check (300 seconds at most), and keep the bake time longer.
+
+**Count three copies.** In a release that goes wrong, three can run at once: the old one, the sick one that is
+still ending, and the next try. Whoever shares a database counts its connections times three.
+
+When one of several services fails, the job is red, the others are still followed to their end, and the
+summary says which version each one runs. The outputs `before`, `after` and `definitions` are JSON, without
+the account's number, because GitHub drops an output that holds a masked value.
+
+**A service with zero copies proves nothing**, and Amazon calls it stable at once. So it is refused, before
+anything is changed, unless `desired_count` gives a number (one for all, or `<service>=<number>` lines) or
+`check_stopped` asks for one copy during the check only. An empty `desired_count` leaves every number alone.
+
+### Without a Balancer: `address_function`
+
+A Lambda function of yours moves the DNS record to the new copy. The step calls it with
+
+```json
+{ "source": "release", "cluster": "<name>", "service": "<name>", "taskDefinition": "<ARN of the new definition>" }
+```
+
+and reads two fields of its answer, both for what the record holds **now**:
+
+```json
+{ "taskDefinitions": ["<ARN>"], "addresses": ["192.0.2.10"] }
+```
+
+It asks again until `taskDefinitions` is exactly the new one. Then `check_url` must answer 200 at each of
+`addresses`, with its certificate checked as always, and once more by its name alone. The name by itself is no
+proof: a resolver may remember the old address, and the old copy, which still runs, answers well. Keep
+`address_timeout` shorter than the bake time.
+
+### Going Back
+
+Start the workflow by hand **on the older tag**, with that version's image:
+
+```bash
+gh workflow run <workflow>.yaml --ref 1.4.2 -f ecs_image=ghcr.io/<owner>/<repository>:1.4.2
+```
+
+The run takes the definitions of that tag, its one-time task included, and every service goes back. It builds
+nothing and repeats no check. The workflow file of that tag is the one that runs, so this works for tags
+made after the call above was added. The one-time task of an older version must be able to run against the
+newer database, or end well without doing anything.
+
+### The Role
+
+One role for each environment, trusted only for that environment of that repository:
+
+```json
+{
+  "Effect": "Allow",
+  "Principal": { "Federated": "arn:aws:iam::<account>:oidc-provider/token.actions.githubusercontent.com" },
+  "Action": "sts:AssumeRoleWithWebIdentity",
+  "Condition": { "StringEquals": {
+    "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+    "token.actions.githubusercontent.com:sub": "<prefix>:environment:<environment>"
+  } }
+}
+```
+
+**Ask for the prefix, do not guess it.** It is `repo:<owner>/<name>` for older repositories. GitHub gives a
+repository made after 15 July 2026 one with the numbers of owner and repository,
+`repo:<owner>@<number>/<name>@<number>`, and there the short form never matches:
+
+```bash
+gh api repos/<owner>/<name>/actions/oidc/customization/sub
+```
+
+Limit the environment to the branch and the tags that may release, in its settings on GitHub: the role trusts
+the environment, and not the branch. The role's longest session must be at least `aws_role_duration` (3600
+seconds). Its permissions, with `R` the region, `A` the account and `C` the cluster:
+
+| Action | Resource |
+|---|---|
+| `ecr:GetAuthorizationToken` | `*` |
+| `ecr:DescribeRepositories`, `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`, `ecr:InitiateLayerUpload`, `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` | the repository |
+| `ecs:RegisterTaskDefinition` | `arn:aws:ecs:R:A:task-definition/<family>:*`, for each family |
+| `ecs:DescribeServices`, `ecs:UpdateService`, `ecs:ListServiceDeployments` | `arn:aws:ecs:R:A:service/C/<service>` |
+| `ecs:DescribeServiceDeployments`, `ecs:StopServiceDeployment` | the service, and `arn:aws:ecs:R:A:service-deployment/C/<service>/*` |
+| `ecs:DescribeServiceRevisions` | the service, and `arn:aws:ecs:R:A:service-revision/C/<service>/*` |
+| `iam:PassRole` | the execution role and the task roles, when `iam:PassedToService` is `ecs-tasks.amazonaws.com` |
+| `lambda:InvokeFunction` | the function, with `address_function` |
+| `ecs:RunTask`, with `run_once` | `arn:aws:ecs:R:A:task-definition/<its family>:*`, when `ecs:cluster` is the cluster |
+| `ecs:ListTasks`, with `run_once` | `*`, when `ecs:cluster` is the cluster |
+| `ecs:DescribeTasks`, with `run_once` | `arn:aws:ecs:R:A:task/C/*` |
+| `logs:GetLogEvents`, with `run_once` | `arn:aws:logs:R:A:log-group:<group>:log-stream:*` |
+
+`ecs:DescribeTaskDefinition` is not needed: it cannot be limited to one family, and it shows every setting.
 
 ## Container Images
 

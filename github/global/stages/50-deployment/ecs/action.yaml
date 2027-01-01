@@ -143,6 +143,13 @@ outputs:
 runs:
   using: 'composite'
   steps:
+    # First of all: never the code of a pull request or of an unmerged branch, whoever calls this.
+    - name: 'Refuse another ref'
+      shell: 'bash'
+      run: $GITHUB_ACTION_PATH/refuse-ref.sh
+      env:
+        DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}'
+
     - name: 'Checkout code'
       uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' # v7.0.1
       with:

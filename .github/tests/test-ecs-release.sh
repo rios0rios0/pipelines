@@ -322,6 +322,30 @@ assert 'an older tag that waited for its turn is refused' test "$(grep -n "still
 assert 'no other reusable workflow asks for the identity: it would stop its callers' test "$(grep -lE "^ +id-token: 'write'" "$SCRIPTS_DIR"/.github/workflows/{go,yarn,npm,dart,static}*.yaml | wc -l)" -eq 0
 assert 'the Fly.io workflow hands the image to a second host' grep -q 'jobs.go-docker.outputs.image' "$SCRIPTS_DIR/.github/workflows/go-flyio.yaml"
 
+echo 'Test 14: only merged code or a release tag is ever checked out'
+REFUSE="$SCRIPTS_DIR/github/global/stages/50-deployment/ecs/refuse-ref.sh"
+OUT=''
+may_release() { # may_release <event> <ref> [default branch]
+  env -i PATH="$PATH" GITHUB_EVENT_NAME="$1" GITHUB_REF="$2" DEFAULT_BRANCH="${3-main}" "$REFUSE"
+}
+for event in push workflow_dispatch; do
+  assert "$event on the default branch is released" may_release "$event" refs/heads/main
+  assert "$event on a release tag is released" may_release "$event" refs/tags/v1.4.2-rc.1
+  for ref in refs/heads/feat/x refs/heads/main2 refs/pull/7/merge refs/pull/7/head refs/tags/main refs/tags/v1 refs/heads/1.2.3 $'refs/heads/x\nrefs/tags/1.2.3' ''; do
+    assert "$event on '${ref//$'\n'/ }' is refused" not may_release "$event" "$ref"
+  done
+done
+for event in pull_request pull_request_target workflow_run issue_comment pull_request_review repository_dispatch ''; do
+  for ref in refs/heads/main refs/tags/1.4.2 refs/pull/7/merge; do
+    assert "'$event' on $ref is refused" not may_release "$event" "$ref"
+  done
+done
+assert 'an unknown default branch lets no branch through' not may_release push refs/heads/ ''
+steps="$(sed -n '/^runs:/,$p' "$ACTION" | sed -n "s/^    - name: '\(.*\)'.*/\1/p")"
+assert 'the refusal is the first step of the action, before the checkout' test "$(head -2 <<< "$steps")" = $'Refuse another ref\nCheckout code'
+assert '  and it runs on every condition' not grep -qE '^      (if|continue-on-error):' <(sed -n "/name: 'Refuse another ref'/,/name: 'Checkout code'/p" "$ACTION")
+assert 'no input chooses another ref' not grep -qE "inputs\.ref|^  ref:|^ +(ref|repository): " "$ACTION"
+
 echo ''
 echo "Tests passed: $TESTS_PASSED"
 if [[ "$TESTS_FAILED" -gt 0 ]]; then

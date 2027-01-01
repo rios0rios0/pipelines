@@ -1133,9 +1133,10 @@ Covered by `.github/tests/test-deploy-providers.sh` (418 assertions): the cross-
 | **A one-time task past its limit is not stopped** | It may be changing the database. The release ends red, and the next one waits for the task before it starts its own |
 | **A service with zero copies is refused** | It is stable at once and proves nothing. The number of copies changes only when the caller asks |
 | **The address is asked at the IPs the function names, then by name** | A resolver may remember the old address, and the old copy still answers |
+| **`refuse-ref.sh` is the action's first step, before its checkout** | The job can change production. It takes the default branch or a release tag only, started by a push or by hand, so neither a pull request nor an unmerged branch is ever checked out, also when a caller's `if:` is wrong. There is no input for another ref, on purpose: going back starts on the older tag |
 | **Outputs hold `family:revision`, never an ARN** | The sign-in masks the account's number, and GitHub drops an output that holds a masked value |
 
-Covered by `.github/tests/test-ecs-release.sh` (191 assertions). The stand-in for `aws` in `.github/tests/fixtures/ecs/` has the shapes of answers recorded from real releases, with made-up names.
+Covered by `.github/tests/test-ecs-release.sh` (238 assertions). The stand-in for `aws` in `.github/tests/fixtures/ecs/` has the shapes of answers recorded from real releases, with made-up names.
 
 ### A Tag Older Than the Newest Release Is Not Deployed
 

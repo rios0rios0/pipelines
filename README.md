@@ -4044,7 +4044,13 @@ repository made after 15 July 2026 one with the numbers of owner and repository,
 gh api repos/<owner>/<name>/actions/oidc/customization/sub
 ```
 
-Limit the environment to the branch and the tags that may release, in its settings on GitHub: the role trusts
+**What may release.** The action refuses, before its checkout, every run that was not started by a push or by
+hand, and every ref that is neither the default branch nor a release tag (`1.2.3`, `v1.2.3-rc.1`). So neither a
+pull request, one from a fork included, nor an unmerged branch started by hand is ever released, also when the
+caller's own `if:` is wrong.
+
+That guard is in code, and somebody who can push a branch can write a workflow without it. Limit the
+environment to the branch and the tags that may release, in its settings on GitHub: the role trusts
 the environment, and not the branch. The role's longest session must be at least `aws_role_duration` (3600
 seconds). Its permissions, with `R` the region, `A` the account and `C` the cluster:
 

@@ -42,6 +42,13 @@ on:
         required: false
         default: ''
         description: 'Runner labels for the CodeQL job alone; empty runs it on `runs_on`. See yarn.yaml.'
+      deployment_runs_on:
+        type: 'string'
+        required: false
+        default: ''
+        description: |
+          Runner labels for `deployment > cloudflare` alone, the job that holds the API token; empty
+          runs it on `runs_on`. With two Workers a GitHub-hosted runner has all that the job needs.
       codeql_upload:
         type: 'string'
         required: false
@@ -413,7 +420,7 @@ jobs:
   # fifth stage
   deployment-cloudflare:
     name: 'deployment > cloudflare'
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    runs-on: ${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}
     # The ref picks the environment, which is what keeps two environments' credentials apart: a run
     # not entitled to `production` cannot read its secrets, and `production` can refuse every ref
     # that is not a tag.

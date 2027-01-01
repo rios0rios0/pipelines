@@ -796,7 +796,20 @@ those only `wrangler` itself runs in the job that holds the token. So:
   commit.
 - The build can read `build_env_secrets`. Put nothing there that the build does not need.
 - A runner that is kept between jobs is one machine for both. A build that leaves a process behind on it
-  could still see the next job. Only a runner that is thrown away after each job closes that.
+  could still see the next job. Only a runner that is thrown away after each job closes that:
+  `deployment_runs_on` sends `deployment > cloudflare` alone to one. This uses GitHub's own runner for a
+  tag, which holds the key of production, and leaves the rest on `runs_on`:
+
+  ```yaml
+      runs_on: '["self-hosted"]'
+      deployment_runs_on: "${{ github.ref_type == 'tag' && '[\"ubuntu-latest\"]' || '' }}"
+  ```
+
+  Empty, the default, publishes where everything else runs. The job brings its own Node and `wrangler`;
+  from the runner it takes `bash`, `git`, `curl` and `jq`.
+- `wrangler` is installed from npm in the job with the token: the newest release of the major version this
+  repository has checked, without install scripts. Its own packages are not locked. `WRANGLER_CLI_SPEC`
+  in `build_env` names an exact version (`wrangler@<version>`).
 
 The build reads the variables of the environment without recording a deployment. An environment with
 required reviewers asks twice, once for each job, and one with a custom protection rule refuses the build.

@@ -672,6 +672,8 @@ for workflow in yarn dart; do
     "jq -e '.permissions == {contents: \"read\"} and ([.steps[] | select((.uses // \"\") | startswith(\"actions/checkout@\")) | .with[\"persist-credentials\"]] == [false])' <<< \"\$BUILD\" > /dev/null"
   holds "$workflow: it records no deployment of its own, and waits for nobody's" \
     "jq -e '.environment.deployment == false and (has(\"concurrency\") | not)' <<< \"\$BUILD\" > /dev/null"
+  holds "$workflow: only the job with the key can go to a runner of its own, and by default it does not" \
+    "[ \"\$('$YQ' -o json . '$WORKFLOWS/$workflow-cloudflare.yaml' | jq -c '[(.on.workflow_call.inputs.deployment_runs_on | .required, .default), (.jobs | to_entries[] | select(tojson | contains(\"deployment_runs_on\")) | .key, .value[\"runs-on\"])]')\" = '[false,\"\",\"deployment-cloudflare\",\"\${{ fromJSON(inputs.deployment_runs_on || inputs.runs_on) }}\"]' ]"
   TWO="inputs.target == 'workers' && (inputs.staging_worker != '' || inputs.production_worker != '')"
   JOB_IF="$("$YQ" '.jobs["deployment-cloudflare"].if' "$WORKFLOWS/$workflow-cloudflare.yaml")"
   if [ "$(jq -r .if <<< "$BUILD")" = "$TWO && ${JOB_IF#*) && }" ] \

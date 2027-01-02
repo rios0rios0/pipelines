@@ -402,6 +402,27 @@ assert_true "a build that reported no digest names no image, and says so" \
   "[[ $IMAGE_STEP_RC -eq 0 && -z \"\$IMAGE_STEP_OUTPUT\" ]] && grep -q '::warning::' <<< \"\$IMAGE_STEP_OUT\""
 echo ""
 
+# A promoted release is built twice at the same time: by the run that cut its tag, and by the tag's own run. Published
+# by both, the version's names stay with whichever ended last, and a deploy that holds an image to its version
+# (`aws-ecs.yaml`) refuses the other one. So the run that cut the tag publishes `latest` alone.
+yaml_query "$DOCKER_ACTION" "step(doc['runs']['steps'], 'release-tags')['run']" > "$WORK_DIR/release-tags-step.sh"
+# release_names [VAR=value...] -- the names that step publishes, on one line.
+release_names() {
+  : > "$WORK_DIR/github_output"
+  env -i PATH="$PATH" GITHUB_OUTPUT="$WORK_DIR/github_output" IMAGE=ghcr.io/fixture-owner/fixture-repo TAG_NAME=1.3.0 "$@" \
+    bash --noprofile --norc -eo pipefail "$WORK_DIR/release-tags-step.sh"
+  sed -n 's|^ghcr.io/fixture-owner/fixture-repo:||p' "$WORK_DIR/github_output" | paste -sd ' ' -
+}
+assert_equals "a release cut in the run is published under its version" "latest 1.3.0 1.3" "$(release_names VERSION_TAGS=true)"
+assert_equals "a release whose tag has a run of its own is published as latest only" "latest" "$(release_names VERSION_TAGS=false)"
+assert_equals "the image delivery publishes the version's names by default" "true" \
+  "$(yaml_query "$DOCKER_ACTION" "doc['inputs']['version_tags']['default']")"
+assert_equals "the step reads that input" '${{ inputs.version_tags }}' \
+  "$(yaml_query "$DOCKER_ACTION" "step(doc['runs']['steps'], 'release-tags')['env']['VERSION_TAGS']")"
+assert_equals "go-docker.yaml leaves the version's names to the tag's run of a promoted release" '${{ !inputs.promote_release }}' \
+  "$(yaml_query "$GO_DOCKER" "step(doc['jobs']['delivery-docker']['steps'], 'docker')['with']['version_tags']")"
+echo ""
+
 # ---------------------------------------------------------------------------
 echo "5. Both builds of one commit carry one version"
 # ---------------------------------------------------------------------------

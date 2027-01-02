@@ -1,0 +1,3 @@
+kind: 'Fixed'
+body: 'stopped the run that cuts a release tag from publishing the version’s image names when `promote_release` is on: that run and the tag’s own run build the same commit at the same time, the names stayed with whichever build ended last, and the release to ECS then refused the other image as another version; `delivery > docker` has a new input `version_tags` (on by default) that `go-docker.yaml` turns off for a promoted release'
+time: '2027-01-02T05:59:59.613202655Z'

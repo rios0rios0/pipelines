@@ -234,6 +234,8 @@ jobs:
         uses: 'rios0rios0/pipelines/github/global/stages/40-delivery/docker@main'
         with:
           tag_name: "${{ needs.delivery-release.outputs.tag_name }}"
+          # A promoted release is built twice, by this run and by its tag's. Only the tag's names the version.
+          version_tags: "${{ !inputs.promote_release }}"
           version_build_arg: "${{ inputs.version_build_arg }}"
     needs: [ 'go', 'delivery-release' ]
     if: "!cancelled() && !failure() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))"

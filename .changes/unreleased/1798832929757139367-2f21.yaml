@@ -1,0 +1,3 @@
+kind: 'Added'
+body: 'added to the guide of `aws-ecs.yaml` what an unplanned end costs a service with one copy and no balancer, measured on Fargate: asked for its health every 10 seconds, answering on for 100 seconds after a stop, with a DNS record that lives for 10, no visitor who asks for the address again in time sees an error, and a `restartPolicy` brings a program that ended back in 12 seconds under the same address'
+time: '2027-01-01T19:48:49.765320655Z'

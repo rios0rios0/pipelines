@@ -40,6 +40,17 @@ inputs:
     type: 'string'
     required: false
     default: ''
+  version_tags:
+    description: |
+      `false` publishes the image of `tag_name` as `latest` only and leaves the
+      version's own names (`X.Y.Z`, `X.Y`) to another run that builds the same
+      commit. A promoted release has one: its tag's run. When both publish
+      them, the names stay with whichever build ends last, and a deploy that
+      holds an image to its version (`aws-ecs.yaml`) refuses the other one.
+      `version_build_arg` receives the version either way.
+    type: 'string'
+    required: false
+    default: 'true'
 
 outputs:
   image:
@@ -104,12 +115,15 @@ runs:
         {
           echo 'tags<<EOF'
           echo "${IMAGE}:latest"
-          echo "${IMAGE}:${TAG_NAME}"
-          echo "${IMAGE}:${MAJOR_MINOR}"
+          if [ "$VERSION_TAGS" != 'false' ]; then
+            echo "${IMAGE}:${TAG_NAME}"
+            echo "${IMAGE}:${MAJOR_MINOR}"
+          fi
           echo 'EOF'
         } >> "$GITHUB_OUTPUT"
       env:
         TAG_NAME: "${{ inputs.tag_name }}"
+        VERSION_TAGS: "${{ inputs.version_tags }}"
         IMAGE: "ghcr.io/${{ github.repository }}"
       if: "inputs.tags == '' && inputs.tag_name != ''"
 

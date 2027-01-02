@@ -4159,6 +4159,30 @@ It asks again until `taskDefinitions` is exactly the new one. Then `check_url` m
 proof: a resolver may remember the old address, and the old copy, which still runs, answers well. Keep
 `address_timeout` shorter than the bake time.
 
+### One Copy and No Balancer: What an Unplanned End Costs
+
+This step covers a release. What happens when the one copy ends by itself is decided in the task definition and in the
+DNS record. Measured on Fargate on 1 January 2027, with test visitors who asked once a second:
+
+| What ends the copy | With | Errors for a visitor |
+|---|---|---|
+| Amazon or a person stops the task | health check every 30 s, 90 s of answering on, a record of 30 s | 3 to 40 s |
+| The same | health check every 10 s, 100 s of answering on, a record of 10 s | none; 2 s for one that keeps the address for a minute |
+| The program ends | nothing set: a new task | not measured; the address is away until the new task is healthy |
+| The program ends | `restartPolicy` on the container | 12 s |
+
+- **The address moves 45 to 67 seconds after a stop**: 2 to 20 until Amazon makes a new task, about 17 until its program
+  runs, 25 to 30 until Amazon calls it healthy. So the old copy must go on answering for longer than that plus the life of
+  the record. Let it answer on after `SIGTERM`, and keep `stopTimeout` (120 at most) above that time plus the stop itself.
+- **`"healthCheck": {"interval": 10, "retries": <as many as the slowest start needs>}`** finds a new copy healthy sooner. `interval`
+  times `retries`, plus `startPeriod`, is the time a start may take, so raise `retries` when you lower `interval`.
+- **`"restartPolicy": {"enabled": true, "restartAttemptPeriod": 60}`** starts a program that ended again in the same task, under the
+  same address. One that ends within its first 60 seconds is not started again, so a broken release still goes back. No event
+  and no change of the task shows such a start: `RestartCount` in the task's metadata counts it, and so does Container Insights,
+  which is billed by the metric.
+- **Amazon's own circuit breaker is slow with a long stop.** It counts a sick copy only once that copy has ended, and wanted
+  three: 20 minutes, with the old copy serving all the time. This step does not wait for it (`address_timeout`).
+
 ### Going Back
 
 Start the workflow by hand **on the older tag**, with that version's image:
@@ -4510,6 +4534,8 @@ A bump merged to `main` cuts the tag and the GitHub Release (`delivery > release
 The tag is pushed from the release job's own checkout and so points at `github.sha`, the bump merge that run verified. Creating it through the Releases API tags the default branch's *current* head instead, and the release job runs last: on example-org/frontend on 2026-09-14 a second pull request merged during the 36 minutes the quality gate took, 0.3.0 landed on it, and the promotion was refused by `require-checks` because that commit's own run had not started. A tag that already exists on that commit is kept, so pushing one by hand before the run remains the recovery path; one that exists on another commit fails the job by name rather than being released again. The GitLab and Azure DevOps templates already tagged the pipeline's own commit; GitHub was the outlier.
 
 `promote_release: true` closes that gap. `workflow_dispatch` is the one event GitHub exempts from the rule, so the release job dispatches the **calling** workflow on `refs/tags/X.Y.Z` with the same token (`global/scripts/shared/promote-release.sh`). The run that starts has `github.ref_type == 'tag'` -- the deploy resolves `production`, `require-checks` verifies the tagged commit, the quality jobs skip as on any tag -- and differs from a pushed tag's run only in `github.event_name`, which every gate here already accepts.
+
+Where the workflow builds an image, both runs build it, at the same time. **Only the tag's run publishes it under the version's names** (`X.Y.Z` and `X.Y`); the default-branch run publishes `latest` alone. If both gave the version's names, they would stay with whichever build ended last, and a deploy that holds an image to its version (`aws-ecs.yaml`) would refuse the other one. `delivery > docker` decides it by its input `version_tags`, and `go-docker.yaml` sets that.
 
 Available on the workflows that deploy on a tag or feed one that does: `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `dart-cloudflare.yaml` and `static-cloudflare.yaml` (which now carry `delivery > release` as the `*-docker.yaml` family does), `go-docker.yaml`, `go-flyio.yaml` and `go-render.yaml`. Off by default. The caller needs three things:
 

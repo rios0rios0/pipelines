@@ -351,7 +351,7 @@ install() {
   # shellcheck disable=SC2016  # expanded by the inner shell
   OUT="$(env XDG_CACHE_HOME="$WORK/cache" PATH="$WORK/bin:$PATH" MEANWHILE="$1" sh -c '
     . "$SCRIPTS_DIR/global/scripts/languages/static/common.sh"
-    npm() { mkdir -p "$3/node_modules/ours"; eval "$MEANWHILE"; }
+    npm() { local folder="$3"; mkdir -p "$folder/node_modules/ours"; eval "$MEANWHILE"; }
     static_install fixture@1.0.0' 2>&1)"
   CODE=$?
 }

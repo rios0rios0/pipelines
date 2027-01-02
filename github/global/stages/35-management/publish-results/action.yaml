@@ -49,6 +49,7 @@ runs:
         reporter="$(head -c 32 .publish-results/tests/reporter 2>/dev/null || true)"
         case "$reporter" in
           java-junit | dart-json | flutter-json) echo "reporter=$reporter" >> "$GITHUB_OUTPUT" ;;
+          *) ;;
         esac
         analysis_key="$("$GITHUB_ACTION_PATH/../../../../../global/scripts/tools/codeql/analysis-key.sh")"
         echo "analysis_key=$analysis_key" >> "$GITHUB_OUTPUT"

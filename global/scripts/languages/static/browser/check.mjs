@@ -378,6 +378,14 @@ const judgeConsole = (messages, url, isMissing, hasExcused, where) => {
   }
 };
 
+const judgeCookies = async (context, where) => {
+  for (const { name, domain } of await context.cookies()) {
+    if (!allowedCookies.has(name)) {
+      fail(where, `cookie ${name} (${domain})`);
+    }
+  }
+};
+
 const judgePage = async (context, path, width, theme, where) => {
   const isMissing = path === missingPath;
   const pageName = isMissing ? '404.html' : path;
@@ -428,11 +436,7 @@ const judgePage = async (context, path, width, theme, where) => {
     }
   }
   judgeConsole(messages, url, isMissing, excused.size > 0, where);
-  for (const { name, domain } of await context.cookies()) {
-    if (!allowedCookies.has(name)) {
-      fail(where, `cookie ${name} (${domain})`);
-    }
-  }
+  await judgeCookies(context, where);
   const name = `${path.replaceAll('/', '_')}-${width}-${theme}.png`;
   await page.screenshot({ path: join(screenshots, name), fullPage: true });
 };

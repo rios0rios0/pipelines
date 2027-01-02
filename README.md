@@ -4535,6 +4535,8 @@ The tag is pushed from the release job's own checkout and so points at `github.s
 
 `promote_release: true` closes that gap. `workflow_dispatch` is the one event GitHub exempts from the rule, so the release job dispatches the **calling** workflow on `refs/tags/X.Y.Z` with the same token (`global/scripts/shared/promote-release.sh`). The run that starts has `github.ref_type == 'tag'` -- the deploy resolves `production`, `require-checks` verifies the tagged commit, the quality jobs skip as on any tag -- and differs from a pushed tag's run only in `github.event_name`, which every gate here already accepts.
 
+Where the workflow builds an image, both runs build it, at the same time. **Only the tag's run publishes it under the version's names** (`X.Y.Z` and `X.Y`); the default-branch run publishes `latest` alone. If both gave the version's names, they would stay with whichever build ended last, and a deploy that holds an image to its version (`aws-ecs.yaml`) would refuse the other one. `delivery > docker` decides it by its input `version_tags`, and `go-docker.yaml` sets that.
+
 Available on the workflows that deploy on a tag or feed one that does: `yarn-cloudflare.yaml`, `npm-cloudflare.yaml`, `dart-cloudflare.yaml` and `static-cloudflare.yaml` (which now carry `delivery > release` as the `*-docker.yaml` family does), `go-docker.yaml`, `go-flyio.yaml` and `go-render.yaml`. Off by default. The caller needs three things:
 
 ```yaml
